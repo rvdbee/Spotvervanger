@@ -1,0 +1,606 @@
+"""Bedrijfslogica: spots synchroniseren, NZB's ophalen en naar SABnzbd sturen."""
+from __future__ import annotations
+
+import bisect
+import logging
+import multiprocessing
+import re
+import sqlite3
+import threading
+import time
+from collections import OrderedDict
+from pathlib import Path
+
+from .db import DB, spot_id
+from .nntp import NNTP, NNTPError
+from .releases import Prefs
+from .sab import Sab, SabError
+from . import spotnet
+from .spotnet import SPOT_GROUP, COMMENT_GROUP, parse_xover_header, genre_of, strip_angle
+
+log = logging.getLogger("spotapp")
+LOW_KEY = SPOT_GROUP + ":low"
+LOW_STAMP_KEY = SPOT_GROUP + ":lowstamp"
+# Reacties worden alleen op verzoek opgehaald, per spot: we zoeken in free.usenet naar berichten
+# die naar de spot verwijzen, van een dag voor tot zoveel dagen na het plaatsen van de spot.
+COMMENT_DAYS = 30
+COMMENT_LEAD = 86400
+IMAGE_EXTS = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp"}
+
+
+def _connection_problem(e: Exception) -> bool:
+    return isinstance(e, OSError) or (isinstance(e, NNTPError) and e.code in (0, 400, 503))
+
+
+def _unsupported(e: NNTPError) -> bool:
+    """Foutcode op een commando terwijl de verbinding gewoon openblijft (bijv. 500, 501, 503)."""
+    return e.code not in (0, 400)
+
+
+def _dead(row: dict) -> bool:
+    """Versie 3 bewaarde een reactie die niet meer op de server stond als lege tekst zonder afzender."""
+    return row["body"] == "" and not row["poster"]
+
+
+def _wildmat(mid: str) -> str:
+    """Zoekpatroon voor XPAT: het message-id ergens in de header. Tekens met een speciale betekenis
+    worden '?', een extra controle filtert daarna eventuele verkeerde treffers weg."""
+    return "*" + re.sub(r"[*?\[\]\\\s]", "?", mid) + "*"
+
+
+class NNTPPool:
+    """Een paar open verbindingen met de Usenet-server, zodat het openen van een spot niet
+    telkens opnieuw hoeft te verbinden en in te loggen."""
+
+    def __init__(self, factory, size: int = 3, idle_timeout: float = 50.0):
+        self.factory = factory
+        self.idle_timeout = idle_timeout
+        self._idle: list[tuple[NNTP, float]] = []
+        self._lock = threading.Lock()
+        self._sem = threading.BoundedSemaphore(size)
+
+    def _take(self, fresh: bool) -> NNTP:
+        if not fresh:
+            with self._lock:
+                while self._idle:
+                    n, since = self._idle.pop()
+                    if time.monotonic() - since < self.idle_timeout:
+                        return n
+                    n.close()
+        return self.factory().connect()
+
+    def _give(self, n: NNTP):
+        with self._lock:
+            self._idle.append((n, time.monotonic()))
+
+    def run(self, fn):
+        """Voert fn(verbinding) uit. Is de bewaarde verbinding inmiddels verbroken, dan
+        één keer opnieuw met een verse verbinding."""
+        with self._sem:
+            for attempt in (0, 1):
+                n = self._take(fresh=attempt == 1)
+                try:
+                    result = fn(n)
+                except (OSError, NNTPError) as e:
+                    if _connection_problem(e):
+                        n.close()
+                        if attempt == 0:
+                            continue
+                    else:
+                        self._give(n)
+                    raise
+                self._give(n)
+                return result
+
+    def reset(self):
+        with self._lock:
+            idle, self._idle = self._idle, []
+        for n, _ in idle:
+            n.close()
+
+
+class SyncStatus:
+    def __init__(self, on_change=None):
+        self.running = False
+        self.message = "Nog niet gesynchroniseerd"
+        self.last_run = 0
+        self.added = 0
+        self.error = ""
+        self.on_change = on_change
+        self._last_push = 0.0
+
+    def update(self, force: bool = False, **kw):
+        for k, v in kw.items():
+            setattr(self, k, v)
+        now = time.monotonic()
+        if self.on_change and (force or now - self._last_push > 0.7):
+            self._last_push = now
+            try:
+                self.on_change(self.to_dict())
+            except Exception:  # noqa: BLE001
+                log.debug("status opslaan mislukt", exc_info=True)
+
+    def to_dict(self):
+        return dict(running=self.running, message=self.message, last_run=self.last_run,
+                    added=self.added, error=self.error)
+
+
+def _sync_child(db_path: str, cache_dir: str, stop_event) -> None:
+    """Draait in een apart proces, zodat het ophalen en verwerken van spots de
+    web-interface niet vertraagt."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    db = DB(db_path)
+    svc = SpotService(db, Path(cache_dir))
+    svc._stop = stop_event
+    svc.status.on_change = lambda d: db.runtime_set("sync", d)
+    try:
+        svc.sync()
+    except KeyboardInterrupt:  # Ctrl+C in het venster: rustig stoppen, de voortgang is al opgeslagen
+        pass
+
+
+class SpotService:
+    def __init__(self, db: DB, cache_dir: Path, nntp_factory=None, sab_transport=None):
+        self.db = db
+        self.cache_dir = Path(cache_dir)
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.status = SyncStatus()
+        self._sync_lock = threading.Lock()
+        self._nntp_factory = nntp_factory
+        self._sab_transport = sab_transport
+        self._stop = threading.Event()
+        self._ctx = multiprocessing.get_context("spawn")
+        self._proc = None
+        self._child_stop = None
+        self.pool = NNTPPool(self.nntp)
+        self._marks: list[tuple[int, int]] = []   # (artikelnummer, datum) in free.usenet, van eerdere metingen
+        self._marks_lock = threading.Lock()
+        self._ref_mode: str | None = None          # hoe de server naar verwijzingen laat zoeken
+        self._full_cache: OrderedDict[str, spotnet.SpotFull] = OrderedDict()
+        self._full_lock = threading.Lock()
+        self.image_dir = self.cache_dir.parent / "image-cache"
+
+    # --- verbindingen ---
+    def nntp(self) -> NNTP:
+        if self._nntp_factory:
+            return self._nntp_factory()
+        s = self.db.settings()
+        if not s["nntp_host"] or not s["nntp_user"]:
+            raise NNTPError(0, "Vul eerst je Usenet-server en inloggegevens in bij Instellingen")
+        return NNTP(s["nntp_host"], int(s["nntp_port"]), bool(s["nntp_ssl"]), s["nntp_user"], s["nntp_pass"])
+
+    def sab(self) -> Sab:
+        s = self.db.settings()
+        if not s["sab_apikey"]:
+            raise SabError("Vul eerst de SABnzbd API-key in bij Instellingen")
+        return Sab(s["sab_url"], s["sab_apikey"], transport=self._sab_transport)
+
+    def prefs(self) -> Prefs:
+        s = self.db.settings()
+        return Prefs(resolution=int(s["pref_resolution"]), max_resolution=int(s["pref_max_resolution"]),
+                     prefer_nlsub=bool(s["pref_nlsub"]), require_nlsub=bool(s["pref_require_nlsub"]),
+                     prefer_hdr=bool(s["pref_hdr"]), avoid_3d=bool(s["pref_avoid_3d"]))
+
+    # --- synchronisatie ---
+    def sync(self, chunk: int = 10000) -> int:
+        """Haalt eerst nieuwe spots op en vult daarna de geschiedenis aan (achteruit,
+        hervat waar hij gebleven was). Zo staan nieuwe spots er altijd snel in."""
+        if not self._sync_lock.acquire(blocking=False):
+            return 0
+        st = self.status
+        st.update(force=True, running=True, error="", added=0, message="Verbinden met Usenet-server...")
+        try:
+            s = self.db.settings()
+            days = int(s.get("history_days") or 0)
+            cutoff = int(time.time()) - days * 86400 if days else 0
+            with self.nntp() as n:
+                _, first, last = n.group(SPOT_GROUP)
+                done_upto = self.db.get_last(SPOT_GROUP)
+                if not done_upto or done_upto < first:
+                    # Eerste keer: vanaf de nieuwste spot achteruit werken
+                    self.db.set_last(SPOT_GROUP, last)
+                    self.db.set_last(LOW_KEY, last + 1)
+                    self.db.set_last(LOW_STAMP_KEY, 0)
+                else:
+                    self._forward(n, done_upto, last, chunk)
+                low = self.db.get_last(LOW_KEY)
+                low_stamp = self.db.get_last(LOW_STAMP_KEY)
+                if not low:  # database van een oudere versie
+                    low, low_stamp = self.db.oldest()
+                    low = low or last + 1
+                rounds = 0
+                while low > first and (not cutoff or not low_stamp or low_stamp > cutoff) and not self._stop.is_set():
+                    start = max(first, low - chunk)
+                    hdrs = n.xover(start, low - 1)
+                    added, oldest = self._store(hdrs)
+                    st.added += added
+                    low = start
+                    if oldest and (not low_stamp or oldest < low_stamp):
+                        low_stamp = oldest
+                    self.db.set_last(LOW_KEY, low)
+                    self.db.set_last(LOW_STAMP_KEY, low_stamp)
+                    pct = 100 * (last - low) / max(1, last - first)
+                    st.update(message=(f"Geschiedenis ophalen: terug tot "
+                                       f"{time.strftime('%d-%m-%Y', time.localtime(low_stamp)) if low_stamp else '...'}"
+                                       f" · {st.added:,} spots erbij · {pct:.0f}%").replace(",", "."))
+                    rounds += 1
+                    if rounds % 25 == 0:  # tussendoor nieuwe spots meenemen
+                        _, _, last2 = n.group(SPOT_GROUP)
+                        self._forward(n, self.db.get_last(SPOT_GROUP), last2, chunk)
+                        self._refresh_hidden()
+            if days and self.db.prune(days + 7):
+                # Teruggezette markering, zodat een latere langere periode weer aansluit
+                low, low_stamp = self.db.oldest()
+                if low:
+                    self.db.set_last(LOW_KEY, low)
+                    self.db.set_last(LOW_STAMP_KEY, low_stamp)
+            self._refresh_hidden()
+            done = "Gestopt" if self._stop.is_set() else "Klaar"
+            st.update(message=f"{done}: {st.added:,} nieuwe spots".replace(",", "."))
+            return st.added
+        except Exception as e:  # noqa: BLE001
+            log.exception("sync mislukt")
+            st.update(error=str(e), message="Synchroniseren mislukt: " + str(e))
+            return st.added
+        finally:
+            st.update(force=True, running=False, last_run=int(time.time()))
+            self._sync_lock.release()
+
+    def _refresh_hidden(self):
+        """Wie inmiddels genoeg spots heeft (of lang genoeg actief is), is geen nieuwe afzender meer."""
+        try:
+            self.db.refresh_new_posters()
+        except sqlite3.OperationalError as e:  # database even bezet: de volgende keer
+            log.warning("Nieuwe afzenders bijwerken lukte niet: %s", e)
+
+    def _forward(self, n: NNTP, done_upto: int, last: int, chunk: int):
+        start = done_upto + 1
+        while start <= last:
+            end = min(start + chunk - 1, last)
+            self.status.update(message=f"Nieuwe spots ophalen ({end - done_upto:,} van {last - done_upto:,})".replace(",", "."))
+            self.status.added += self._fetch_range(n, start, end)
+            self.db.set_last(SPOT_GROUP, end)
+            start = end + 1
+
+    def _fetch_range(self, n: NNTP, start: int, end: int) -> int:
+        added, _ = self._store(n.xover(start, end))
+        return added
+
+    def _store(self, hdrs: list[dict]) -> tuple[int, int]:
+        spots = []
+        oldest = 0
+        for h in hdrs:
+            sp = parse_xover_header(h["subject"], h["from"], h["date"], h["messageid"], h["num"])
+            if sp is None:
+                continue
+            spots.append(sp)
+            if sp.stamp and (not oldest or sp.stamp < oldest):
+                oldest = sp.stamp
+        added = 0
+        for i in range(0, len(spots), 2500):  # korte schrijfacties: de interface hoeft nooit lang te wachten
+            added += self.db.add_spots(spots[i:i + 2500], genre_of)
+        return added, oldest
+
+    # --- synchroniseren in een apart proces ---
+    def sync_running(self) -> bool:
+        return bool(self._proc and self._proc.is_alive()) or self.status.running
+
+    def start_sync(self) -> bool:
+        """Start het ophalen van spots op de achtergrond (apart proces). False als hij al loopt."""
+        if self.sync_running():
+            return False
+        self._child_stop = self._ctx.Event()
+        self._proc = self._ctx.Process(target=_sync_child, name="spot-sync", daemon=True,
+                                       args=(self.db.path, str(self.cache_dir), self._child_stop))
+        self._proc.start()
+        return True
+
+    def sync_status(self) -> dict:
+        if self.status.running:  # synchroon in dit proces (tests)
+            return self.status.to_dict()
+        d = self.db.runtime_get("sync") or self.status.to_dict()
+        alive = bool(self._proc and self._proc.is_alive())
+        stored_running = bool(d.get("running"))
+        if alive and not stored_running:  # proces net gestart, nog geen eigen status
+            d.update(message="Bezig met starten...", error="", added=0)
+        elif not alive and stored_running:  # proces gestopt zonder af te ronden
+            d["message"] = "Onderbroken: " + str(d.get("message", ""))
+        d["running"] = alive
+        return d
+
+    def start_scheduler(self):
+        """Haalt bij het opstarten meteen nieuwe spots op en daarna elke `sync_interval_min` minuten."""
+        def loop():
+            at_start = True
+            while not self._stop.is_set():
+                s = self.db.settings()
+                interval = int(s.get("sync_interval_min") or 0)
+                last = (self.db.runtime_get("sync") or {}).get("last_run", 0)
+                due = at_start or (interval and time.time() - last >= interval * 60)
+                if due and s.get("nntp_user") and not self.sync_running():
+                    self.start_sync()
+                at_start = False
+                self._stop.wait(30)
+        threading.Thread(target=loop, daemon=True, name="sync-scheduler").start()
+
+    def stop(self):
+        self._stop.set()
+        self.pool.reset()
+        if self._child_stop is not None:
+            self._child_stop.set()
+        if self._proc and self._proc.is_alive():
+            self._proc.join(timeout=5)
+            if self._proc.is_alive():
+                self._proc.terminate()
+
+    # --- spot-details, afbeelding, reacties en NZB ---
+    def spot_full(self, messageid: str, n: NNTP | None = None) -> spotnet.SpotFull:
+        with self._full_lock:
+            if messageid in self._full_cache:
+                self._full_cache.move_to_end(messageid)
+                return self._full_cache[messageid]
+        headers = n.head(messageid) if n is not None else self.pool.run(lambda c: c.head(messageid))
+        xml = spotnet.extract_xml_from_headers(headers)
+        if not xml:
+            raise NNTPError(0, "Spot bevat geen Spotnet-XML")
+        full = spotnet.parse_spot_xml(xml)
+        with self._full_lock:
+            self._full_cache[messageid] = full
+            while len(self._full_cache) > 500:
+                self._full_cache.popitem(last=False)
+        return full
+
+    @staticmethod
+    def _safe(messageid: str) -> str:
+        return "".join(c if c.isalnum() else "_" for c in messageid)[:150]
+
+    def get_image(self, messageid: str) -> tuple[bytes, str] | None:
+        """De afbeelding van een spot (uit de nieuwsgroep), bewaard op schijf. None als er geen is."""
+        self.image_dir.mkdir(parents=True, exist_ok=True)
+        base = self.image_dir / self._safe(messageid)
+        for ctype, ext in IMAGE_EXTS.items():
+            p = base.with_name(base.name + ext)
+            if p.exists():
+                return p.read_bytes(), ctype
+        none_marker = base.with_name(base.name + ".none")
+        if none_marker.exists():
+            return None
+        full = self.spot_full(messageid)
+        if not full.image_segments:
+            none_marker.write_bytes(b"")
+            return None
+        parts = self.pool.run(lambda c: c.bodies(full.image_segments))
+        if any(p is None for p in parts):
+            return None  # (nog) niet beschikbaar; later opnieuw proberen
+        raw = b"".join(b"".join(p) for p in parts)
+        try:
+            data, ctype = spotnet.decode_image(raw)
+        except ValueError:
+            # Niet onthouden: met een nieuwere versie lukt het misschien wel
+            log.warning("Afbeelding van %s niet herkend (begint met %s)", messageid, raw[:16].hex())
+            return None
+        base.with_name(base.name + IMAGE_EXTS[ctype]).write_bytes(data)
+        return data, ctype
+
+    # --- reacties: alleen op verzoek, per spot ---
+    def server_changed(self):
+        """Andere server of inlog: open verbindingen en wat we over de server weten vergeten."""
+        self.pool.reset()
+        with self._marks_lock:
+            self._marks = []
+        self._ref_mode = None
+
+    def stored_comments(self, messageid: str) -> dict:
+        """De bewaarde reacties van een spot (zonder de server te vragen)."""
+        spot = self.db.get_spot(messageid)
+        if not spot:
+            raise LookupError("Spot niet gevonden")
+        rows = self.db.comments_for(spot["id"])
+        scan = self.db.comment_scan(spot["id"])
+        return {
+            "comments": [{"poster": r["poster"] or "", "stamp": r["id"] >> 20, "rating": r["rating"],
+                          "body": r["body"]} for r in rows if r["body"] is not None and not _dead(r)],
+            "pending": sum(r["body"] is None for r in rows),  # alleen bekend uit een oudere versie, nog zonder tekst
+            "fetched_at": scan["at"] if scan else 0,
+            "complete": bool(scan and scan["done"]),
+        }
+
+    def fetch_comments(self, messageid: str) -> dict:
+        """Zoekt de reacties op één spot op de server en bewaart ze. Reacties staan in free.usenet en
+        verwijzen (References) naar de spot. We zoeken van een dag voor tot COMMENT_DAYS dagen na de
+        spot; een volgende keer alleen verder vanaf waar de vorige keer ophield."""
+        spot = self.db.get_spot(messageid)
+        if not spot:
+            raise LookupError("Spot niet gevonden")
+        sid, mid = spot["id"], strip_angle(messageid)
+        scan = self.db.comment_scan(sid)
+        rows = self.db.comments_for(sid)
+        legacy = {r["artnum"]: r["id"] for r in rows if r["body"] is None}
+        window_end = spot["stamp"] + COMMENT_DAYS * 86400
+        closed = window_end < time.time() - 3600  # daarna zoeken we niet meer
+
+        def work(c: NNTP):
+            _, first, last = c.group(COMMENT_GROUP)
+            end = min(last, self._bracket(c, first, last, window_end)[1] - 1) if closed else last
+            if scan and scan["done"]:
+                start = end + 1
+            else:
+                start = self._bracket(c, first, last, spot["stamp"] - COMMENT_LEAD)[0]
+                if scan:
+                    start = max(start, scan["upto"] + 1)
+            nums = self._find_refs(c, start, end, mid) if start <= end else []
+            want = sorted(set(nums) | set(legacy))
+            return end, list(zip(want, c.articles(want))) if want else []
+
+        end, arts = self.pool.run(work)
+        found, gone = [], [r["id"] for r in rows if _dead(r)]
+        for num, art in arts:
+            headers = {k.lower(): v for k, v in art[0]} if art else {}
+            if not art or mid not in spotnet.references_of(headers.get("references", "")):
+                if num in legacy:  # verlopen, of het nummer hoort bij een ander bericht
+                    gone.append(legacy[num])
+                continue
+            cmid = strip_angle(headers.get("message-id", "")) or f"{num}@{COMMENT_GROUP}"
+            found.append((spot_id(spotnet.parse_date(headers.get("date", "")), cmid), num,
+                          spotnet.comment_rating(cmid), spotnet.poster_name(headers.get("from", "")),
+                          spotnet.decode_text(art[1])))
+        self.db.save_comments(sid, found, gone, upto=end, done=closed)
+        return self.stored_comments(messageid)
+
+    def _probe(self, c: NNTP, num: int, last: int) -> tuple[int, int] | None:
+        """(nummer, datum) van het eerste bericht vanaf num. Als datum de middelste van een klein blok,
+        zodat een enkel bericht met een verkeerde klok de zoektocht niet in de war stuurt."""
+        span = 32
+        while num <= last:
+            hdrs = c.xover(num, min(last, num + span - 1))
+            stamps = sorted(t for t in (spotnet.parse_date(h["date"]) for h in hdrs) if t)
+            if stamps:
+                mark = (hdrs[0]["num"], stamps[len(stamps) // 2])
+                with self._marks_lock:
+                    i = bisect.bisect_left(self._marks, mark)
+                    if i == len(self._marks) or self._marks[i][0] != mark[0]:
+                        self._marks.insert(i, mark)
+                return mark
+            num += span
+            span *= 4
+        return None
+
+    def _bracket(self, c: NNTP, first: int, last: int, target: int, tolerance: int = 2000) -> tuple[int, int]:
+        """Zoekt tijdstip `target` op in de gekozen groep: (lo, hi), waarbij berichten vóór lo ouder
+        zijn en vanaf hi nieuwer, en hi - lo hooguit `tolerance`. Met een handvol steekproeven
+        (schatten op het tempo van binnenkomst, af en toe halveren) in plaats van alles te lezen."""
+        lo, lo_t, hi, hi_t = first, None, last + 1, None
+        with self._marks_lock:
+            marks = list(self._marks)
+        for n, t in marks:  # wat eerdere zoektochten al opleverden
+            if first <= n <= last and t < target:
+                lo, lo_t = n, t
+        for n, t in marks:
+            if lo < n <= last and t >= target:
+                hi, hi_t = n, t
+                break
+        if lo_t is None:
+            p = self._probe(c, first, last)
+            if p is None:
+                return last + 1, last + 1  # lege groep
+            if p[1] >= target:
+                return first, p[0]
+            lo, lo_t = p
+        if hi_t is None:
+            p = self._probe(c, max(lo + 1, last - 63), last)
+            if p is None or p[1] < target:
+                return (p[0] if p else lo), last + 1  # alles is ouder
+            hi, hi_t = p
+        rounds = 0
+        while hi - lo > tolerance and rounds < 40:
+            rounds += 1
+            span = hi - lo
+            if rounds % 3 == 0 or hi_t <= lo_t:
+                guesses = [(lo + hi) // 2]
+            else:
+                g = lo + int((target - lo_t) * span / (hi_t - lo_t))
+                d = max(tolerance // 4, span // 20)
+                guesses = [g - d, g + d]
+            for g in guesses:
+                g = min(max(g, lo + 1), hi - 1)
+                if not lo < g < hi:
+                    continue
+                p = self._probe(c, g, hi - 1)
+                if p is None:  # tussen g en hi staat niets
+                    hi = g
+                elif p[1] < target:
+                    lo, lo_t = p
+                else:
+                    hi, hi_t = g, p[1]
+        return lo, hi
+
+    def _pick_ref_mode(self, c: NNTP, start: int, end: int) -> str | None:
+        """Eenmalig per server: kan de server zelf zoeken (XPAT), of anders alleen de verwijzingen
+        geven (XHDR)? Getest op een bericht waarvan we het antwoord al weten."""
+        sample = next(((h["num"], spotnet.references_of(h["references"])) for h in c.xover(max(start, end - 63), end)
+                       if spotnet.references_of(h["references"])), None)
+        if sample is None:
+            return None
+        num, refs = sample
+        tries = (("xpat", lambda: c.xpat("References", num, num, _wildmat(refs[0]))),
+                 ("xhdr", lambda: c.xhdr("References", num, num)))
+        for mode, fn in tries:
+            try:
+                rows = fn()
+            except NNTPError as e:
+                if not _unsupported(e):
+                    raise
+                continue
+            if any(n == num and refs[0] in spotnet.references_of(v) for n, v in rows):
+                return mode
+        return "xover"
+
+    def _find_refs(self, c: NNTP, start: int, end: int, mid: str) -> list[int]:
+        """Artikelnummers tussen start en end die naar spot `mid` verwijzen."""
+        if self._ref_mode is None:
+            self._ref_mode = self._pick_ref_mode(c, start, end)
+        mode = self._ref_mode or "xhdr"
+        size = {"xpat": 500_000, "xhdr": 100_000, "xover": 25_000}
+        out, a = [], start
+        while a <= end:
+            b = min(end, a + size[mode] - 1)
+            try:
+                if mode == "xpat":
+                    rows = c.xpat("References", a, b, _wildmat(mid))
+                elif mode == "xhdr":
+                    rows = c.xhdr("References", a, b)
+                else:
+                    rows = [(h["num"], h["references"]) for h in c.xover(a, b)]
+            except NNTPError as e:
+                if not _unsupported(e) or mode == "xover":
+                    raise
+                mode = self._ref_mode = "xhdr" if mode == "xpat" else "xover"  # kent de server niet: eenvoudiger
+                continue
+            out += [n for n, refs in rows if mid in spotnet.references_of(refs)]
+            a = b + 1
+        return out
+
+    def get_nzb(self, messageid: str, n: NNTP | None = None) -> bytes:
+        path = self.cache_dir / f"{self._safe(messageid)}.nzb"
+        if path.exists():
+            return path.read_bytes()
+
+        def fetch(c: NNTP) -> bytes:
+            full = self.spot_full(messageid, c)
+            if not full.nzb_segments:
+                raise NNTPError(0, "Spot verwijst niet naar een NZB")
+            parts = c.bodies(full.nzb_segments)
+            if any(p is None for p in parts):
+                raise NNTPError(430, "NZB is niet (meer) beschikbaar op de server")
+            return b"".join(b"".join(p) for p in parts)
+
+        data = fetch(n) if n is not None else self.pool.run(fetch)
+        nzb = spotnet.unspecial_zip(data)
+        path.write_bytes(nzb)
+        return nzb
+
+    def send(self, messageids: list[str]) -> dict:
+        """Stuurt spots naar SABnzbd. Geeft per spot het resultaat terug."""
+        s = self.db.settings()
+        demo_only = all(m.endswith("@demo.spot") for m in messageids)
+        sab = None if demo_only else self.sab()
+        results = []
+        for mid in messageids:
+            spot = self.db.get_spot(mid)
+            if not spot:
+                results.append({"messageid": mid, "ok": False, "error": "Spot niet gevonden"})
+                continue
+            if mid.endswith("@demo.spot"):
+                self.db.mark_downloaded(spot, "demo")
+                results.append({"messageid": mid, "ok": True, "title": spot["title"], "nzo_id": "demo", "demo": True})
+                continue
+            try:
+                nzb = self.get_nzb(mid)
+                cat = {"films": s["sab_cat_films"], "series": s["sab_cat_series"]}.get(spot["category"], s["sab_cat_other"])
+                nzo = sab.add_nzb(nzb, spot["title"], cat)
+                self.db.mark_downloaded(spot, nzo)
+                results.append({"messageid": mid, "ok": True, "title": spot["title"], "nzo_id": nzo})
+            except (NNTPError, SabError, ValueError, OSError) as e:
+                log.warning("versturen mislukt voor %s: %s", mid, e)
+                results.append({"messageid": mid, "ok": False, "title": spot["title"], "error": str(e)})
+        return {"sent": sum(r["ok"] for r in results), "failed": sum(not r["ok"] for r in results), "results": results}

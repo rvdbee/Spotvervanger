@@ -1,0 +1,943 @@
+import json
+import os
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from spotapp.releases import parse_release, Prefs, score
+from spotapp import spotnet
+from spotapp.spotnet import parse_xover_header, special_zip, unspecial_zip, parse_spot_xml
+from spotapp.db import DB
+from spotapp.nntp import NNTP
+from spotapp.sab import Sab
+from spotapp.service import SpotService
+from spotapp.series import build_show, all_seasons_plan
+from spotapp.app import create_app
+from spotapp.demo import seed
+
+from fake_nntp import FakeNNTPServer
+
+# De TestClient spreekt de app aan als 'testserver'; de adrescontrole moet die naam toelaten.
+os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")
+
+
+# ---------- releases ----------
+@pytest.mark.parametrize("title,name,kind,season,episode,pack", [
+    ("The.Last.of.Us.S02E03.1080p.WEB-DL", "The Last of Us", "serie", 2, 3, False),
+    ("Slow Horses S01-S04 1080p NLsubs", "Slow Horses", "serie", 1, None, True),
+    ("Friends Seizoen 3 DVDRip", "Friends", "serie", 3, None, True),
+    ("Breaking Bad 2x05 720p", "Breaking Bad", "serie", 2, 5, False),
+    ("Severance.S02.COMPLETE.2160p", "Severance", "serie", 2, None, True),
+    ("Whalefall (2026) - 2160p H265 - HDR10 - Dolby Vision - NLsub", "Whalefall", "film", None, None, False),
+    ("2012.2009.1080p.BluRay", "2012", "film", None, None, False),
+])
+def test_parse_release(title, name, kind, season, episode, pack):
+    r = parse_release(title)
+    assert (r.name, r.kind, r.season, r.episode, r.is_pack) == (name, kind, season, episode, pack)
+
+
+def test_whalefall_variants_share_key():
+    keys = {parse_release(t).key for t in [
+        "Whalefall (2026) - 1080p H265 - HDR10 - Dolby Vision - 768 kb/s Dolby Atmos - NLsub",
+        "Whalefall.2026.2160p.AMZN.WEB-DL.DDP5.1.HDR10.H.265-GP-M-NLsubs-Retail-Multi",
+        "Whalefall.2026.HDR.2160P.WEB.H265-POKE"]}
+    assert keys == {"whalefall"}
+
+
+def test_score_prefers_2160_nlsub():
+    p = Prefs(resolution=2160)
+    a = score(parse_release("X.2026.2160p.WEB-DL.H265.NLsubs"), p)
+    b = score(parse_release("X.2026.1080p.WEB-DL.H264.NLsubs"), p)
+    c = score(parse_release("X.2026.2160p.WEB-DL.H265"), p)
+    d = score(parse_release("X.2026.3D.1080p"), p)
+    assert a > b and a > c and b > d
+
+
+# ---------- spotnet ----------
+def test_parse_xover_header():
+    h = parse_xover_header("The.Last.of.Us.S02E03.2160p | tvtag", "Bart <abc-sdef@17a09b04c01d07z01.4500000000.99.1700000000.0.SIG>",
+                           "Tue, 01 Dec 2026 10:00:00 +0000", "<x1@spot.net>", 12)
+    assert h.hcat == 0 and h.subcats == {"a": [9], "b": [4], "c": [1], "d": [7], "z": [1]}
+    assert h.category == "series" and h.size == 4500000000 and h.poster == "Bart" and h.tag == "tvtag"
+    assert h.messageid == "x1@spot.net" and h.stamp > 1700000000
+
+
+def test_categories():
+    cat = spotnet.categorize
+    assert cat(0, {"z": [0], "d": [7]}) == "films"
+    assert cat(0, {"z": [3]}) == "erotiek"
+    assert cat(0, {"d": [23]}) == "erotiek"
+    assert cat(0, {"z": [2]}) == "boeken"
+    assert cat(1, {}) == "muziek"
+    # Erotisch genre wint, ook als de afzender er 'film' bij zette (zoals in Spotweb issue 306)
+    assert cat(0, {"a": [9], "b": [3], "c": [0], "d": [75], "z": [3, 0]}) == "erotiek"
+    assert cat(0, {"z": [0], "d": [75]}) == "erotiek" and cat(0, {"z": [1], "d": [89]}) == "erotiek"
+    # Genres 27-71 zijn geen erotiek: Aziatisch, Anime en boekgenres
+    assert cat(0, {"z": [0], "d": [28]}) == "films"
+    assert cat(0, {"z": [1], "d": [29]}) == "series"
+    assert cat(0, {"z": [2], "d": [48, 50]}) == "boeken"
+    assert cat(0, {"z": [0], "d": [41, 54]}) == "films"
+    # Oude spots zonder type
+    assert cat(0, {"a": [5]}) == "boeken" and cat(0, {"b": [4]}) == "series" and cat(0, {"d": [11]}) == "series"
+    assert cat(0, {"a": [9], "d": [7]}) == "films"
+    assert spotnet.genre_of(0, {"d": [29, 75]}) == "Anime, Hetero"
+    assert spotnet.genre_of(0, {"d": [48]}) == "Roman"
+
+
+def test_zip_roundtrip():
+    data = b"<nzb>\r\n=\x00 abc " * 50
+    enc = special_zip(data)
+    assert b"\n" not in enc and b"\r" not in enc
+    assert unspecial_zip(enc) == data
+
+
+def test_parse_spot_xml():
+    xml = ("<Spotnet><Posting><Key>7</Key><Created>1700000000</Created><Poster>Bart</Poster><Title>Film & zo</Title>"
+           "<Description>Mooi[br]verhaal</Description><Size>123</Size><Category>01<Sub>01a09</Sub><Sub>01d07</Sub></Category>"
+           "<NZB><Segment>n1@spot.net</Segment><Segment>n2@spot.net</Segment></NZB></Posting></Spotnet>")
+    s = parse_spot_xml(xml)
+    assert s.title == "Film & zo" and s.description == "Mooi\nverhaal" and s.hcat == 0
+    assert s.subcats == {"a": [9], "d": [7]} and s.nzb_segments == ["n1@spot.net", "n2@spot.net"]
+
+
+# ---------- end-to-end met nep-server en nep-SAB ----------
+NZB = b'<?xml version="1.0"?>\n<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file subject="test"></file></nzb>\n'
+
+
+@pytest.fixture
+def env(tmp_path):
+    now = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime())
+    eps = [("Show.S01E01.2160p.WEB-DL.NLsubs", "e1"), ("Show.S01E02.2160p.WEB-DL.NLsubs", "e2"),
+           ("Show.S01E02.1080p.WEB", "e2b"), ("Show.S01E03.2160p.WEB-DL.NLsubs", "e3"),
+           ("Show.S02E01.2160p.WEB-DL.NLsubs", "f1"), ("Whalefall.2026.2160p.WEB.NLsubs", "w1"),
+           ("Whalefall.2026.1080p.WEB", "w2")]
+    overview, heads, bodies = [], {}, {}
+    enc = special_zip(NZB)
+    for i, (t, mid) in enumerate(eps, start=100):
+        z = 1 if t.startswith("Show") else 0
+        overview.append({"num": i, "subject": t, "from": f"Bart <k@17a09d07z0{z}.1000.1.1700000000.0.S>", "date": now, "mid": f"{mid}@spot.net"})
+        xml = (f"<Spotnet><Posting><Title>{t}</Title><Category>01<Sub>01a09</Sub></Category>"
+               f"<NZB><Segment>{mid}-nzb@spot.net</Segment></NZB></Posting></Spotnet>")
+        heads[f"{mid}@spot.net"] = ["Subject: " + t, "X-XML: " + xml[:60], "X-XML: " + xml[60:]]
+        bodies[f"{mid}-nzb@spot.net"] = enc
+    srv = FakeNNTPServer("free.pt", overview, heads, bodies)
+
+    sab_calls = []
+
+    def sab_handler(req: httpx.Request):
+        mode = req.url.params.get("mode")
+        if req.url.params.get("apikey") != "KEY":
+            return httpx.Response(200, json={"status": False, "error": "API Key Incorrect"})
+        if mode == "addfile":
+            sab_calls.append({"name": req.url.params.get("nzbname"), "cat": req.url.params.get("cat"), "body": req.content})
+            return httpx.Response(200, json={"status": True, "nzo_ids": [f"SABnzbd_nzo_{len(sab_calls)}"]})
+        if mode == "version":
+            return httpx.Response(200, json={"version": "4.4.0"})
+        if mode == "get_cats":
+            return httpx.Response(200, json={"categories": ["*", "movies", "tv"]})
+        if mode == "queue":
+            return httpx.Response(200, json={"queue": {"speed": "10 M", "timeleft": "0:01:00", "slots": []}})
+        return httpx.Response(400)
+
+    db = DB(tmp_path / "t.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_port": srv.port, "nntp_ssl": False, "nntp_user": "u",
+                      "nntp_pass": "geheim", "sab_apikey": "KEY", "sab_url": "http://sab.local:8080"})
+    svc = SpotService(db, tmp_path / "cache", sab_transport=httpx.MockTransport(sab_handler))
+    app = create_app(db_path=str(tmp_path / "t.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    client = TestClient(app)
+    yield client, svc, sab_calls
+    srv.close()
+
+
+def test_full_flow(env):
+    client, svc, sab_calls = env
+    assert svc.sync() == 7, svc.status.message
+    st = client.get("/api/status").json()
+    assert st["counts"]["series"] == 5 and st["counts"]["films"] == 2
+
+    # Varianten samengevoegd: Whalefall 1 regel, 2160p NLsubs bovenaan
+    films = client.get("/api/spots?category=films").json()
+    assert len(films["groups"]) == 1 and films["groups"][0]["count"] == 2
+    assert films["groups"][0]["variants"][0]["messageid"] == "w1@spot.net"
+
+    # Eén aflevering versturen -> suggestie voor rest van seizoen
+    r = client.post("/api/send", json={"messageids": ["e1@spot.net"]}).json()
+    assert r["sent"] == 1 and sab_calls[0]["body"].count(NZB) == 1 and sab_calls[0]["cat"] == "tv"
+    sug = r["suggestion"]
+    assert sug["season"] == 1 and sug["season_count"] == 2 and sug["other_seasons"] == ["S02"]
+
+    # Seriedetail
+    show = client.get("/api/series/show").json()
+    assert [s["season"] for s in show["seasons"]] == [1, 2]
+    s1 = show["seasons"][0]
+    assert s1["plan"] == ["e1@spot.net", "e2@spot.net", "e3@spot.net"]  # beste versie van E02
+    assert s1["episodes"][0]["downloaded"]
+
+    # Rest van het seizoen: e1 is al verstuurd, dus alleen e2 en e3
+    r = client.post("/api/send/season", json={"namekey": "show", "season": 1}).json()
+    assert r["sent"] == 2
+    # Alle seizoenen: alleen S02E01 is nog over
+    r = client.post("/api/send/season", json={"namekey": "show"}).json()
+    assert r["sent"] == 1 and len(sab_calls) == 4
+
+    # Al verstuurd verbergen
+    left = client.get("/api/spots?category=series&hide_dl=true&group=false").json()
+    assert [g["variants"][0]["messageid"] for g in left["groups"]] == ["e2b@spot.net"]
+    assert client.get("/api/test/sab").json()["ok"]
+    assert client.get("/api/test/nntp").json()["ok"]
+    # Instellingen: geheimen gemaskeerd
+    assert client.get("/api/settings").json()["sab_apikey"] == "••••••••"
+
+
+def test_incremental_sync(env):
+    client, svc, _ = env
+    svc.sync()
+    assert svc.sync() == 0  # niets nieuws
+
+
+def test_wrong_password(env, tmp_path):
+    client, svc, _ = env
+    svc.db.save_settings({"nntp_pass": "fout"})
+    assert svc.sync() == 0 and "Inloggen mislukt" in svc.status.error
+
+
+def test_season_pack_preferred():
+    p = Prefs(resolution=1080)
+    mk = lambda mid, t, **kw: {"messageid": mid, "title": t, "namekey": "x", "name": "X", "stamp": 1, "size": 0,
+                               "rel": parse_release(t).to_dict(), **{k: v for k, v in parse_release(t).to_dict().items()
+                                                                     if k in ("season", "episode", "season_end", "episode_end", "is_pack")}}
+    spots = [mk("a", "X.S01E01.1080p.WEB-DL"), mk("b", "X.S01E02.1080p.WEB-DL"), mk("p", "X.S01.1080p.WEB-DL.NLsubs"),
+             mk("m", "X.S01-S03.720p")]
+    show = build_show(spots, p)
+    assert show["seasons"][0]["plan"] == ["p"] and show["seasons"][0]["plan_kind"] == "pakket"
+    assert all_seasons_plan(show, p) == ["m"]
+
+
+def test_demo(tmp_path):
+    app = create_app(db_path=str(tmp_path / "d.db"), data_dir=str(tmp_path), start_scheduler=False)
+    n = seed(app.state.db)
+    assert n > 100
+    c = TestClient(app)
+    shows = c.get("/api/series").json()["shows"]
+    assert {"Dijkwachters", "Kantoortuin"} <= {s["name"] for s in shows}
+    sev = c.get("/api/series/kantoortuin").json()
+    assert sev["seasons"][0]["missing"] == [4]
+    g = [x for x in c.get("/api/spots?q=diepzee").json()["groups"]]
+    assert len(g) == 1 and g[0]["count"] == 7 and g[0]["variants"][0]["resolution"] == 2160
+    mid = sev["seasons"][0]["episodes"][0]["best"]["messageid"]
+    r = c.post("/api/send", json={"messageids": [mid]}).json()
+    assert r["sent"] == 1 and r["suggestion"]["season_label"] == "S01"
+
+
+def _mk_server(n, newest_offset_days=0):
+    """n spots, artikel i is (n - i) dagen oud."""
+    ov = []
+    for i in range(1, n + 1):
+        t = time.gmtime(time.time() - (n - i + newest_offset_days) * 86400)
+        ov.append({"num": i, "subject": f"Flikken.Maastricht.S{1 + i // 10:02d}E{i % 10 + 1:02d}.1080p" if i % 2 else f"Film.Nummer.{i}.2020.1080p",
+                   "from": f"P <k@17a09d07z0{i % 2}.1000.1.1700000000.0.S>",
+                   "date": time.strftime("%a, %d %b %Y %H:%M:%S +0000", t), "mid": f"m{i}@spot.net"})
+    return FakeNNTPServer("free.pt", ov, {}, {})
+
+
+def _svc(tmp_path, srv, **settings):
+    db = DB(tmp_path / "b.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_port": srv.port, "nntp_ssl": False, "nntp_user": "u",
+                      "nntp_pass": "geheim", **settings})
+    return SpotService(db, tmp_path / "cache"), db
+
+
+def test_backfill_all_history(tmp_path):
+    srv = _mk_server(95)
+    svc, db = _svc(tmp_path, srv)
+    assert svc.sync(chunk=10) == 95  # alles, ook 94 dagen oud
+    assert db.count() == 95
+    srv.overview.append({"num": 96, "subject": "Nieuw.2026.2160p", "from": "P <k@17a09d07z00.1.1.1.0.S>",
+                         "date": time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime()), "mid": "m96@spot.net"})
+    assert svc.sync(chunk=10) == 1
+    srv.close()
+
+
+def test_backfill_respects_days_and_resumes(tmp_path):
+    srv = _mk_server(95)
+    svc, db = _svc(tmp_path, srv, history_days=30)
+    svc.sync(chunk=10)
+    assert 30 <= db.count() <= 41  # stopt na het blok waarin 30 dagen bereikt is
+    db.save_settings({"history_days": 0})  # daarna alles: gaat verder waar hij was
+    svc.sync(chunk=10)
+    assert db.count() == 95
+    srv.close()
+
+
+def test_migrate_old_database(tmp_path):
+    """Database van versie 1 (alleen laatste 14 dagen, geen 'low'-markering) vult zich aan."""
+    srv = _mk_server(50)
+    svc, db = _svc(tmp_path, srv)
+    svc._store(svc.nntp().connect().xover(40, 50))
+    db.set_last("free.pt", 50)
+    assert db.count() == 11
+    svc.sync(chunk=10)
+    assert db.count() == 50
+    srv.close()
+
+
+def test_fts_search(tmp_path):
+    srv = _mk_server(40)
+    svc, db = _svc(tmp_path, srv)
+    svc.sync()
+    assert db.fts
+    hits = db.query_spots(q="flikken maastricht")
+    assert len(hits) == 20 and all("Flikken" in h["title"] for h in hits)
+    assert len(db.query_spots(q="flik")) == 20               # prefix
+    assert len(db.query_spots(q="flikken -S02E02")) == 19    # uitsluiten
+    assert len(db.query_spots(q="Flikken.Maastricht.S01")) >= 1
+    # Met periode of 'alleen nieuw' (artikel i is 40 - i dagen oud; flikken = oneven nummers)
+    since = int(time.time() - 10.5 * 86400)
+    assert sorted(h["artnum"] for h in db.query_spots(q="flikken", since=since)) == [31, 33, 35, 37, 39]
+    assert sorted(h["artnum"] for h in db.query_spots(q="flik", since=since)) == [31, 33, 35, 37, 39]
+    assert sorted(h["artnum"] for h in db.query_spots(q="flikken", new_after=35)) == [37, 39]
+    assert sorted(h["artnum"] for h in db.query_spots(new_after=37)) == [38, 39, 40]
+    assert db.query_spots(new_after=40) == [] and db.new_counts(37)["series"] == 1
+    shows = db.shows_list(q="maastricht")
+    assert [r["namekey"] for r in shows] == ["flikken maastricht"]
+    assert shows[0]["n"] == 20 and sum(x["eps"] for x in shows[0]["seasons"]) == 20
+    # Rare invoer mag nooit een fout geven
+    for q in ['"', "-", "a_b", "*", "(", "NOT", "AND OR", "é", "S01E01-E02", "h.264", "--x"]:
+        db.query_spots(q=q)
+    srv.close()
+
+
+def test_migrate_v1_database(tmp_path):
+    """Een database uit versie 1 wordt bij het opstarten omgezet, met behoud van downloads en instellingen."""
+    import sqlite3
+    path = tmp_path / "v1.db"
+    c = sqlite3.connect(path)
+    c.executescript("""
+        CREATE TABLE spots (messageid TEXT PRIMARY KEY, artnum INTEGER DEFAULT 0, title TEXT NOT NULL, tag TEXT DEFAULT '',
+            poster TEXT DEFAULT '', hcat INTEGER DEFAULT 0, category TEXT DEFAULT 'films', subcats TEXT DEFAULT '{}',
+            genre TEXT DEFAULT '', size INTEGER DEFAULT 0, stamp INTEGER DEFAULT 0, name TEXT DEFAULT '', namekey TEXT DEFAULT '',
+            year INTEGER, kind TEXT DEFAULT 'film', season INTEGER, season_end INTEGER, episode INTEGER, episode_end INTEGER,
+            is_pack INTEGER DEFAULT 0, resolution INTEGER DEFAULT 0, rel TEXT DEFAULT '{}');
+        CREATE INDEX ix_spots_stamp ON spots(stamp DESC);
+        CREATE INDEX ix_spots_cat ON spots(category, stamp DESC);
+        CREATE VIRTUAL TABLE spots_fts USING fts5(title, poster, tag, content='spots', content_rowid='rowid');
+        CREATE TRIGGER spots_ai AFTER INSERT ON spots BEGIN
+          INSERT INTO spots_fts(rowid, title, poster, tag) VALUES (new.rowid, new.title, new.poster, new.tag); END;
+        CREATE TABLE downloads (messageid TEXT PRIMARY KEY, title TEXT, sent_at INTEGER, nzo_id TEXT DEFAULT '',
+            namekey TEXT DEFAULT '', season INTEGER, episode INTEGER);
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE sync_state (grp TEXT PRIMARY KEY, last INTEGER DEFAULT 0);
+        INSERT INTO settings VALUES ('nntp_user', '"testgebruiker"');
+        INSERT INTO sync_state VALUES ('free.pt', 500);
+        INSERT INTO downloads VALUES ('a@x', 'Show.S01E01', 1, 'nzo', 'show', 1, 1);
+    """)
+    for i, t in enumerate(["Show.S01E01.1080p", "Show.S01E02.1080p", "Film.2020.2160p.NLsubs"]):
+        c.execute("INSERT INTO spots(messageid, artnum, title, poster, hcat, subcats, size, stamp) VALUES (?,?,?,?,?,?,?,?)",
+                  (f"{'abc'[i]}@x", 400 + i, t, "Bart", 0, '{"a":[9],"z":[%d]}' % (0 if i == 2 else 1), 1000, 1700000000 + i))
+    c.commit()
+    c.close()
+    db = DB(path)
+    assert db.count() == 3 and db.category_counts()["series"] == 2
+    assert db.settings()["nntp_user"] == "testgebruiker" and db.get_last("free.pt") == 500
+    assert [s["title"] for s in db.query_spots(q="show")] == ["Show.S01E02.1080p", "Show.S01E01.1080p"]
+    assert db.query_spots(q="film")[0]["nlsub"] == 1
+    assert db.shows_list()[0]["downloaded"] == 1
+    assert db.oldest() == (400, 1700000000)
+    DB(path)  # tweede keer opstarten: niets meer te migreren
+    assert db.count() == 3
+
+
+def test_id_collision_and_prune(tmp_path):
+    from spotapp.db import spot_id
+    from spotapp.spotnet import genre_of
+    import spotapp.db as dbmod
+    db = DB(tmp_path / "c.db")
+    now = int(time.time())
+    orig = dbmod.spot_id
+    dbmod.spot_id = lambda stamp, mid: stamp << 20  # forceer botsingen
+    try:
+        hs = [spotnet.SpotHeader(messageid=f"m{i}@x", title=f"Show.S01E0{i}.720p", hcat=0, subcats={"z": [1]},
+                                 stamp=now, artnum=i) for i in range(1, 4)]
+        assert db.add_spots(hs, genre_of) == 3
+        assert db.add_spots(hs, genre_of) == 0  # dubbel: niets erbij
+    finally:
+        dbmod.spot_id = orig
+    old = [spotnet.SpotHeader(messageid=f"o{i}@x", title=f"Show.S02E0{i}.720p", hcat=0, subcats={"z": [1]},
+                              stamp=now - 400 * 86400, artnum=i) for i in range(1, 3)]
+    db.add_spots(old, genre_of)
+    sh = db.shows_list()[0]
+    assert sh["n"] == 5 and {x["season"]: x["eps"] for x in sh["seasons"]} == {1: 3, 2: 2}
+    assert db.prune(30) == 2
+    sh = db.shows_list()[0]
+    assert sh["n"] == 3 and {x["season"]: x["eps"] for x in sh["seasons"]} == {1: 3}
+    assert db.category_counts()["series"] == 3 and len(db.query_spots(q="show")) == 3
+
+
+def test_query_plans_use_order(tmp_path):
+    """De lijst- en zoekquery's moeten de volgorde uit de index halen (geen sortering van alle resultaten)."""
+    db = DB(tmp_path / "p.db")
+    c = db.conn()
+    plans = [
+        "SELECT s.* FROM spots s LEFT JOIN downloads d ON d.messageid = s.messageid WHERE s.category = 'films' ORDER BY s.id DESC LIMIT 10",
+        "SELECT s.* FROM spots s LEFT JOIN downloads d ON d.messageid = s.messageid WHERE s.category NOT IN ('erotiek') ORDER BY s.id DESC LIMIT 10",
+        "SELECT s.* FROM spots_fts f CROSS JOIN spots s ON s.id = f.rowid LEFT JOIN downloads d ON d.messageid = s.messageid "
+        "WHERE f.spots_fts MATCH '\"x\"*' AND s.category = 'films' ORDER BY f.rowid DESC LIMIT 10",
+    ]
+    for sql in plans:
+        plan = " | ".join(r[3] for r in c.execute("EXPLAIN QUERY PLAN " + sql))
+        assert "TEMP B-TREE" not in plan, plan
+
+
+def test_sync_in_separate_process(tmp_path):
+    srv = _mk_server(60)
+    svc, db = _svc(tmp_path, srv)
+    assert svc.start_sync()
+    assert not svc.start_sync()  # loopt al
+    assert svc.sync_status()["running"]
+    svc._proc.join(timeout=60)
+    st = svc.sync_status()
+    assert not st["running"] and st["added"] == 60 and st["message"].startswith("Klaar"), st
+    assert db.count() == 60
+    svc.stop()
+    srv.close()
+
+
+# ---------- afbeelding, reacties, nieuw-markering (versie 3) ----------
+JPEG = b"\xff\xd8\xff\xe0" + bytes(range(256)) * 20 + b"\xff\xd9"
+
+
+def _escape(data: bytes) -> bytes:
+    return data.replace(b"=", b"=D").replace(b"\n", b"=C").replace(b"\r", b"=B").replace(b"\x00", b"=A")
+
+
+@pytest.fixture
+def env3(tmp_path):
+    now = time.time()
+    fmt = lambda t: time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(t))
+    spots = [("Severance.S02E01.2160p.WEB-DL.NLsubs", "s1", 1), ("Whalefall.2026.2160p.WEB.NLsubs", "w1", 0)]
+    overview, heads, bodies = [], {}, {}
+    for i, (title, mid, z) in enumerate(spots, start=1):
+        overview.append({"num": i, "subject": title, "from": f"Bart <k@17a09d07z0{z}.1000.1.1.0.S>",
+                         "date": fmt(now - 3600 + i), "mid": f"{mid}@spot.net"})
+        img = f"<Image Width='100' Height='150'><Segment>{mid}-img1@spot.net</Segment><Segment>{mid}-img2@spot.net</Segment></Image>" if mid == "w1" else ""
+        xml = (f"<Spotnet><Posting><Title>{title}</Title><Description>Mooie film</Description>{img}"
+               f"<Category>01<Sub>01a09</Sub></Category><NZB><Segment>{mid}-nzb@spot.net</Segment></NZB></Posting></Spotnet>")
+        heads[f"{mid}@spot.net"] = ["Subject: " + title, "X-XML: " + xml]
+        bodies[f"{mid}-nzb@spot.net"] = special_zip(NZB)
+    enc = _escape(JPEG)
+    bodies["w1-img1@spot.net"], bodies["w1-img2@spot.net"] = enc[:700], enc[700:]
+    comments = []
+    for i, (mid, ref, who, text) in enumerate([
+            ("c1.8.a.b@spot.net", "w1@spot.net", "Henk", "Prima kwaliteit, NL subs kloppen."),
+            ("c2.x@spot.net", "w1@spot.net", "Piet", "Geluid loopt iets achter[br]maar verder goed"),
+            ("c3.9.a.b@spot.net", "w1@spot.net", "Kees", "Top!"),
+            ("c4@spot.net", "onbekend@spot.net", "X", "hoort bij spot die we niet hebben"),
+            ("c5@spot.net", "s1@spot.net", "Jan", "Aflevering 1 werkt")], start=500):
+        comments.append({"num": i, "subject": "Re: spot", "from": f"{who} <sig@x>", "date": fmt(now - 600 + i),
+                         "mid": mid, "refs": f"<{ref}>"})
+        heads[mid] = [f"From: {who} <sig@x>", "Subject: Re: spot", f"References: <{ref}>",
+                      f"Message-ID: <{mid}>", f"Date: {fmt(now - 600 + i)}"]
+        bodies[mid] = text.encode("utf-8")
+    srv = FakeNNTPServer("free.pt", overview, heads, bodies, groups={"free.usenet": comments})
+
+    def sab_handler(req: httpx.Request):
+        return httpx.Response(200, json={"status": True, "nzo_ids": ["SABnzbd_nzo_x"]})
+
+    db = DB(tmp_path / "t3.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_port": srv.port, "nntp_ssl": False, "nntp_user": "u",
+                      "nntp_pass": "geheim", "sab_apikey": "KEY"})
+    svc = SpotService(db, tmp_path / "nzb-cache", sab_transport=httpx.MockTransport(sab_handler))
+    app = create_app(db_path=str(tmp_path / "t3.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    yield TestClient(app), svc, db, srv
+    srv.close()
+
+
+def test_image_from_usenet(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    d = client.get("/api/spot/w1@spot.net").json()
+    assert d["description"] == "Mooie film" and d["image"] == "/api/image/w1%40spot.net"
+    r = client.get(d["image"])
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content == JPEG
+    # Tweede keer van schijf, ook als de server weg is
+    srv.close()
+    assert client.get(d["image"]).content == JPEG
+    assert client.get("/api/spot/s1@spot.net").json().get("image") in (None, "")
+
+
+def test_unsafe_links_from_spot_are_dropped(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    srv.heads["s1@spot.net"] = ["X-XML: <Spotnet><Posting><Title>x</Title><Image>javascript:alert(1)</Image>"
+                                "<Website>javascript:alert(2)</Website></Posting></Spotnet>"]
+    d = client.get("/api/spot/s1@spot.net").json()
+    assert d["image"] == "" and d["website"] == ""
+
+
+def test_sync_leaves_comments_alone(env3):
+    """Reacties worden niet meer bij het vernieuwen opgehaald, alleen als je erom vraagt."""
+    client, svc, db, srv = env3
+    svc.sync()
+    assert not any(cmd.upper().startswith("GROUP FREE.USENET") for cmd in srv.commands)
+    assert svc.status.message.startswith("Klaar: 2 nieuwe spots")
+    info = client.get("/api/comments/w1@spot.net").json()
+    assert info == {"comments": [], "pending": 0, "fetched_at": 0, "complete": False}
+
+
+def test_comments_on_request(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    srv.commands.clear()
+    info = client.post("/api/comments/w1@spot.net").json()
+    c = info["comments"]
+    assert [x["poster"] for x in c] == ["Henk", "Piet", "Kees"]
+    assert [x["rating"] for x in c] == [8, 0, 9]
+    assert c[1]["body"] == "Geluid loopt iets achter\nmaar verder goed"
+    assert info["fetched_at"] > 0 and not info["complete"]  # spot is nog jong: later kan er meer bijkomen
+    # Alleen de reacties op deze spot zijn opgehaald, de server zocht zelf (XPAT)
+    assert sorted(x for x in srv.commands if x.startswith("ARTICLE")) == ["ARTICLE 500", "ARTICLE 501", "ARTICLE 502"]
+    assert any(x.startswith("XPAT References 500-504 *w1@spot.net*") for x in srv.commands)
+    groups = client.get("/api/spots?q=whalefall").json()["groups"]
+    assert groups[0]["variants"][0]["comments"] == 3
+    # Bewaard: daarna zonder server te lezen
+    srv.close()
+    svc.server_changed()
+    again = client.get("/api/comments/w1@spot.net").json()
+    assert again["comments"] == c and again["fetched_at"] == info["fetched_at"]
+    assert client.get("/api/comments/s1@spot.net").json()["fetched_at"] == 0
+    assert client.post("/api/comments/s1@spot.net").status_code == 502  # server weg: nette foutmelding
+
+
+def test_comments_incremental(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    assert [x["body"] for x in client.post("/api/comments/s1@spot.net").json()["comments"]] == ["Aflevering 1 werkt"]
+    srv.groups["free.usenet"].append({"num": 600, "subject": "Re: spot", "from": "Nieuw <a@b>",
+                                      "date": time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime()),
+                                      "mid": "c6.7.a.b.c@spot.net", "refs": "<s1@spot.net>"})
+    srv.heads["c6.7.a.b.c@spot.net"] = ["From: Nieuw <a@b>", "References: <s1@spot.net>", "Message-ID: <c6.7.a.b.c@spot.net>"]
+    srv.bodies["c6.7.a.b.c@spot.net"] = b"Nog een reactie"
+    srv.commands.clear()
+    info = client.post("/api/comments/s1@spot.net").json()
+    assert [x["body"] for x in info["comments"]] == ["Aflevering 1 werkt", "Nog een reactie"]
+    assert [x for x in srv.commands if x.startswith("XPAT")] == ["XPAT References 505-600 *s1@spot.net*"]  # alleen het nieuwe stuk
+    assert db.comment_count(db.get_spot("s1@spot.net")["id"]) == 2
+    client.post("/api/comments/s1@spot.net")
+    assert db.comment_count(db.get_spot("s1@spot.net")["id"]) == 2  # niet dubbel
+
+
+@pytest.mark.parametrize("disabled,used", [({"XPAT"}, "XHDR"), ({"XPAT", "XHDR"}, "XOVER"), (set(), "XPAT")])
+def test_comments_without_xpat(env3, disabled, used):
+    """Niet elke server kan zelf zoeken; dan de verwijzingen ophalen en zelf filteren."""
+    client, svc, db, srv = env3
+    svc.sync()
+    srv.disabled = disabled
+    srv.commands.clear()
+    assert len(client.post("/api/comments/w1@spot.net").json()["comments"]) == 3
+    assert any(x.startswith(used) and "500-504" in x for x in srv.commands)
+    assert len(client.post("/api/comments/s1@spot.net").json()["comments"]) == 1
+
+
+def test_comments_xpat_that_finds_nothing(env3):
+    """Een server die XPAT wel 'kent' maar nooit iets vindt: eerst testen, dan XHDR gebruiken."""
+    client, svc, db, srv = env3
+    svc.sync()
+    srv.empty = {"XPAT"}
+    assert len(client.post("/api/comments/w1@spot.net").json()["comments"]) == 3
+    assert svc._ref_mode == "xhdr"
+
+
+def test_pool_reuses_and_recovers(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    before = srv.connections
+    client.get("/api/spot/w1@spot.net")
+    client.post("/api/comments/w1@spot.net")
+    client.get("/api/spot/s1@spot.net")
+    assert srv.connections == before + 1  # één verbinding hergebruikt
+    srv.drop_connections()                # server sluit inactieve verbindingen
+    assert client.post("/api/comments/s1@spot.net").json()["comments"][0]["poster"] == "Jan"
+    assert srv.connections == before + 2
+
+
+def test_old_comment_references_are_completed(env3):
+    """Verwijzingen die versie 3 al verzamelde (zonder tekst): bij ophalen aangevuld of opgeruimd."""
+    client, svc, db, srv = env3
+    svc.sync()
+    sid = db.get_spot("s1@spot.net")["id"]
+    stamp = spotnet.parse_date(srv.groups["free.usenet"][4]["date"])
+    from spotapp.db import spot_id
+    with db.conn() as c:
+        c.executemany("INSERT INTO comments(spot_id, id, artnum, rating) VALUES (?,?,?,0)",
+                      [(sid, spot_id(stamp, "c5@spot.net"), 504),   # bestaat: tekst erbij
+                       (sid, 12345, 999),                           # bestaat niet (meer)
+                       (sid, 67890, 500)])                          # nummer van een reactie op een andere spot
+        # versie 3 bewaarde een reactie die er niet meer was als lege tekst
+        c.execute("INSERT INTO comments(spot_id, id, artnum, rating, poster, body) VALUES (?, 555, 998, 0, '', '')", (sid,))
+    assert db.comment_count(sid) == 4
+    assert client.get("/api/comments/s1@spot.net").json()["comments"] == []
+    before = client.get("/api/comments/s1@spot.net").json()
+    assert before["pending"] == 3 and before["comments"] == []
+    info = client.post("/api/comments/s1@spot.net").json()
+    assert [(x["poster"], x["body"]) for x in info["comments"]] == [("Jan", "Aflevering 1 werkt")]
+    assert info["pending"] == 0 and db.comment_count(sid) == 1
+
+
+def test_purge_comments(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    client.post("/api/comments/w1@spot.net")
+    client.post("/api/comments/s1@spot.net")
+    db.set_last("free.usenet", 504)  # stand van het ophalen in versie 3
+    db.set_last("free.usenet:low", 500)
+    assert client.post("/api/purge/comments").json() == {"deleted": 4}
+    wid = db.get_spot("w1@spot.net")["id"]
+    assert db.comment_count(wid) == 0 and db.comment_scan(wid) is None
+    assert db.get_last("free.usenet") == 0 and db.get_last("free.usenet:low") == 0 and db.get_last("free.pt") > 0
+    assert client.get("/api/comments/w1@spot.net").json()["fetched_at"] == 0
+    # Daarna gewoon opnieuw op te halen; de teller klopt weer
+    assert len(client.post("/api/comments/w1@spot.net").json()["comments"]) == 3
+    assert db.comment_count(wid) == 3
+    assert client.post("/api/purge/comments").json() == {"deleted": 3}
+
+
+def test_comments_in_a_big_group(tmp_path):
+    """Zoeken in een grote groep: met een handvol steekproeven naar de juiste periode, en
+    alleen reacties tot 30 dagen na de spot. Daarna is die spot klaar: niets meer te zoeken."""
+    now = int(time.time())
+    fmt = lambda t: time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(t))
+    spot_t = now - 60 * 86400
+    ov = [{"num": 7, "subject": "Oud.2026.1080p", "from": "Bart <k@17a09d07z00.1.1.1.0.S>", "date": fmt(spot_t), "mid": "old@spot.net"}]
+    comments, heads, bodies = [], {}, {}
+    n = 100_000
+    for i in range(12_000):  # 120 dagen, 100 per dag, met af en toe een verkeerde klok
+        t = now - 120 * 86400 + i * 864 + (i % 7) * 30
+        if i % 97 == 0:
+            t -= 400 * 86400
+        comments.append({"num": n + i, "subject": "Re", "from": "X <x@y>", "date": fmt(t), "mid": f"r{i}@spot.net",
+                         "refs": "<other@spot.net>"})
+    hits = {}
+    for days, k in [(-0.5, 3000), (2, 6000), (29, 8900), (45, 10400)]:  # reacties op 'old' op deze dagen na de spot
+        k = next(j for j in range(12_000) if spotnet.parse_date(comments[j]["date"]) >= spot_t + days * 86400 and j % 97)
+        comments[k]["refs"] = "<old@spot.net>"
+        mid = comments[k]["mid"]
+        heads[mid] = [f"Message-ID: <{mid}>", f"Date: {comments[k]['date']}", "From: Lezer <l@x>", "References: <old@spot.net>"]
+        bodies[mid] = f"na {days} dagen".encode()
+        hits[days] = comments[k]["num"]
+    srv = FakeNNTPServer("free.pt", ov, heads, bodies, groups={"free.usenet": comments})
+    svc, db = _svc(tmp_path, srv)
+    svc.sync()
+    t0 = time.time()
+    info = svc.fetch_comments("old@spot.net")
+    took = time.time() - t0
+    assert [c["body"] for c in info["comments"]] == ["na -0.5 dagen", "na 2 dagen", "na 29 dagen"]  # 45 dagen: te laat
+    assert info["complete"]
+    probes = [x for x in srv.commands if x.startswith("XOVER")]
+    assert len(probes) <= 30, probes
+    xpat = [x for x in srv.commands if x.startswith("XPAT")]
+    lo, hi = (int(v) for v in xpat[-1].split()[2].split("-"))
+    assert lo <= hits[-0.5] and hits[29] <= hi and hi - lo < 3100 + 2 * 2000, xpat  # ongeveer 31 dagen van de 120
+    assert took < 5
+    srv.commands.clear()
+    assert svc.fetch_comments("old@spot.net")["comments"] == info["comments"]
+    assert not [x for x in srv.commands if x.startswith(("XPAT", "XHDR", "XOVER", "ARTICLE"))]  # al klaar
+    srv.close()
+
+
+def _new_spot(srv, num, mid, title="Nieuwe.Film.2026.2160p.NLsubs", z=0, age=0):
+    srv.overview.append({"num": num, "subject": title, "from": f"Bart <k@17a09d07z0{z}.1.1.1.0.S>",
+                         "date": time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(time.time() - age)),
+                         "mid": mid})
+
+
+def test_new_since_last_look(env3, tmp_path):
+    """Nieuw (dikgedrukt) = sinds je de vorige keer keek; blijft zo tot het programma opnieuw start."""
+    _, svc, db, srv = env3
+    svc.sync()
+    start = lambda: TestClient(create_app(db_path=str(tmp_path / "t3.db"), data_dir=str(tmp_path),
+                                          service=svc, start_scheduler=False))
+    client = start()
+    st = client.get("/api/status").json()
+    assert sum(st["new_counts"].values()) == 0
+    _new_spot(srv, 3, "n1@spot.net")       # komt binnen terwijl het programma openstaat
+    svc.sync()
+    st = client.get("/api/status").json()
+    assert st["new_counts"]["films"] == 1 and st["new_counts"]["series"] == 0
+    only = client.get("/api/spots?only_new=true").json()
+    assert [g["variants"][0]["messageid"] for g in only["groups"]] == ["n1@spot.net"]
+    assert only["groups"][0]["variants"][0]["artnum"] > only["new_after"] == st["new_after"]
+    shows = client.get("/api/series").json()["shows"]
+    assert [x["new"] for x in shows] == [False]
+    assert len(client.get("/api/spots").json()["groups"]) == 3
+    assert client.get("/api/status").json()["new_counts"]["films"] == 1  # blijft nieuw zolang hij draait
+    client = start()                        # opnieuw opstarten: wat je al zag is niet meer nieuw
+    assert sum(client.get("/api/status").json()["new_counts"].values()) == 0
+    _new_spot(srv, 4, "n2@spot.net")        # binnengekomen zonder dat je keek (venster dicht)
+    svc.sync()
+    client = start()
+    assert client.get("/api/status").json()["new_counts"]["films"] == 1
+    assert [g["variants"][0]["messageid"] for g in client.get("/api/spots?only_new=1").json()["groups"]] == ["n2@spot.net"]
+    # Komt later binnen dan de datum doet vermoeden (oudere datum): toch nieuw
+    _new_spot(srv, 5, "n3@spot.net", "Severance.S02E02.2160p.WEB-DL.NLsubs", z=1, age=7200)
+    svc.sync()
+    assert client.get("/api/status").json()["new_counts"]["series"] == 1
+    assert [x["new"] for x in client.get("/api/series").json()["shows"]] == [True]
+    eps = client.get("/api/series/severance").json()["seasons"][0]["episodes"]
+    assert [e["best"]["artnum"] > client.get("/api/status").json()["new_after"] for e in eps] == [False, True]
+
+
+def test_migrate_v2_to_v5(tmp_path):
+    """Een database van versie 2 wordt bijgewerkt; alles blijft staan. De oude instelling 'Afzenders
+    negeren' wordt de lijst met geblokkeerde afzenders."""
+    import importlib.util
+    import sqlite3
+    from pathlib import Path
+    from spotapp.spotnet import genre_of
+    spec = importlib.util.spec_from_file_location("spotapp._db_v2", Path(__file__).parent / "fixtures" / "db_v2.py")
+    v2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(v2)
+    path = tmp_path / "v2.db"
+    old = v2.DB(path)
+    old.add_spots([spotnet.SpotHeader(messageid=f"m{i}@x", title=f"Show.S01E0{i}.1080p", hcat=0, subcats={"z": [1]},
+                                      stamp=1700000000 + i, artnum=i) for i in range(1, 4)], genre_of)
+    old.add_spots([spotnet.SpotHeader(messageid="spam@x", title="Show.S01E09.1080p", hcat=0, subcats={"z": [1]},
+                                      stamp=1700000009, artnum=9, poster="SpamKoning")], genre_of)
+    old.save_settings({"nntp_user": "testgebruiker", "blocked_posters": " spamkoning , Iemand Anders,"})
+    old.mark_downloaded(old.get_spot("m1@x"), "nzo")
+    assert old.conn().execute("PRAGMA user_version").fetchone()[0] == 2
+    assert len(old.query_spots(q="show")) == 4 and old.shows_list()[0]["n"] == 4
+    old.conn().close()
+    db = DB(path)
+    assert db.conn().execute("PRAGMA user_version").fetchone()[0] == 5
+    assert db.count() == 3 and db.settings()["nntp_user"] == "testgebruiker" and db.downloaded_ids() == {"m1@x"}
+    assert [b["name"] for b in db.blocked_list()] == ["Iemand Anders", "spamkoning"]
+    assert "blocked_posters" not in db.settings() and db.get_spot("spam@x")["hidden"] == 1
+    assert db.blocked_list()[1]["spots"] == 1 and db.hidden_counts() == {"total": 1, "blocked": 1, "new": 0}
+    sid = db.get_spot("m2@x")["id"]
+    assert db.comment_count(sid) == 0
+    db.save_comments(sid, [(1700000100 << 20, 501, 7, "Henk", "Goed")], [], upto=501, done=False)
+    assert db.comment_count(sid) == 1 and len(db.query_spots(q="show")) == 3
+    assert [r["ncomments"] for r in db.query_spots(q="show")] == [0, 1, 0]
+    assert db.shows_list()[0]["n"] == 3
+    DB(path)  # nogmaals openen: niets te doen
+
+
+def _spot(mid, title, subcats, stamp=1700000000, artnum=0):
+    return spotnet.SpotHeader(messageid=mid, title=title, hcat=0, subcats=subcats, stamp=stamp, artnum=artnum, poster="P")
+
+
+def test_migrate_v3_recategorizes(tmp_path):
+    """Versie 3 zette ook boeken, anime en Aziatische films onder erotiek. Bij het bijwerken komen
+    die terug in hun eigen categorie (ook in het series-overzicht); echte erotiek blijft."""
+    from spotapp.spotnet import genre_of
+    path = tmp_path / "v3.db"
+    db = DB(path)
+    db.add_spots([_spot("b@x", "Een Roman - Schrijver", {"a": [5], "d": [48], "z": [2]}),
+                  _spot("a1@x", "Anime.Show.S01E01.1080p", {"a": [9], "d": [29], "z": [1]}),
+                  _spot("a2@x", "Anime.Show.S01E02.1080p", {"a": [9], "d": [29], "z": [1]}),
+                  _spot("f@x", "Aziatische.Film.2024.1080p", {"a": [9], "d": [28], "z": [0]}),
+                  _spot("x@x", "Iets.Erotisch.1080p", {"a": [9], "d": [75], "z": [3, 0]}),
+                  _spot("y@x", "Ook.Erotisch.S01E01", {"d": [23]}),
+                  _spot("g@x", "Gewone.Film.2024.1080p", {"a": [9], "d": [7], "z": [0]})], genre_of)
+    with db.conn() as c:  # zoals versie 3 ze had ingedeeld
+        c.execute("UPDATE spots SET category = 'erotiek', kind = 'overig' WHERE messageid IN ('b@x','a1@x','a2@x','f@x')")
+    db.rebuild_summaries()
+    db.conn().execute("PRAGMA user_version = 3")
+    assert db.category_counts()["erotiek"] == 6 and db.shows_list() == []
+    db.conn().close()
+    db = DB(path)
+    assert db.conn().execute("PRAGMA user_version").fetchone()[0] == 5
+    cats = {m: db.get_spot(m)["category"] for m in ("b@x", "a1@x", "a2@x", "f@x", "x@x", "y@x", "g@x")}
+    assert cats == {"b@x": "boeken", "a1@x": "series", "a2@x": "series", "f@x": "films", "x@x": "erotiek",
+                    "y@x": "erotiek", "g@x": "films"}
+    counts = db.category_counts()
+    assert (counts["erotiek"], counts["series"], counts["films"], counts["boeken"]) == (2, 2, 2, 1)
+    shows = db.shows_list()
+    assert [(s["namekey"], s["n"]) for s in shows] == [("anime show", 2)]
+    assert db.get_spot("a1@x")["kind"] == "serie" and db.get_spot("f@x")["kind"] == "film"
+
+
+def test_hide_erotiek(tmp_path):
+    from spotapp.spotnet import genre_of
+    app = create_app(db_path=str(tmp_path / "e.db"), data_dir=str(tmp_path), start_scheduler=False)
+    db = app.state.db
+    now = int(time.time())
+    db.add_spots([_spot("f@x", "Film.Een.2024.1080p", {"z": [0], "d": [7]}, now - 50, 1),
+                  _spot("e@x", "Film.Twee.2024.1080p", {"z": [3], "d": [75]}, now - 40, 2),
+                  _spot("a@x", "Anime.Drie.S01E01.1080p", {"z": [1], "d": [29]}, now - 30, 3)], genre_of)
+    c = TestClient(app)
+    mids = lambda url: sorted(v["messageid"] for g in c.get(url).json()["groups"] for v in g["variants"])
+    # Standaard: niet onder Alles, wel onder Erotiek
+    assert mids("/api/spots") == ["a@x", "f@x"] and mids("/api/spots?q=film") == ["f@x"]
+    assert mids("/api/spots?category=erotiek") == ["e@x"]
+    st = c.get("/api/status").json()
+    assert st["hide_erotiek"] and not st["hide_erotiek_all"] and st["counts"]["erotiek"] == 1
+    # Uit: overal
+    c.post("/api/settings", json={"hide_erotiek": False})
+    assert mids("/api/spots") == ["a@x", "e@x", "f@x"]
+    # Helemaal verbergen: nergens, ook niet in de eigen categorie of bij zoeken
+    c.post("/api/settings", json={"hide_erotiek_all": True})
+    assert mids("/api/spots") == ["a@x", "f@x"] and mids("/api/spots?category=erotiek") == []
+    assert mids("/api/spots?q=twee") == [] and c.get("/api/status").json()["hide_erotiek_all"]
+    db.runtime_set("last_seen", 0)
+    assert c.get("/api/spots?category=films").json()["groups"][0]["variants"][0]["genre"] == "Drama"
+    assert c.get("/api/spots?category=series").json()["groups"][0]["variants"][0]["genre"] == "Anime"
+
+
+def test_adrescontrole(tmp_path, monkeypatch):
+    from spotapp.app import host_allowed
+    monkeypatch.setattr("socket.gethostname", lambda: "MIJN-PC")
+    assert host_allowed("127.0.0.1:8765") and host_allowed("localhost:8765") and host_allowed("[::1]:8765")
+    assert host_allowed("192.168.1.20:8765") and host_allowed("mijn-pc:8765") and host_allowed("Mijn-PC.fritz.box:8765")
+    assert not host_allowed("evil.example:8765") and not host_allowed("mijn-pc-evil.example") and not host_allowed("")
+    assert host_allowed("spots.thuis", {"spots.thuis"})
+    app = create_app(db_path=str(tmp_path / "h.db"), data_dir=str(tmp_path), start_scheduler=False)
+    c = TestClient(app, base_url="http://127.0.0.1:8765")
+    assert c.get("/api/settings").status_code == 200
+    # DNS-rebinding: een website met een eigen domeinnaam die naar 127.0.0.1 wijst
+    assert c.get("/api/settings", headers={"host": "evil.example:8765"}).status_code == 403
+    # Een andere website probeert de instellingen te wijzigen of iets te wissen
+    r = c.post("/api/settings", json={"sab_url": "http://evil.example"}, headers={"origin": "http://evil.example"})
+    assert r.status_code == 403 and c.get("/api/settings").json()["sab_url"] == "http://localhost:8080"
+    assert c.post("/api/purge/comments", headers={"origin": "null"}).status_code == 403
+    # De app zelf mag het wel
+    r = c.post("/api/settings", json={"sab_url": "http://localhost:9090"}, headers={"origin": "http://127.0.0.1:8765"})
+    assert r.status_code == 200 and r.json()["sab_url"] == "http://localhost:9090"
+
+
+def _poster_spot(mid, title, poster, days_ago, artnum, z=0):
+    return spotnet.SpotHeader(messageid=mid, title=title, hcat=0, subcats={"z": [z], "d": [7]}, poster=poster,
+                              stamp=int(time.time() - days_ago * 86400), artnum=artnum)
+
+
+def test_block_poster(tmp_path):
+    """Een geblokkeerde afzender verdwijnt overal: lijst, zoeken, tellers, 'nieuw' en series. Terughalen
+    zet alles terug; nieuwe spots van een geblokkeerde afzender komen meteen verborgen binnen."""
+    from spotapp.spotnet import genre_of
+    app = create_app(db_path=str(tmp_path / "b.db"), data_dir=str(tmp_path), start_scheduler=False)
+    db, client = app.state.db, TestClient(app)
+    db.add_spots([_poster_spot("g1@x", "Gewoon.S01E01.1080p", "Goed", 3, 1, z=1),
+                  _poster_spot("g2@x", "Gewoon.S01E02.1080p", "Goed", 2, 2, z=1),
+                  _poster_spot("s1@x", "Gewoon.S01E03.1080p", "Spammer", 2, 3, z=1),
+                  _poster_spot("s2@x", "Alleen.Spam.S01E01.1080p", "Spammer", 1, 4, z=1),
+                  _poster_spot("s3@x", "Gewoon.Film.2024.1080p", "SPAMMER", 1, 5),
+                  _poster_spot("f1@x", "Gewoon.Film.2024.2160p", "Goed", 1, 6)], genre_of)
+    status = lambda: client.get("/api/status").json()
+    titles = lambda **p: sorted(v["title"] for g in client.get("/api/spots", params={"group": False, **p}).json()["groups"]
+                                for v in g["variants"])
+    before = status()
+    assert before["total"] == 6 and before["hidden"] == 0
+    assert [(s["namekey"], s["spots"]) for s in client.get("/api/series").json()["shows"]] == [("alleen spam", 1), ("gewoon", 3)]
+    new_after = 2  # alles na artikel 2 telt als nieuw
+    assert db.new_counts(new_after)["series"] == 2 and db.new_counts(new_after)["films"] == 2
+
+    r = client.post("/api/blocked", json={"name": " spammer "})
+    assert r.status_code == 200 and r.json() == {"name": "spammer", "hidden": 3}
+    st = status()
+    assert st["total"] == 3 and st["counts"]["series"] == 2 and st["counts"]["films"] == 1 and st["hidden"] == 3
+    assert titles() == ["Gewoon.Film.2024.2160p", "Gewoon.S01E01.1080p", "Gewoon.S01E02.1080p"]
+    assert titles(q="spam") == [] and titles(q="gewoon film") == ["Gewoon.Film.2024.2160p"]
+    assert db.new_counts(new_after)["series"] == 0 and db.new_counts(new_after)["films"] == 1
+    assert [(s["namekey"], s["spots"]) for s in client.get("/api/series").json()["shows"]] == [("gewoon", 2)]
+    show = client.get("/api/series/gewoon").json()
+    assert [e["episode"] for e in show["seasons"][0]["episodes"]] == [1, 2]
+    lst = client.get("/api/blocked").json()
+    assert [(b["name"], b["spots"]) for b in lst["items"]] == [("spammer", 3)]
+    assert lst["hidden"] == {"total": 3, "blocked": 3, "new": 0}
+    # Nieuwe spots van een geblokkeerde afzender komen verborgen binnen
+    db.add_spots([_poster_spot("s4@x", "Gewoon.S01E04.1080p", "Spammer", 0, 7, z=1)], genre_of)
+    assert db.get_spot("s4@x")["hidden"] == 1 and status()["total"] == 3
+    assert [s["n"] for s in db.shows_list()] == [2]
+    # Nog een keer blokkeren (andere schrijfwijze) verandert niets
+    assert client.post("/api/blocked", json={"name": "SPAMMER"}).json()["hidden"] == 0
+    assert len(client.get("/api/blocked").json()["items"]) == 1
+    assert client.post("/api/blocked", json={"name": "  "}).status_code == 400
+
+    r = client.post("/api/unblock", json={"name": "Spammer"})
+    assert r.status_code == 200 and r.json()["shown"] == 4
+    st = status()
+    assert st["total"] == 7 and st["hidden"] == 0 and client.get("/api/blocked").json()["items"] == []
+    assert sorted((s["namekey"], s["n"]) for s in db.shows_list()) == [("alleen spam", 1), ("gewoon", 4)]
+    assert db.new_counts(new_after)["series"] == 3
+    show = client.get("/api/series/gewoon").json()
+    assert [e["episode"] for e in show["seasons"][0]["episodes"]] == [1, 2, 3, 4]
+    # Zelfde stand als wanneer alles opnieuw wordt berekend
+    snap = lambda: (db.category_counts(), [tuple(r) for r in db.conn().execute("SELECT * FROM show_seasons ORDER BY 1, 2, 3, 4")])
+    a = snap()
+    db.rebuild_summaries()
+    assert snap() == a
+
+
+def test_hide_new_posters(tmp_path):
+    """Optie 'nieuwe afzenders verbergen': standaard uit. Aan = afzenders met minder dan 10 spots of die
+    korter dan een maand actief zijn, verdwijnen tot ze dat niet meer zijn."""
+    from spotapp.spotnet import genre_of
+    app = create_app(db_path=str(tmp_path / "n.db"), data_dir=str(tmp_path), start_scheduler=False)
+    db, client = app.state.db, TestClient(app)
+    spots = [_poster_spot(f"v{i}@x", f"Vaste.Film.{i}.2020.1080p", "Vaste", 200 - i, i) for i in range(12)]
+    spots += [_poster_spot(f"r{i}@x", f"Recent.Film.{i}.2020.1080p", "Recent", 20 - i, 100 + i) for i in range(12)]
+    spots += [_poster_spot(f"w{i}@x", f"Weinig.Film.{i}.2020.1080p", "Weinig", 150 - i, 200 + i) for i in range(3)]
+    db.add_spots(spots, genre_of)
+    assert client.get("/api/settings").json()["hide_new_posters"] is False
+    assert client.get("/api/status").json()["total"] == 27
+    settings = client.get("/api/settings").json()
+    assert client.post("/api/settings", json={**settings, "hide_new_posters": True}).status_code == 200
+    st = client.get("/api/status").json()
+    assert st["total"] == 12 and st["hidden"] == 15
+    assert {v["poster"] for g in client.get("/api/spots").json()["groups"] for v in g["variants"]} == {"Vaste"}
+    assert db.hidden_counts() == {"total": 15, "blocked": 0, "new": 15}
+    # Nieuwe spots: een onbekende afzender komt verborgen binnen, een vaste niet
+    db.add_spots([_poster_spot("x@x", "Vers.Film.2026.1080p", "Vers", 0, 300),
+                  _poster_spot("v99@x", "Vaste.Film.99.2026.1080p", "Vaste", 0, 301)], genre_of)
+    assert db.get_spot("x@x")["hidden"] == 2 and db.get_spot("v99@x")["hidden"] == 0
+    # Blokkeren en 'nieuw' samen: pas zichtbaar als beide redenen weg zijn
+    db.block_poster("Weinig")
+    assert db.hidden_counts() == {"total": 16, "blocked": 3, "new": 16}
+    # 'Weinig' plaatst er genoeg bij: na het ophalen (refresh) niet meer nieuw, wel nog geblokkeerd
+    db.add_spots([_poster_spot(f"w{i}@x", f"Weinig.Film.{i}.2020.1080p", "Weinig", 140 - i, 200 + i) for i in range(3, 12)],
+                 genre_of)
+    db.refresh_new_posters()
+    assert db.hidden_counts() == {"total": 25, "blocked": 12, "new": 13}
+    db.unblock_poster("Weinig")
+    assert db.hidden_counts() == {"total": 13, "blocked": 0, "new": 13}
+    # Optie weer uit: alles terug
+    assert client.post("/api/settings", json={**settings, "hide_new_posters": False}).status_code == 200
+    assert client.get("/api/status").json()["total"] == 38 and db.hidden_counts()["total"] == 0
+
+
+def test_new_posters_short_history(tmp_path):
+    """Met maar een paar dagen geschiedenis is iedereen 'kort actief': dan telt alleen het aantal spots."""
+    from spotapp.spotnet import genre_of
+    db = DB(tmp_path / "k.db")
+    db.add_spots([_poster_spot(f"a{i}@x", f"Film.{i}.2020.1080p", "Veel", 5 - i * 0.1, i) for i in range(12)]
+                 + [_poster_spot("b@x", "Film.B.2020.1080p", "Een", 1, 50)], genre_of)
+    db.save_settings({"hide_new_posters": True})
+    db.refresh_new_posters()
+    assert db.get_spot("b@x")["hidden"] == 2 and db.get_spot("a0@x")["hidden"] == 0
+
+
+def test_sync_at_startup(tmp_path, monkeypatch):
+    """Bij het opstarten altijd meteen ophalen, ook als de vorige keer net geweest is."""
+    db = DB(tmp_path / "s.db")
+    svc = SpotService(db, tmp_path / "cache")
+    db.runtime_set("sync", {"last_run": int(time.time())})
+    calls = []
+    monkeypatch.setattr(svc, "start_sync", lambda: calls.append(1) or True)
+    monkeypatch.setattr(svc, "sync_running", lambda: False)
+    svc.start_scheduler()  # nog geen Usenet-gegevens: niets doen
+    time.sleep(0.3)
+    svc._stop.set()
+    assert calls == []
+    db.save_settings({"nntp_user": "u"})
+    svc2 = SpotService(db, tmp_path / "cache")
+    monkeypatch.setattr(svc2, "start_sync", lambda: calls.append(2) or True)
+    monkeypatch.setattr(svc2, "sync_running", lambda: False)
+    svc2.start_scheduler()
+    for _ in range(50):
+        if calls:
+            break
+        time.sleep(0.05)
+    svc2._stop.set()
+    assert calls == [2]

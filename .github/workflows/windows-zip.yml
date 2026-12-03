@@ -1,0 +1,147 @@
+# Maakt de Windows-zip met Python erin: uitpakken en start.bat dubbelklikken is genoeg.
+# Bij elke nieuwe versie (VERSION gewijzigd op main) komt de zip onder Releases.
+name: Windows-zip
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_VERSION: "3.13"
+  # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
+  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Broncode ophalen
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
+          python -m zipfile -e src.zip src
+          echo "SRC=$(ls -d src/*/ | head -1)" >> "$GITHUB_ENV"
+      - name: Tests
+        run: |
+          cd "$SRC"
+          python -m pip install --disable-pip-version-check -q -r requirements.txt pytest
+          python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
+          python -m pytest -q
+
+  zip:
+    needs: tests
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Broncode ophalen
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
+          python -m zipfile -e src.zip src
+          SRC=$(ls -d src/*/ | head -1)
+          APPVER=$(tr -d '\r\n ' < "$SRC/VERSION")
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          echo "APPVER=$APPVER" >> "$GITHUB_ENV"
+          echo "OUT=Spotvervanger-$APPVER" >> "$GITHUB_ENV"
+      - name: Losse Python van python.org met de pakketten erin
+        run: |
+          VER=$(python -c "import platform; print(platform.python_version())")
+          TAG=$(python -c "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]}')")
+          APP="dist/$OUT"
+          mkdir -p "$APP/python"
+          curl -fsSL -o embed.zip "https://www.python.org/ftp/python/$VER/python-$VER-embed-amd64.zip"
+          python -m zipfile -e embed.zip "$APP/python"
+          python -m pip install --disable-pip-version-check -q --no-compile \
+            --target "$APP/python/Lib/site-packages" -r "$SRC/requirements.txt"
+          rm -rf "$APP/python/Lib/site-packages/bin"
+          # Zoekpad van de losse Python: eigen bibliotheek, de pakketten en de app-map erboven
+          printf 'python%s.zip\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$APP/python/python$TAG._pth"
+          cp -r "$SRC/spotapp" "$SRC/start.bat" "$SRC/start-demo.bat" "$SRC/README.md" "$SRC/LICENSE" \
+            "$SRC/VERSION" "$SRC/requirements.txt" "$APP/"
+          find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
+          echo "Python $VER"; du -sh "$APP"
+      - name: Proefstart op Windows (demo en ophaalproces)
+        shell: pwsh
+        run: |
+          Set-Location "dist/$env:OUT"
+          $p = Start-Process -FilePath "python\python.exe" -PassThru -NoNewWindow `
+            -ArgumentList "-m", "spotapp", "--demo", "--data", "$env:RUNNER_TEMP\demo", "--port", "8766"
+          $ok = $false
+          for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { $ok = (Invoke-RestMethod "http://127.0.0.1:8766/api/status").total -gt 0 } catch { }
+          }
+          try {
+            if (-not $ok) { throw "De app start niet met de meegeleverde Python" }
+            # Blokkeren en de instellingen opslaan gebruiken de SQLite van de meegeleverde Python
+            $api = "http://127.0.0.1:8766/api"
+            $json = @{ "Content-Type" = "application/json" }
+            $r = Invoke-RestMethod "$api/blocked" -Method Post -Headers $json -Body '{"name": "Duinvos"}'
+            if ($r.hidden -lt 1) { throw "Blokkeren werkt niet" }
+            $s = Invoke-RestMethod "$api/settings"
+            $s.hide_new_posters = $true
+            Invoke-RestMethod "$api/settings" -Method Post -Headers $json -Body ($s | ConvertTo-Json) | Out-Null
+            $st = Invoke-RestMethod "$api/status"
+            Write-Output "Proefstart: $($st.total) zichtbaar, $($st.hidden) verborgen"
+            if ($st.hidden -lt $r.hidden) { throw "Verbergen werkt niet" }
+          } finally {
+            Stop-Process -Id $p.Id -Force
+          }
+          # Het ophalen draait in een apart proces (spawn): dat moet de app ook kunnen laden
+          @'
+          import multiprocessing as mp
+
+          def werk(q):
+              import spotapp.app, spotapp.service  # alles wat het ophaalproces nodig heeft
+              q.put("ok")
+
+          if __name__ == "__main__":
+              ctx = mp.get_context("spawn")
+              q = ctx.Queue()
+              p = ctx.Process(target=werk, args=(q,))
+              p.start()
+              print("apart proces:", q.get(timeout=60))
+              p.join(60)
+              assert p.exitcode == 0
+          '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\proef.py"
+          python\python.exe "$env:RUNNER_TEMP\proef.py"
+          if ($LASTEXITCODE -ne 0) { throw "Apart proces werkt niet" }
+      - name: Zip maken
+        run: |
+          cd dist
+          python -m zipfile -c "../$OUT-windows.zip" "$OUT"
+          ls -la "../$OUT-windows.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.OUT }}-windows
+          path: ${{ env.OUT }}-windows.zip
+      - name: Onder Releases zetten
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          if gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "v$APPVER" "$OUT-windows.zip" --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "v$APPVER" "$OUT-windows.zip" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Spotvervanger $APPVER" \
+              --notes "Download $OUT-windows.zip, pak hem uit in een eigen map en dubbelklik op start.bat. Python zit erin, je hoeft niets te installeren. Bijwerken: pak de zip uit over je oude map; je instellingen en spots in de map data blijven bewaard."
+          fi

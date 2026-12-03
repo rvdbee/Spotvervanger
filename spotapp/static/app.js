@@ -1,0 +1,717 @@
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Alleen gewone weblinks of onze eigen afbeeldingen (een spot kan van iedereen komen)
+const safeUrl = (u) => (/^(https?:\/\/|\/api\/image\/)/i.test(u || "") ? u : "");
+
+const state = {
+  view: "list", category: "", q: "", days: 0, minRes: 0, nlsub: false, hideDl: false, group: true, onlyNew: false,
+  groups: [], selected: new Set(), open: new Set(), lastIdx: null, show: null, shows: [], status: null,
+  newAfter: Infinity,  // spots met een hoger artikelnummer zijn nieuw (dikgedrukt); komt van de server
+  detail: null,        // de geopende spot: { mid, seq, cmts }
+};
+const isNew = (s) => (s.artnum || 0) > state.newAfter;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    signal: opts.signal,
+    headers: opts.body ? { "Content-Type": "application/json" } : {},
+    ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  let data = null;
+  try { data = await r.json(); } catch { /* leeg */ }
+  if (!r.ok) throw new Error((data && data.detail) || `Fout ${r.status}`);
+  return data;
+}
+
+function toast(html, kind = "", ms = 4500) {
+  const t = document.createElement("div");
+  t.className = "toast " + kind;
+  t.innerHTML = html;
+  $("#toasts").appendChild(t);
+  if (ms) setTimeout(() => t.remove(), ms);
+  return t;
+}
+
+function fmtSize(b) {
+  if (!b) return "";
+  const gb = b / 1024 ** 3;
+  return gb >= 1 ? gb.toFixed(1) + " GB" : Math.round(b / 1024 ** 2) + " MB";
+}
+function fmtAge(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000), now = new Date();
+  const hm = d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  const days = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
+  if (days === 0) return `vandaag ${hm}`;
+  if (days === 1) return `gisteren ${hm}`;
+  if (days < 7) return `${days} dagen`;
+  return d.toLocaleDateString("nl-NL", d.getFullYear() === now.getFullYear()
+    ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+}
+function fmtFull(ts) {
+  return ts ? new Date(ts * 1000).toLocaleString("nl-NL", { dateStyle: "medium", timeStyle: "short" }) : "";
+}
+const fmtNum = (n) => (n || 0).toLocaleString("nl-NL");
+function badges(s, { withEp = true } = {}) {
+  const b = [];
+  if (withEp && s.ep) b.push(`<span class="badge ${s.is_pack ? "pack" : "ep"}">${esc(s.is_pack ? s.ep + " compleet" : s.ep)}</span>`);
+  if (s.resolution === 2160) b.push('<span class="badge res4k">4K</span>');
+  else if (s.resolution === 1080) b.push('<span class="badge res1080">1080p</span>');
+  else if (s.resolution === 720) b.push('<span class="badge">720p</span>');
+  else if (s.resolution === 480) b.push('<span class="badge">SD</span>');
+  if (s.hdr) b.push(`<span class="badge hdr">${s.hdr === "dv" ? "DV" : s.hdr.toUpperCase()}</span>`);
+  if (s.nlsub) b.push('<span class="badge nl">NLsub</span>');
+  if (s.dutch) b.push('<span class="badge nl">NL</span>');
+  if (s.is_3d) b.push('<span class="badge d3">3D</span>');
+  if (s.source) b.push(`<span class="badge">${esc({ "web-dl": "WEB-DL", webrip: "WEB", bluray: "BluRay", remux: "Remux", hdtv: "HDTV", dvd: "DVD" }[s.source] || s.source)}</span>`);
+  if (s.downloaded) b.push('<span class="badge done">✓ verstuurd</span>');
+  return b.join("");
+}
+
+// ---------- Lijst ----------
+function readFilters() {
+  return new URLSearchParams({
+    category: state.category, q: state.q, days: state.days, min_res: state.minRes,
+    nlsub: state.nlsub, hide_dl: state.hideDl, group: state.group, only_new: state.onlyNew,
+  });
+}
+
+let loadSeq = 0, listAbort = null;
+async function loadList() {
+  const seq = ++loadSeq;
+  if (listAbort) listAbort.abort();
+  listAbort = new AbortController();
+  $("#list-count").textContent = "zoeken…";
+  let data;
+  try {
+    data = await api("/api/spots?" + readFilters(), { signal: listAbort.signal });
+  } catch (err) {
+    if (err.name === "AbortError") return;
+    throw err;
+  }
+  if (seq !== loadSeq) return;
+  for (const g of data.groups) g.best = g.variants[0];
+  state.groups = data.groups;
+  if (data.new_after != null) state.newAfter = data.new_after;
+  const label = (state.category ? (state.status?.labels[state.category] || state.category) : "Alles")
+    + (state.onlyNew ? " · alleen nieuw" : "");
+  $("#list-title").textContent = state.q ? `${label}: "${state.q}"` : label;
+  $("#list-count").textContent = state.group && data.total !== data.groups.length
+    ? `${data.groups.length} titels (${data.total} spots)` : `${data.total} spots`;
+  if (data.total >= data.limit) $("#list-count").textContent += ` · de nieuwste ${data.limit}, zoek of filter om verder te kijken`;
+  renderRows();
+}
+
+function rowHtml(s, idx, g, isVariant = false) {
+  const sel = state.selected.has(s.messageid);
+  const newOthers = isVariant ? 0 : g.variants.slice(1).filter(isNew).length;
+  const more = !isVariant && g.count > 1
+    ? `<span class="more" data-toggle="${esc(g.key)}">${state.open.has(g.key) ? "▾" : "▸"} ${g.count - 1} andere versie${g.count > 2 ? "s" : ""}${newOthers ? `, <b>${newOthers} nieuw</b>` : ""}</span>` : "";
+  const name = s.kind === "serie" || s.kind === "film" ? (s.name || s.title) + (s.year && s.kind === "film" ? ` (${s.year})` : "") : s.title;
+  const showLink = s.kind === "serie" ? `<button class="icon-btn" title="Hele serie bekijken" data-show="${esc(s.messageid)}">▤ serie</button>` : "";
+  const fresh = isVariant ? isNew(s) : g.variants.some(isNew);
+  const cmts = s.comments ? `<span class="cmt-n" data-cmts title="${s.comments} reactie${s.comments === 1 ? "" : "s"}">💬 ${s.comments}</span>` : "";
+  return `<tr data-mid="${esc(s.messageid)}" data-idx="${idx}" class="${sel ? "sel" : ""} ${s.downloaded ? "done" : ""} ${isVariant ? "variant" : ""} ${fresh ? "new" : ""}">
+    <td class="c-chk"><input type="checkbox" ${sel ? "checked" : ""} data-chk></td>
+    <td class="t-title" title="${esc(s.title)}">${isVariant ? "" : `<span class="t-name">${esc(name)}</span> `}${badges(s)}${cmts}${more}
+      <span class="t-raw">${isVariant ? esc(s.title) : (name !== s.title ? esc(s.title) : "")}</span></td>
+    <td class="c-genre">${esc(s.genre)}</td>
+    <td class="c-poster" title="${esc(s.poster)}">${s.poster ? `<button class="block-btn" data-block="${esc(s.poster)}" title="Afzender blokkeren: al zijn spots verbergen">🚫</button>` : ""}${esc(s.poster)}</td>
+    <td class="c-size">${fmtSize(s.size)}</td>
+    <td class="c-age">${fmtAge(s.stamp)}</td>
+    <td class="c-act">${showLink}<button class="btn send ${s.downloaded ? "" : "primary"}" data-send="${esc(s.messageid)}" title="Naar SABnzbd">⬇ SAB</button></td>
+  </tr>`;
+}
+
+function renderRows() {
+  const out = [];
+  let idx = 0;
+  for (const g of state.groups) {
+    out.push(rowHtml(g.best, idx++, g));
+    if (state.open.has(g.key)) for (const v of g.variants.slice(1)) out.push(rowHtml(v, idx++, g, true));
+  }
+  $("#rows").innerHTML = out.join("");
+  const empty = $("#empty");
+  if (!state.groups.length) {
+    empty.classList.remove("hidden");
+    empty.innerHTML = state.status && !state.status.total
+      ? (state.status.configured.nntp
+        ? 'Nog geen spots. Klik op <b>Vernieuwen</b> om ze op te halen.'
+        : 'Nog geen spots. Vul eerst je Usenet-gegevens in bij <a href="#" data-open-settings>Instellingen</a> en klik daarna op <b>Vernieuwen</b>.')
+      : state.onlyNew ? "Geen nieuwe spots sinds je de vorige keer keek."
+      : (state.category && state.q
+        ? `Niets gevonden in ${esc(state.status?.labels[state.category] || state.category)}. <a href="#" data-search-all>Zoek in alle categorieën</a>`
+        : "Niets gevonden met deze filters.");
+  } else empty.classList.add("hidden");
+  updateBulk();
+}
+
+function visibleMids() { return $$("#rows tr").map((tr) => tr.dataset.mid); }
+
+function updateBulk() {
+  const n = state.selected.size;
+  $("#bulkbar").classList.toggle("hidden", n === 0);
+  $("#bulk-count").textContent = `${n} geselecteerd`;
+  $("#chk-all").checked = n > 0 && visibleMids().every((m) => state.selected.has(m));
+}
+
+$("#rows").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr");
+  if (!tr) return;
+  const mid = tr.dataset.mid;
+  if (e.target.matches("[data-block]")) return blockPoster(e.target.dataset.block);
+  if (e.target.matches("[data-send]")) return sendSpots([mid]);
+  if (e.target.matches("[data-show]")) return openShowFromSpot(mid);
+  const tog = e.target.closest("[data-toggle]");
+  if (tog) {
+    const k = tog.dataset.toggle;
+    state.open.has(k) ? state.open.delete(k) : state.open.add(k);
+    return renderRows();
+  }
+  if (e.target.matches("[data-cmts]")) return openDetail(mid, { toComments: true });
+  if (e.target.matches("[data-chk]")) {
+    const idx = +tr.dataset.idx;
+    const mids = visibleMids();
+    if (e.shiftKey && state.lastIdx !== null) {
+      const [a, b] = [Math.min(idx, state.lastIdx), Math.max(idx, state.lastIdx)];
+      for (let i = a; i <= b; i++) state.selected.add(mids[i]);
+    } else e.target.checked ? state.selected.add(mid) : state.selected.delete(mid);
+    state.lastIdx = idx;
+    return renderRows();
+  }
+  if (e.target.closest(".t-title")) return openDetail(mid);
+});
+
+$("#chk-all").addEventListener("change", (e) => {
+  for (const m of visibleMids()) e.target.checked ? state.selected.add(m) : state.selected.delete(m);
+  renderRows();
+});
+$("#bulk-clear").onclick = () => { state.selected.clear(); renderRows(); };
+$("#bulk-send").onclick = () => sendSpots([...state.selected]);
+
+// ---------- Versturen ----------
+async function sendSpots(mids, { label } = {}) {
+  if (!mids.length) return;
+  const t = toast(`${label || (mids.length === 1 ? "Versturen" : `${mids.length} spots versturen`)} naar SABnzbd…`, "", 0);
+  try {
+    const res = await api("/api/send", { method: "POST", body: { messageids: mids } });
+    t.remove();
+    afterSend(res);
+    for (const r of res.results) if (r.ok) state.selected.delete(r.messageid);
+  } catch (err) {
+    t.remove();
+    toastError(err);
+  }
+  refreshCurrent();
+}
+
+function afterSend(res) {
+  if (res.message) toast(esc(res.message));
+  if (res.sent) toast(`✓ ${res.sent} ${res.sent === 1 ? "spot" : "spots"} naar SABnzbd gestuurd`, "ok");
+  const fails = res.results.filter((r) => !r.ok);
+  if (fails.length) toast(`✗ ${fails.length} mislukt:<br>${fails.slice(0, 5).map((f) => esc((f.title || f.messageid) + ": " + f.error)).join("<br>")}`, "err", 10000);
+  if (res.suggestion) suggest(res.suggestion);
+}
+
+function toastError(err) {
+  const needsSettings = /Instellingen|API-key/.test(err.message);
+  toast(esc(err.message) + (needsSettings ? ' <a href="#" data-open-settings>Instellingen openen</a>' : ""), "err", 8000);
+}
+
+function suggest(s) {
+  const parts = [];
+  if (s.season_count) parts.push(`<button class="btn small primary" data-sug="season">Rest van ${esc(s.season_label)} (${s.season_kind === "pakket" ? "seizoenpakket" : s.season_count + " afl."})</button>`);
+  if (s.other_seasons.length) parts.push(`<button class="btn small" data-sug="all">Alle seizoenen</button>`);
+  parts.push(`<button class="btn small ghost" data-sug="show">Bekijk serie</button>`);
+  parts.push(`<button class="btn small ghost" data-sug="no">Nee</button>`);
+  const extra = s.other_seasons.length ? ` Er zijn ook spots voor ${esc(s.other_seasons.join(", "))}.` : "";
+  const t = toast(`<b>${esc(s.name)}</b>: ook de rest van ${esc(s.season_label)} downloaden?${extra}<div class="actions">${parts.join("")}</div>`, "suggest", 20000);
+  t.addEventListener("click", async (e) => {
+    const a = e.target.dataset.sug;
+    if (!a) return;
+    t.remove();
+    if (a === "season") await sendSeason(s.namekey, s.season);
+    if (a === "all") await sendSeason(s.namekey, null);
+    if (a === "show") openShow(s.namekey);
+  });
+}
+
+async function sendSeason(namekey, season) {
+  const t = toast(season == null ? "Alle seizoenen versturen…" : `Seizoen ${season} versturen…`, "", 0);
+  try {
+    const res = await api("/api/send/season", { method: "POST", body: { namekey, season } });
+    t.remove();
+    afterSend(res);
+  } catch (err) { t.remove(); toastError(err); }
+  refreshCurrent();
+}
+
+// ---------- Detail ----------
+function findSpot(mid) {
+  for (const g of state.groups) for (const v of g.variants) if (v.messageid === mid) return v;
+  return null;
+}
+
+function detailHead(s, image) {
+  const img = image ? `<a class="d-img" href="${esc(image)}" target="_blank" rel="noopener noreferrer" title="Afbeelding groot openen">
+      <img src="${esc(image)}" alt="" referrerpolicy="no-referrer" onload="this.parentNode.classList.add('loaded')"
+        onerror="this.closest('.d-top').classList.add('noimg')"></a>` : "";
+  return `<h3>${esc(s.title)}</h3><div>${badges(s)}</div>
+    <div class="d-top ${image ? "" : "noimg"}">${img}<div>
+      <div class="kv"><div>Afzender</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="Al zijn spots verbergen">🚫 Blokkeren</button>` : ""}</div><div>Genre</div><div>${esc(s.genre) || "-"}</div>
+      <div>Grootte</div><div>${fmtSize(s.size) || "-"}</div><div>Geplaatst</div><div>${fmtFull(s.stamp)}</div>
+      ${s.tag ? `<div>Tag</div><div>${esc(s.tag)}</div>` : ""}</div>
+      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ Naar SABnzbd</button>
+      <a class="btn ghost" href="/api/nzb/${encodeURIComponent(s.messageid)}">NZB downloaden</a>
+      ${s.kind === "serie" ? `<button class="btn ghost" data-show-d="${esc(s.messageid)}">Hele serie</button>` : ""}</p>
+    </div></div>`;
+}
+
+// Reacties worden alleen op verzoek opgehaald (knop), daarna staan ze bewaard.
+function commentsHtml(info, { busy = false, error = "" } = {}) {
+  const list = info?.comments || [];
+  const fetched = !!info?.fetched_at;
+  const canFetch = !info || !info.complete || info.pending > 0;
+  const btn = canFetch ? `<button class="btn small" data-fetch-cmts ${busy ? "disabled" : ""}>${busy ? "Bezig met ophalen…" : fetched ? "Opnieuw ophalen" : "Reacties ophalen"}</button>` : "";
+  const when = fetched && !busy ? `<span class="muted small">opgehaald ${esc(fmtAge(info.fetched_at))}</span>` : "";
+  let body = list.map((c) => `<div class="cmt">
+      <div class="cmt-h"><b>${esc(c.poster || "Onbekend")}</b> <span class="muted">${fmtAge(c.stamp)}</span>
+        ${c.rating ? `<span class="rate" title="Waardering ${c.rating} van 10">★ ${c.rating}</span>` : ""}</div>
+      ${c.body ? `<div class="cmt-b">${esc(c.body)}</div>` : '<div class="cmt-b muted">(lege reactie)</div>'}
+    </div>`).join("");
+  if (busy) body = '<p class="muted">Reacties zoeken op de server…</p>' + body;
+  else if (!list.length) body = !info ? '<p class="muted">Laden…</p>'
+    : fetched ? '<p class="muted">Geen reacties gevonden.</p>'
+    : `<p class="muted">${info.pending ? `${info.pending} reactie${info.pending === 1 ? "" : "s"} bekend, klik op Reacties ophalen om ze te lezen.` : "Nog niet opgehaald."}</p>`;
+  if (error) body += `<p class="err-text">${esc(error)}</p>`;
+  return `<div class="cmts-head"><h4>Reacties${list.length ? ` <span class="muted">(${list.length})</span>` : ""}</h4>${btn}${when}</div>${body}`;
+}
+
+function setCommentCount(mid, n) {
+  const s = findSpot(mid);
+  if (s && (s.comments || 0) !== n) { s.comments = n; if (state.view === "list") renderRows(); }
+}
+
+async function fetchComments() {
+  const { mid, seq } = state.detail;
+  $("#d-cmts").innerHTML = commentsHtml(state.detail.cmts, { busy: true });
+  let info, error = "";
+  try {
+    info = await api("/api/comments/" + encodeURIComponent(mid), { method: "POST" });
+  } catch (err) { error = err.message; }
+  if (seq !== detailSeq) return;
+  if (info) { state.detail.cmts = info; setCommentCount(mid, info.comments.length + info.pending); }
+  $("#d-cmts").innerHTML = commentsHtml(state.detail.cmts, { error });
+}
+
+let detailSeq = 0;
+async function openDetail(mid, { toComments = false } = {}) {
+  const seq = ++detailSeq;
+  state.detail = { mid, seq, cmts: null };
+  const s = findSpot(mid);
+  $("#drawer").classList.remove("hidden");
+  $("#drawer-body").innerHTML = `<div id="d-head">${s ? detailHead(s, null) : ""}</div>
+    <div id="d-desc"><p class="muted">Beschrijving laden…</p></div>
+    <section id="d-cmts" class="cmts">${commentsHtml(null)}</section>`;
+  $("#drawer").scrollTop = 0;
+  const comments = api("/api/comments/" + encodeURIComponent(mid)).catch((err) => err);
+  try {
+    const d = await api("/api/spot/" + encodeURIComponent(mid));
+    if (seq !== detailSeq) return;
+    $("#d-head").innerHTML = detailHead(d, safeUrl(d.image));
+    $("#d-desc").innerHTML = (d.description ? `<pre>${esc(d.description)}</pre>` : `<p class="muted">${esc(d.description_error || "Geen beschrijving")}</p>`)
+      + (safeUrl(d.website) ? `<p><a href="${esc(d.website)}" target="_blank" rel="noopener noreferrer">${esc(d.website)}</a></p>` : "");
+  } catch (err) {
+    if (seq === detailSeq) $("#d-desc").innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+  }
+  const c = await comments;
+  if (seq !== detailSeq) return;
+  if (c instanceof Error) $("#d-cmts").innerHTML = commentsHtml({ comments: [], pending: 0 }, { error: c.message });
+  else { state.detail.cmts = c; $("#d-cmts").innerHTML = commentsHtml(c); }
+  if (toComments) $("#d-cmts").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#drawer").addEventListener("click", (e) => {
+  if (e.target.matches("[data-fetch-cmts]")) return fetchComments();
+  if (e.target.dataset.sendD) sendSpots([e.target.dataset.sendD]);
+  if (e.target.dataset.showD) { $("#drawer").classList.add("hidden"); openShowFromSpot(e.target.dataset.showD); }
+  if (e.target.dataset.blockD) { $("#drawer").classList.add("hidden"); blockPoster(e.target.dataset.blockD); }
+});
+
+// ---------- Afzenders blokkeren ----------
+async function blockPoster(name) {
+  let r;
+  try { r = await api("/api/blocked", { method: "POST", body: { name } }); } catch (err) { return toastError(err); }
+  const low = name.toLowerCase();  // geselecteerde spots van deze afzender zijn straks niet meer te zien
+  for (const g of state.groups) for (const v of g.variants) if ((v.poster || "").toLowerCase() === low) state.selected.delete(v.messageid);
+  const t = toast(`🚫 <b>${esc(name)}</b> geblokkeerd${r.hidden ? `, ${fmtNum(r.hidden)} spot${r.hidden === 1 ? "" : "s"} verborgen` : ""}.
+    <div class="actions"><button class="btn small" data-undo>Ongedaan maken</button></div>`, "ok", 10000);
+  $("[data-undo]", t).onclick = async () => {
+    t.remove();
+    try {
+      await api("/api/unblock", { method: "POST", body: { name } });
+      toast(`<b>${esc(name)}</b> is weer zichtbaar`, "ok");
+    } catch (err) { toastError(err); }
+    afterBlockChange();
+  };
+  afterBlockChange();
+}
+function afterBlockChange() {
+  refreshCurrent();
+  if (!$("#settings").classList.contains("hidden")) loadBlocked();
+}
+
+async function loadBlocked() {
+  const box = $("#blocked-list");
+  try {
+    const d = await api("/api/blocked");
+    box.innerHTML = d.items.map((b) => `<div class="blocked-item"><span>🚫 <b>${esc(b.name)}</b><span class="muted">${fmtNum(b.spots)} spot${b.spots === 1 ? "" : "s"}</span></span>
+        <button type="button" class="btn small ghost" data-unblock="${esc(b.name)}">Verwijderen</button></div>`).join("")
+      || '<p class="hint">Nog niemand geblokkeerd.</p>';
+    const h = d.hidden;
+    $("#hidden-info").textContent = h.total
+      ? `Nu verborgen: ${fmtNum(h.total)} spots${h.new ? `, waarvan ${fmtNum(h.new)} van nieuwe afzenders` : ""}.` : "";
+  } catch (err) { box.innerHTML = `<p class="err-text">${esc(err.message)}</p>`; }
+}
+$("#blocked-list").addEventListener("click", async (e) => {
+  const name = e.target.dataset.unblock;
+  if (name === undefined) return;
+  e.target.disabled = true;
+  try { await api("/api/unblock", { method: "POST", body: { name } }); } catch (err) { toastError(err); }
+  afterBlockChange();
+});
+async function addBlocked() {
+  const inp = $("#block-name"), name = inp.value.trim();
+  if (!name) return;
+  try { await api("/api/blocked", { method: "POST", body: { name } }); inp.value = ""; } catch (err) { toastError(err); }
+  afterBlockChange();
+}
+$("#block-add").onclick = addBlocked;
+$("#block-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addBlocked(); } });
+
+// ---------- Series ----------
+async function loadShows() {
+  const p = new URLSearchParams({ days: state.days, q: $("#show-q").value.trim() });
+  const data = await api("/api/series?" + p);
+  state.shows = data.shows;
+  state.newAfter = data.new_after;
+  renderShows();
+}
+function renderShows() {
+  const list = state.shows;
+  $("#shows").innerHTML = list.map((s) => `<div class="show-item ${state.show?.namekey === s.namekey ? "on" : ""} ${s.new ? "new" : ""}" data-key="${esc(s.namekey)}">
+      <div class="sn">${esc(s.name)}</div>
+      <div class="ss">${s.seasons.map((x) => `${x.label} (${x.episodes})`).join(" · ")}${s.packs.length ? (s.seasons.length ? " · " : "") + "pakket " + esc(s.packs.join(", ")) : ""}</div>
+      <div class="ss">${fmtAge(s.latest)}${s.downloaded ? ` · ${s.downloaded} verstuurd` : ""}</div></div>`).join("")
+    || '<div class="empty">Geen series gevonden.</div>';
+}
+$("#shows").addEventListener("click", (e) => { const it = e.target.closest(".show-item"); if (it) openShow(it.dataset.key); });
+let sqTimer;
+$("#show-q").addEventListener("input", () => { clearTimeout(sqTimer); sqTimer = setTimeout(() => loadShows().catch(toastError), 250); });
+
+async function openShowFromSpot(mid) {
+  for (const g of state.groups) for (const v of g.variants) if (v.messageid === mid) return openShow(v.namekey);
+  try { const d = await api("/api/spot/" + encodeURIComponent(mid)); openShow(d.namekey); } catch (err) { toastError(err); }
+}
+
+async function openShow(namekey) {
+  setView("series");
+  if (!state.shows.length) loadShows().catch(() => {});
+  const box = $("#show-detail");
+  box.innerHTML = '<div class="empty">Laden…</div>';
+  try {
+    const show = await api("/api/series/" + encodeURIComponent(namekey));
+    state.show = show;
+    renderShow();
+    renderShows();
+  } catch (err) { box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
+}
+
+function renderShow() {
+  const s = state.show;
+  const box = $("#show-detail");
+  const seasonsLabel = s.season_numbers.length > 1
+    ? `S${String(s.season_numbers[0]).padStart(2, "0")} t/m S${String(s.season_numbers.at(-1)).padStart(2, "0")}` : "";
+  state.newAfter = s.new_after;
+  const multi = s.multi_packs.length
+    ? `<div class="packline">Pakketten: ${s.multi_packs.slice(0, 3).map((p) => `${badges(p)} <span class="muted">${esc(p.title)}</span> <button class="btn small" data-send-one="${esc(p.messageid)}">⬇</button>`).join("<br>")}</div>` : "";
+  box.innerHTML = `<h2>${esc(s.name)}</h2>
+    <div class="muted">${s.seasons.length} seizoen${s.seasons.length === 1 ? "" : "en"} gevonden · laatste spot ${fmtAge(s.latest)}</div>
+    <div class="show-actions">
+      ${s.seasons.length + s.multi_packs.length > 0 ? `<button class="btn primary" data-all>⬇ Alles naar SABnzbd${seasonsLabel ? " (" + seasonsLabel + ")" : ""} · ${s.all_plan.length} NZB${s.all_plan.length === 1 ? "" : "'s"}</button>` : ""}
+      <span class="muted">Kiest per aflevering de versie die het best bij je voorkeuren past, of een seizoenpakket als dat er is.</span>
+    </div>
+    ${multi}
+    ${s.seasons.map(seasonHtml).join("")}`;
+}
+
+function seasonHtml(se) {
+  const max = Math.max(0, ...se.episode_numbers);
+  const chips = [];
+  for (let n = 1; n <= max; n++) {
+    const e = se.episodes.find((x) => x.episode === n);
+    if (!e) chips.push(`<span class="ep missing" title="Niet gevonden">E${String(n).padStart(2, "0")}</span>`);
+    else chips.push(`<span class="ep ${e.downloaded ? "done" : ""} ${e.best.resolution === 2160 ? "k4" : ""} ${e.variants.some(isNew) ? "new" : ""}" data-ep="${se.season}:${n}" title="${esc(e.best.title)} (${e.variants.length} versie${e.variants.length > 1 ? "s" : ""})">E${String(n).padStart(2, "0")}</span>`);
+  }
+  const plan = se.plan_kind === "pakket"
+    ? `Seizoenpakket: ${badges(se.packs[0], { withEp: false })}`
+    : `${se.plan.length} aflevering${se.plan.length === 1 ? "" : "en"}, beste versie per aflevering` + (se.missing.length ? ` · ontbreekt: ${se.missing.map((m) => "E" + String(m).padStart(2, "0")).join(", ")}` : "");
+  return `<div class="season" data-season="${se.season}">
+    <div class="season-head"><h3>${esc(se.label)}</h3>${se.downloaded ? '<span class="badge done">✓ verstuurd</span>' : ""}
+      <span class="plan">${plan}</span>
+      <button class="btn small" data-toggle-season="${se.season}">Details</button>
+      <button class="btn small primary" data-season-send="${se.season}">⬇ Seizoen naar SAB</button></div>
+    <div class="eps">${chips.join("")}</div>
+    <div class="season-table hidden"></div>
+  </div>`;
+}
+
+function seasonTable(se) {
+  const rows = [];
+  for (const p of se.packs) rows.push(epRow(p, "Pakket"));
+  for (const e of se.episodes) e.variants.forEach((v, i) => rows.push(epRow(v, i === 0 ? `E${String(e.episode).padStart(2, "0")}` : "", i > 0)));
+  return `<table class="spots"><tbody>${rows.join("")}</tbody></table>`;
+}
+function epRow(s, label, variant = false) {
+  return `<tr class="${variant ? "variant" : ""} ${s.downloaded ? "done" : ""} ${isNew(s) ? "new" : ""}"><td style="width:70px"><b>${esc(label)}</b></td>
+    <td class="t-title" title="${esc(s.title)}">${badges(s, { withEp: false })} <span class="t-raw">${esc(s.title)}</span></td>
+    <td class="c-size">${fmtSize(s.size)}</td><td class="c-age">${fmtAge(s.stamp)}</td>
+    <td class="c-act"><button class="btn send ${s.downloaded ? "" : "primary"}" data-send-one="${esc(s.messageid)}">⬇ SAB</button></td></tr>`;
+}
+
+$("#show-detail").addEventListener("click", (e) => {
+  const s = state.show;
+  const d = e.target.dataset;
+  if (d.sendOne) return sendSpots([d.sendOne]);
+  if (e.target.matches("[data-all]")) return sendSeason(s.namekey, null);
+  if (d.seasonSend) return sendSeason(s.namekey, +d.seasonSend);
+  if (d.toggleSeason || d.ep) {
+    const sn = +(d.toggleSeason || d.ep.split(":")[0]);
+    const box = $(`.season[data-season="${sn}"] .season-table`);
+    if (box.classList.contains("hidden") || d.toggleSeason) {
+      box.innerHTML = seasonTable(s.seasons.find((x) => x.season === sn));
+      box.classList.toggle("hidden", !box.classList.contains("hidden") && !!d.toggleSeason);
+      if (d.ep) box.classList.remove("hidden");
+    }
+  }
+});
+
+// ---------- Geschiedenis ----------
+async function loadHistory() {
+  const data = await api("/api/history");
+  $("#history").innerHTML = data.items.map((h) => `<tr><td>${esc(h.title)}</td><td class="c-age">${fmtAge(h.sent_at)}</td></tr>`).join("")
+    || '<tr><td class="empty">Nog niets verstuurd.</td></tr>';
+}
+
+// ---------- Navigatie ----------
+function setView(v) {
+  state.view = v;
+  for (const id of ["list", "series", "history"]) $("#view-" + id).classList.toggle("hidden", id !== v);
+  renderCats();
+}
+function refreshCurrent() {
+  if (state.view === "list") loadList().catch(toastError);
+  else if (state.view === "series") { loadShows().catch(() => {}); if (state.show) openShow(state.show.namekey); }
+  else loadHistory();
+  loadStatus();
+}
+
+// Erotiek: niet onder "Alles" (alleen in de eigen categorie), of helemaal niet
+const hiddenCat = (k) => k === "erotiek" && !!state.status?.hide_erotiek_all;
+const notInAll = (k) => k === "erotiek" && !!(state.status?.hide_erotiek || state.status?.hide_erotiek_all);
+
+function renderCats() {
+  const st = state.status;
+  if (!st) return;
+  const item = (key, label, n, nn = 0, view = "list") => `<a href="#" data-cat="${key}" data-view="${view}"
+      class="${state.view === view && (view !== "list" || state.category === key) ? "on" : ""} ${nn ? "has-new" : ""}">
+    <span class="lbl">${label}</span><span class="n">${nn ? `<b class="nn" title="${fmtNum(nn)} nieuw">+${fmtNum(nn)}</b>` : ""}${n === "" ? "" : fmtNum(n)}</span></a>`;
+  const sum = (obj) => Object.entries(obj || {}).reduce((a, [k, n]) => a + (notInAll(k) ? 0 : n), 0);
+  const nc = st.new_counts || {};
+  $("#cats").innerHTML = item("", "Alles", sum(st.counts), sum(nc))
+    + Object.entries(st.labels).filter(([k]) => !hiddenCat(k)).map(([k, l]) => item(k, l, st.counts[k], nc[k])).join("")
+    + "<hr>" + item("", "Series per seizoen", "", 0, "series") + item("", "Verstuurd", "", 0, "history");
+}
+$("#cats").addEventListener("click", (e) => {
+  const a = e.target.closest("a");
+  if (!a) return;
+  e.preventDefault();
+  state.category = a.dataset.cat;
+  state.selected.clear();
+  setView(a.dataset.view);
+  refreshCurrent();
+});
+
+for (const [id, key] of [["#f-days", "days"], ["#f-res", "minRes"]]) {
+  $(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    $$("button", $(id)).forEach((x) => x.classList.toggle("on", x === b));
+    state[key] = +b.dataset.v;
+    refreshCurrent();
+  });
+}
+$("#f-nlsub").onchange = (e) => { state.nlsub = e.target.checked; refreshCurrent(); };
+$("#f-hidedl").onchange = (e) => { state.hideDl = e.target.checked; refreshCurrent(); };
+$("#f-group").onchange = (e) => { state.group = e.target.checked; refreshCurrent(); };
+$("#f-new").onchange = (e) => { state.onlyNew = e.target.checked; if (state.view !== "list") setView("list"); refreshCurrent(); };
+
+let qTimer;
+$("#q").addEventListener("input", (e) => {
+  clearTimeout(qTimer);
+  qTimer = setTimeout(() => {
+    state.q = e.target.value.trim();
+    if (state.view !== "list") setView("list");
+    loadList().catch(toastError);
+  }, 180);
+});
+$("#q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { clearTimeout(qTimer); state.q = e.target.value.trim(); if (state.view !== "list") setView("list"); loadList().catch(toastError); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
+  if (e.key === "Escape") { $("#drawer").classList.add("hidden"); $("#settings").classList.add("hidden"); }
+});
+document.addEventListener("click", (e) => {
+  if (e.target.dataset.close) $("#" + e.target.dataset.close).classList.add("hidden");
+  if (e.target.matches("[data-open-settings]")) { e.preventDefault(); openSettings(); }
+  if (e.target.matches("[data-search-all]")) { e.preventDefault(); state.category = ""; renderCats(); loadList().catch(toastError); }
+});
+
+// ---------- Status, sync en wachtrij ----------
+let wasRunning = false;
+async function loadStatus() {
+  const st = await api("/api/status");
+  state.status = st;
+  if (st.new_after !== state.newAfter) {  // bijv. programma opnieuw gestart terwijl dit tabblad openstond
+    const first = state.newAfter === Infinity;
+    state.newAfter = st.new_after;
+    if (!first && state.view === "list") renderRows();
+    else if (!first && state.view === "series") { renderShows(); if (state.show) renderShow(); }
+  }
+  if (hiddenCat(state.category)) {  // categorie is net verborgen terwijl hij open stond
+    state.category = "";
+    if (state.view === "list") loadList().catch(() => {});
+  }
+  const nc = st.new_counts || {};
+  const fresh = Object.entries(nc).reduce((a, [k, n]) => a + (notInAll(k) ? 0 : n), 0);
+  document.title = fresh ? `(${fresh > 999 ? "999+" : fresh}) Spotvervanger` : "Spotvervanger";
+  $("#new-total").textContent = fresh ? `(${fmtNum(fresh)})` : "";
+  renderCats();
+  $("#side-total").innerHTML = `${fmtNum(st.total)} spots in database`
+    + (st.hidden ? ` · <a href="#" data-open-settings title="Geblokkeerde en nieuwe afzenders, zie Instellingen">${fmtNum(st.hidden)} verborgen</a>` : "");
+  const bar = $("#syncbar");
+  const sy = st.sync;
+  if (sy.running || sy.error) {
+    bar.classList.remove("hidden");
+    bar.classList.toggle("err", !!sy.error);
+    bar.textContent = sy.message;
+  } else bar.classList.add("hidden");
+  $("#btn-sync").disabled = sy.running;
+  $("#btn-sync").textContent = sy.running ? "Bezig…" : "Vernieuwen";
+  if (wasRunning && !sy.running) {
+    toast(esc(sy.message), sy.error ? "err" : "ok");
+    if (state.view === "list") loadList().catch(() => {});
+  }
+  wasRunning = sy.running;
+}
+$("#btn-sync").onclick = async () => {
+  try { await api("/api/sync", { method: "POST" }); wasRunning = true; loadStatus(); } catch (err) { toastError(err); }
+};
+
+async function loadQueue() {
+  try {
+    const q = await api("/api/queue");
+    $("#queue").innerHTML = q.ok
+      ? (q.slots.length ? `SAB: <b>${q.slots.length}</b> in wachtrij · ${esc(q.speed || "0")}B/s · ${esc(q.timeleft)}` : "SAB: wachtrij leeg")
+      : "";
+  } catch { /* stil */ }
+}
+
+// ---------- Instellingen ----------
+async function openSettings() {
+  const s = await api("/api/settings");
+  const f = $("#settings-form");
+  for (const el of f.elements) {
+    if (!el.name || !(el.name in s)) continue;
+    if (el.type === "checkbox") el.checked = !!s[el.name];
+    else el.value = s[el.name];
+  }
+  syncEroticBoxes();
+  $("#purge-res").textContent = "";
+  $("#block-name").value = "";
+  loadBlocked();
+  $("#settings").classList.remove("hidden");
+}
+$("#btn-settings").onclick = openSettings;
+// "Helemaal verbergen" omvat "niet onder Alles"
+function syncEroticBoxes() {
+  const f = $("#settings-form");
+  f.elements.hide_erotiek.disabled = f.elements.hide_erotiek_all.checked;
+}
+$("#settings-form").elements.hide_erotiek_all.addEventListener("change", syncEroticBoxes);
+
+const PURGE_LABEL = "Opgeslagen reacties wissen";
+$("#purge-cmts").onclick = async (e) => {
+  const b = e.currentTarget, out = $("#purge-res");
+  if (!b.dataset.sure) {  // eerst bevestigen
+    b.dataset.sure = "1";
+    b.textContent = "Zeker weten? Klik nogmaals";
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) { delete b.dataset.sure; b.textContent = PURGE_LABEL; b.classList.remove("danger"); } }, 5000);
+    return;
+  }
+  delete b.dataset.sure;
+  b.classList.remove("danger");
+  b.disabled = true;
+  b.textContent = "Bezig met wissen…";
+  out.textContent = "";
+  try {
+    const r = await api("/api/purge/comments", { method: "POST" });
+    out.textContent = r.deleted ? `${fmtNum(r.deleted)} reacties gewist` : "Er waren geen reacties opgeslagen";
+    for (const g of state.groups) for (const v of g.variants) v.comments = 0;
+    if (state.view === "list") renderRows();
+  } catch (err) { out.textContent = "✗ " + err.message; }
+  b.disabled = false;
+  b.textContent = PURGE_LABEL;
+};
+$("#settings-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#settings-form .modal-actions button");  // kan even duren als 'nieuwe afzenders verbergen' omgaat
+  btn.disabled = true;
+  btn.textContent = "Opslaan…";
+  try { await saveSettings(); } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = "Opslaan"; }
+  $("#settings").classList.add("hidden");
+  toast("Instellingen opgeslagen", "ok");
+  refreshCurrent();
+});
+async function saveSettings() {
+  const body = {};
+  for (const el of $("#settings-form").elements) {
+    if (!el.name) continue;
+    body[el.name] = el.type === "checkbox" ? el.checked : el.value;
+  }
+  await api("/api/settings", { method: "POST", body });
+}
+for (const which of ["sab", "nntp"]) {
+  $("#test-" + which).onclick = async () => {
+    const out = $(`#test-${which}-res`);
+    out.textContent = "Testen…";
+    await saveSettings();
+    const r = await api("/api/test/" + which);
+    out.textContent = r.ok ? (r.message || `OK, SABnzbd ${r.version}${r.categories ? " · categorieën: " + r.categories.join(", ") : ""}`) : "✗ " + r.error;
+  };
+}
+
+// ---------- Start ----------
+(async function init() {
+  await loadStatus();
+  await loadList().catch(toastError);
+  if (!state.status.configured.nntp || !state.status.configured.sab) {
+    toast('Welkom! Vul eerst je Usenet- en SABnzbd-gegevens in. <a href="#" data-open-settings>Instellingen openen</a>', "", 15000);
+  }
+  loadQueue();
+  setInterval(() => loadStatus().catch(() => {}), 3000);
+  setInterval(loadQueue, 10000);
+})();

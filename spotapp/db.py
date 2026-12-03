@@ -1,0 +1,871 @@
+"""SQLite-opslag voor spots, verzonden downloads en instellingen.
+
+Ontworpen voor miljoenen spots:
+- `spots.id` is chronologisch (tijdstempel << 20 | hash), zodat "nieuwste eerst"
+  gewoon de primaire sleutel achteruit leest en de zoekindex vroeg kan stoppen.
+- Een FTS5-zoekindex (met prefix-index) voor zoeken op woorden en woorddelen.
+- Tellers per categorie en een series-overzicht worden door triggers bijgehouden,
+  zodat die schermen niet alle spots hoeven door te lopen.
+- Spots van geblokkeerde (en desgewenst nieuwe) afzenders krijgen een markering `hidden`;
+  lijst, zoeken, tellers en series laten alleen zichtbare spots zien.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import sqlite3
+import threading
+import time
+import zlib
+from pathlib import Path
+
+from .releases import parse_release, normalize_key
+from .spotnet import SpotHeader, CATEGORIES, categorize
+
+SCHEMA_VERSION = 5
+log = logging.getLogger("spotapp")
+ID_BITS = 20
+ID_MASK = (1 << ID_BITS) - 1
+# Redenen om een spot te verbergen (bits in spots.hidden)
+HIDE_BLOCKED = 1   # afzender geblokkeerd
+HIDE_NEW = 2       # nieuwe afzender (alleen met de optie 'hide_new_posters')
+NEW_POSTER_SPOTS = 10   # nieuw = minder spots dan dit...
+NEW_POSTER_DAYS = 30    # ...of korter actief dan dit aantal dagen
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS spots (
+    id          INTEGER PRIMARY KEY,      -- stamp << 20 | crc32(messageid) & 0xFFFFF
+    messageid   TEXT NOT NULL UNIQUE,
+    artnum      INTEGER DEFAULT 0,
+    title       TEXT NOT NULL,
+    tag         TEXT DEFAULT '',
+    poster      TEXT DEFAULT '',
+    hcat        INTEGER DEFAULT 0,
+    category    TEXT DEFAULT 'films',
+    subcats     TEXT DEFAULT '{}',
+    genre       TEXT DEFAULT '',
+    size        INTEGER DEFAULT 0,
+    stamp       INTEGER DEFAULT 0,
+    name        TEXT DEFAULT '',
+    namekey     TEXT DEFAULT '',
+    year        INTEGER,
+    kind        TEXT DEFAULT 'film',
+    season      INTEGER,
+    season_end  INTEGER,
+    episode     INTEGER,
+    episode_end INTEGER,
+    is_pack     INTEGER DEFAULT 0,
+    resolution  INTEGER DEFAULT 0,
+    nlsub       INTEGER DEFAULT 0,
+    rel         TEXT DEFAULT '{}',
+    hidden      INTEGER NOT NULL DEFAULT 0  -- 0 = zichtbaar, anders HIDE_BLOCKED en/of HIDE_NEW
+);
+CREATE INDEX IF NOT EXISTS ix_spots_cat ON spots(category);
+-- Artikelnummer = volgorde van binnenkomst op de server: daarmee bepalen we wat 'nieuw' is
+CREATE INDEX IF NOT EXISTS ix_spots_art ON spots(artnum, category);
+-- Series: alles wat het series-overzicht nodig heeft zit in de index, dus opnieuw tellen (na blokkeren
+-- of opschonen) hoeft de spots zelf niet te lezen
+CREATE INDEX IF NOT EXISTS ix_spots_series ON spots(namekey, hidden, season, season_end, is_pack, episode)
+    WHERE kind = 'serie';
+-- Spots per afzender (hoofdletters maken niet uit): blokkeren gaat daarmee meteen
+CREATE INDEX IF NOT EXISTS ix_spots_poster ON spots(poster COLLATE NOCASE);
+-- Alleen de verborgen spots: om ze weer te tonen en om ze uit de tellers voor 'nieuw' te halen
+CREATE INDEX IF NOT EXISTS ix_spots_hidden ON spots(artnum, category, hidden) WHERE hidden != 0;
+
+CREATE TABLE IF NOT EXISTS cat_counts (category TEXT PRIMARY KEY, n INTEGER NOT NULL DEFAULT 0);
+
+CREATE TABLE IF NOT EXISTS shows (
+    namekey TEXT PRIMARY KEY, name TEXT, latest INTEGER, n INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ix_shows_latest ON shows(latest);
+CREATE TABLE IF NOT EXISTS show_seasons (
+    namekey TEXT, season INTEGER, season_end INTEGER, is_pack INTEGER,
+    eps INTEGER DEFAULT 0, n INTEGER DEFAULT 0, latest INTEGER,
+    PRIMARY KEY (namekey, season, season_end, is_pack)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS show_eps (
+    namekey TEXT, season INTEGER, episode INTEGER,
+    PRIMARY KEY (namekey, season, episode)) WITHOUT ROWID;
+
+-- Tellers en series-overzicht gaan alleen over zichtbare spots
+CREATE TRIGGER IF NOT EXISTS spots_count_ai AFTER INSERT ON spots WHEN new.hidden = 0 BEGIN
+  INSERT INTO cat_counts(category, n) VALUES (new.category, 1)
+    ON CONFLICT(category) DO UPDATE SET n = n + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS spots_count_ad AFTER DELETE ON spots WHEN old.hidden = 0 BEGIN
+  UPDATE cat_counts SET n = n - 1 WHERE category = old.category;
+END;
+CREATE TRIGGER IF NOT EXISTS spots_count_au AFTER UPDATE OF hidden ON spots
+WHEN (old.hidden = 0) != (new.hidden = 0) BEGIN
+  INSERT INTO cat_counts(category, n) VALUES (new.category, CASE WHEN new.hidden = 0 THEN 1 ELSE -1 END)
+    ON CONFLICT(category) DO UPDATE SET n = n + excluded.n;
+END;
+CREATE TRIGGER IF NOT EXISTS spots_show_ai AFTER INSERT ON spots
+WHEN new.kind = 'serie' AND new.namekey != '' AND (new.season IS NOT NULL OR new.is_pack = 1) AND new.hidden = 0 BEGIN
+  INSERT INTO shows(namekey, name, latest, n) VALUES (new.namekey, new.name, new.stamp, 1)
+    ON CONFLICT(namekey) DO UPDATE SET n = n + 1,
+      name = CASE WHEN excluded.latest >= latest THEN excluded.name ELSE name END,
+      latest = MAX(latest, excluded.latest);
+  INSERT INTO show_seasons(namekey, season, season_end, is_pack, n, latest)
+    VALUES (new.namekey, IFNULL(new.season, -1), IFNULL(new.season_end, -1), new.is_pack, 1, new.stamp)
+    ON CONFLICT(namekey, season, season_end, is_pack) DO UPDATE SET n = n + 1, latest = MAX(latest, excluded.latest);
+  INSERT OR IGNORE INTO show_eps(namekey, season, episode)
+    SELECT new.namekey, new.season, new.episode WHERE new.episode IS NOT NULL AND new.is_pack = 0;
+END;
+CREATE TRIGGER IF NOT EXISTS show_eps_ai AFTER INSERT ON show_eps BEGIN
+  UPDATE show_seasons SET eps = eps + 1
+   WHERE namekey = new.namekey AND season = new.season AND season_end = -1 AND is_pack = 0;
+END;
+
+-- Per afzender: eerste spot (tijdstempel) en aantal spots, voor 'nieuwe afzenders verbergen'
+CREATE TABLE IF NOT EXISTS posters (
+    name TEXT COLLATE NOCASE PRIMARY KEY, first INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS spots_poster_ai AFTER INSERT ON spots BEGIN
+  INSERT INTO posters(name, first, n) VALUES (IFNULL(new.poster, ''), new.id >> 20, 1)
+    ON CONFLICT(name) DO UPDATE SET n = n + 1, first = MIN(first, excluded.first);
+END;
+CREATE TABLE IF NOT EXISTS blocked (name TEXT COLLATE NOCASE PRIMARY KEY, at INTEGER) WITHOUT ROWID;
+
+-- Reacties, alleen van spots waarbij je op "Reacties ophalen" klikte.
+CREATE TABLE IF NOT EXISTS comments (
+    spot_id     INTEGER NOT NULL,
+    id          INTEGER NOT NULL,         -- stamp << 20 | crc32(messageid) & 0xFFFFF
+    artnum      INTEGER NOT NULL,         -- nummer in free.usenet
+    rating      INTEGER NOT NULL DEFAULT 0,
+    poster      TEXT,
+    body        TEXT,                     -- NULL = alleen verwijzing (uit versie 3), tekst nog niet opgehaald
+    PRIMARY KEY (spot_id, id)
+) WITHOUT ROWID;
+-- Tot welk artikelnummer in free.usenet al naar reacties op een spot is gezocht
+CREATE TABLE IF NOT EXISTS comment_scans (
+    spot_id     INTEGER PRIMARY KEY,
+    upto        INTEGER NOT NULL,
+    done        INTEGER NOT NULL DEFAULT 0,  -- 1 = de zoekperiode is voorbij, niets meer te zoeken
+    at          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS downloads (
+    messageid   TEXT PRIMARY KEY,
+    title       TEXT,
+    sent_at     INTEGER,
+    nzo_id      TEXT DEFAULT '',
+    namekey     TEXT DEFAULT '',
+    season      INTEGER,
+    episode     INTEGER
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS sync_state (grp TEXT PRIMARY KEY, last INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS runtime (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+FTS_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS spots_fts USING fts5(
+    title, poster, tag, content='spots', content_rowid='id',
+    tokenize='unicode61 remove_diacritics 2', prefix='2 3 4', detail='none');
+CREATE TRIGGER IF NOT EXISTS spots_fts_ai AFTER INSERT ON spots BEGIN
+  INSERT INTO spots_fts(rowid, title, poster, tag) VALUES (new.id, new.title, new.poster, new.tag);
+END;
+CREATE TRIGGER IF NOT EXISTS spots_fts_ad AFTER DELETE ON spots BEGIN
+  INSERT INTO spots_fts(spots_fts, rowid, title, poster, tag) VALUES ('delete', old.id, old.title, old.poster, old.tag);
+END;
+"""
+
+INSERT_SQL = (
+    "INSERT OR IGNORE INTO spots(id, messageid, artnum, title, tag, poster, hcat, category, subcats, genre, "
+    "size, stamp, name, namekey, year, kind, season, season_end, episode, episode_end, is_pack, "
+    "resolution, nlsub, rel, hidden) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+
+DEFAULT_SETTINGS = {
+    "nntp_host": "news.eweka.nl",
+    "nntp_port": 563,
+    "nntp_ssl": True,
+    "nntp_user": "",
+    "nntp_pass": "",
+    "sab_url": "http://localhost:8080",
+    "sab_apikey": "",
+    "sab_cat_films": "movies",
+    "sab_cat_series": "tv",
+    "sab_cat_other": "",
+    "history_days": 0,          # zoveel dagen geschiedenis ophalen, 0 = alles wat de server heeft
+    "sync_interval_min": 30,    # 0 = alleen bij het opstarten en handmatig
+    "pref_resolution": 2160,
+    "pref_max_resolution": 2160,
+    "pref_nlsub": True,
+    "pref_require_nlsub": False,
+    "pref_hdr": True,
+    "pref_avoid_3d": True,
+    "hide_erotiek": True,       # erotiek niet onder "Alles", wel onder Erotiek
+    "hide_erotiek_all": False,  # erotiek helemaal niet tonen
+    "hide_new_posters": False,  # spots van nieuwe afzenders verbergen (geblokkeerde staan in tabel 'blocked')
+}
+
+SECRET_KEYS = {"nntp_pass", "sab_apikey"}
+
+
+_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def fold(name: str) -> str:
+    """Naam vergelijkbaar maken zoals SQLite's NOCASE doet (alleen A-Z worden kleine letters)."""
+    return (name or "").translate(_FOLD)
+
+
+def spot_id(stamp: int, messageid: str) -> int:
+    return (max(int(stamp or 0), 0) << ID_BITS) | (zlib.crc32(messageid.encode("utf-8", "replace")) & ID_MASK)
+
+
+def _compact_rel(d: dict) -> dict:
+    """Alleen ingevulde kwaliteitsvelden bewaren (scheelt veel ruimte bij miljoenen spots)."""
+    skip = {"name", "key", "year", "kind", "season", "season_end", "episode", "episode_end", "is_pack"}
+    return {k: v for k, v in d.items() if v and k not in skip}
+
+
+def _fts_terms(word: str) -> list[str]:
+    return [t for t in re.split(r"[\W_]+", word) if t]
+
+
+class DB:
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        self.local = threading.local()
+        self.fts = False
+        c = self.conn()
+        self._migrate(c)
+
+    def conn(self) -> sqlite3.Connection:
+        c = getattr(self.local, "c", None)
+        if c is None:
+            c = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA synchronous=NORMAL")
+            c.execute("PRAGMA cache_size=-65536")       # 64 MB cache
+            c.execute("PRAGMA mmap_size=536870912")     # 512 MB memory-mapped lezen
+            c.execute("PRAGMA temp_store=MEMORY")
+            self.local.c = c
+        return c
+
+    # --- schema / migratie ---
+    def _migrate(self, c: sqlite3.Connection):
+        version = c.execute("PRAGMA user_version").fetchone()[0]
+        has_spots = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='spots'").fetchone()
+        old_rows: list = []
+        if has_spots and version < SCHEMA_VERSION:
+            log.info("Database bijwerken naar de nieuwe versie (eenmalig, dat kan even duren)...")
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            if has_spots and version == 3:
+                # Het aantal reacties per spot wordt voortaan bij het tonen geteld (spots.comments blijft
+                # ongebruikt staan); zo is het wissen van alle reacties een kwestie van een tel.
+                c.execute("DROP TRIGGER IF EXISTS comments_ai")
+                c.execute("DROP TRIGGER IF EXISTS comments_ad")
+            elif has_spots and version < 2:
+                # Versie 1: spots bewaren, tabel opnieuw opbouwen in het nieuwe formaat
+                old_rows = c.execute(
+                    "SELECT messageid, artnum, title, tag, poster, hcat, subcats, size, stamp FROM spots").fetchall()
+                for stmt in ("DROP TRIGGER IF EXISTS spots_ai", "DROP TRIGGER IF EXISTS spots_ad",
+                             "DROP TABLE IF EXISTS spots_fts", "DROP TABLE spots"):
+                    c.execute(stmt)
+            if has_spots and 2 <= version < 5:
+                # Versie 5: spots kunnen verborgen zijn. Tellers en series tellen alleen zichtbare spots,
+                # dus die triggers worden hieronder (SCHEMA) in hun nieuwe vorm aangemaakt.
+                if "hidden" not in {r[1] for r in c.execute("PRAGMA table_info(spots)")}:
+                    c.execute("ALTER TABLE spots ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+                for trig in ("spots_count_ai", "spots_count_ad", "spots_show_ai"):
+                    c.execute(f"DROP TRIGGER IF EXISTS {trig}")
+                c.execute("DROP INDEX IF EXISTS ix_spots_show")  # vervangen door ix_spots_series
+            for stmt in _split_sql(SCHEMA):
+                c.execute(stmt)
+            try:
+                for stmt in _split_sql(FTS_SCHEMA):
+                    c.execute(stmt)
+                self.fts = True
+            except sqlite3.OperationalError:
+                self.fts = False  # SQLite zonder FTS5: terugvallen op LIKE
+            if old_rows:
+                from .spotnet import genre_of
+                headers = []
+                for r in old_rows:
+                    try:
+                        subcats = json.loads(r["subcats"] or "{}")
+                    except ValueError:
+                        subcats = {}
+                    headers.append(SpotHeader(messageid=r["messageid"], title=r["title"], tag=r["tag"] or "",
+                                              poster=r["poster"] or "", hcat=r["hcat"] or 0, subcats=subcats,
+                                              size=r["size"] or 0, stamp=r["stamp"] or 0, artnum=r["artnum"] or 0))
+                self._insert(c, headers, genre_of)
+            if has_spots and 2 <= version < 4:
+                self._recategorize(c)
+            if has_spots and version < 5:
+                self._migrate_v5(c, fill_posters=version >= 2)
+            c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+
+    def _recategorize(self, c: sqlite3.Connection):
+        """Versie 4: tot nu toe werd elk genre vanaf d23 als erotiek gezien, maar d27-d71 zijn gewone
+        genres (Aziatisch, Anime, boekgenres). Die spots komen terug in hun eigen categorie."""
+        known: dict[tuple, str] = {}
+        changes = []
+        for sid, hcat, raw, season, is_pack in c.execute(
+                "SELECT id, hcat, subcats, season, is_pack FROM spots WHERE category = 'erotiek'"):
+            cat = known.get((hcat, raw))
+            if cat is None:  # veel spots delen dezelfde codes: één keer uitrekenen
+                try:
+                    subcats = json.loads(raw or "{}")
+                except ValueError:
+                    subcats = {}
+                cat = known[(hcat, raw)] = categorize(hcat or 0, subcats)
+            if cat == "erotiek":
+                continue
+            if cat == "films" and (season is not None or is_pack):  # titel is een serie (zoals bij invoegen)
+                cat = "series"
+            changes.append((cat, "serie" if cat == "series" else ("film" if cat == "films" else "overig"), sid))
+        if not changes:
+            return
+        # Series-overzicht bijwerken voor spots die nu een serie zijn: dezelfde stappen als bij invoegen
+        show_ai = next(st for st in _split_sql(SCHEMA) if "TRIGGER IF NOT EXISTS spots_show_ai" in st)
+        head = "CREATE TRIGGER IF NOT EXISTS spots_show_ai AFTER INSERT ON spots\nWHEN "
+        assert show_ai.startswith(head)
+        c.execute("CREATE TEMP TRIGGER recat_show AFTER UPDATE OF kind ON main.spots\n"
+                  "WHEN old.kind != 'serie' AND " + show_ai[len(head):])
+        try:
+            c.executemany("UPDATE spots SET category = ?, kind = ? WHERE id = ?", changes)
+        finally:
+            c.execute("DROP TRIGGER temp.recat_show")
+        moved: dict[str, int] = {}
+        for cat, _, _ in changes:
+            moved[cat] = moved.get(cat, 0) + 1
+        c.executemany("INSERT INTO cat_counts(category, n) VALUES (?, ?) "
+                      "ON CONFLICT(category) DO UPDATE SET n = n + excluded.n", list(moved.items()))
+        c.execute("UPDATE cat_counts SET n = n - ? WHERE category = 'erotiek'", (len(changes),))
+
+    def _migrate_v5(self, c: sqlite3.Connection, fill_posters: bool):
+        """Versie 5: afzenders bijhouden en de oude instelling 'Afzenders negeren' (namen met komma's)
+        omzetten naar de lijst met geblokkeerde afzenders."""
+        if fill_posters:  # bij versie 1 deden de triggers dit al tijdens het opnieuw invoegen
+            c.execute("DELETE FROM posters")
+            c.execute("INSERT INTO posters(name, first, n) SELECT poster, MIN(id) >> 20, COUNT(*) "
+                      "FROM spots INDEXED BY ix_spots_poster GROUP BY poster COLLATE NOCASE")
+        row = c.execute("SELECT value FROM settings WHERE key = 'blocked_posters'").fetchone()
+        if row:
+            try:
+                old = json.loads(row[0])
+            except ValueError:
+                old = row[0]
+            names = [p.strip() for p in str(old or "").split(",") if p.strip()]
+            c.executemany("INSERT OR IGNORE INTO blocked(name, at) VALUES (?, ?)",
+                          [(name, int(time.time())) for name in names])
+            if names:
+                self._set_hidden(c, HIDE_BLOCKED, True, "poster COLLATE NOCASE IN (SELECT name FROM blocked)")
+            c.execute("DELETE FROM settings WHERE key = 'blocked_posters'")
+
+    def rebuild_summaries(self):
+        """Tellers, series-overzicht en afzenders opnieuw berekenen (na het opschonen van oude spots)."""
+        c = self.conn()
+        with c:
+            self._rebuild_summaries(c)
+
+    def _rebuild_summaries(self, c: sqlite3.Connection, only: str | None = None):
+        """Alles opnieuw berekenen uit de zichtbare spots, of met `only` (een SELECT van namekeys)
+        alleen het series-overzicht van die series."""
+        cond = "hidden = 0 AND kind = 'serie' AND namekey != '' AND (season IS NOT NULL OR is_pack = 1)"
+        if only is None:
+            c.execute("DELETE FROM cat_counts")
+            c.execute("INSERT INTO cat_counts(category, n) SELECT category, COUNT(*) FROM spots WHERE hidden = 0 "
+                      "GROUP BY category")
+            c.execute("DELETE FROM posters")
+            c.execute("INSERT INTO posters(name, first, n) SELECT poster, MIN(id) >> 20, COUNT(*) "
+                      "FROM spots INDEXED BY ix_spots_poster GROUP BY poster COLLATE NOCASE")
+            for table in ("shows", "show_seasons", "show_eps"):
+                c.execute(f"DELETE FROM {table}")
+        else:
+            for table in ("shows", "show_seasons", "show_eps"):
+                c.execute(f"DELETE FROM {table} WHERE namekey IN ({only})")
+            cond += f" AND namekey IN ({only})"
+        # Alleen uit de index ix_spots_series (id >> 20 = tijdstempel); de naam komt van de nieuwste spot
+        c.execute(f"""INSERT INTO shows(namekey, name, latest, n)
+            SELECT namekey, (SELECT x.name FROM spots x WHERE x.id = top), top >> 20, n
+            FROM (SELECT namekey, MAX(id) AS top, COUNT(*) AS n FROM spots WHERE {cond} GROUP BY namekey)""")
+        c.execute(f"""INSERT INTO show_eps(namekey, season, episode)
+            SELECT DISTINCT namekey, season, episode FROM spots
+            WHERE {cond} AND is_pack = 0 AND season IS NOT NULL AND episode IS NOT NULL""")
+        c.execute(f"""INSERT INTO show_seasons(namekey, season, season_end, is_pack, n, latest, eps)
+            SELECT namekey, IFNULL(season, -1), IFNULL(season_end, -1), is_pack, COUNT(*), MAX(id) >> 20,
+                   CASE WHEN is_pack = 0 THEN COUNT(DISTINCT episode) ELSE 0 END
+            FROM spots WHERE {cond} GROUP BY namekey, season, season_end, is_pack""")
+
+    # --- instellingen ---
+    def settings(self) -> dict:
+        out = dict(DEFAULT_SETTINGS)
+        for row in self.conn().execute("SELECT key, value FROM settings"):
+            if row["key"] not in DEFAULT_SETTINGS:
+                continue  # instelling uit een oudere versie
+            try:
+                out[row["key"]] = json.loads(row["value"])
+            except Exception:
+                out[row["key"]] = row["value"]
+        return out
+
+    def save_settings(self, values: dict):
+        c = self.conn()
+        with c:
+            for k, v in values.items():
+                if k not in DEFAULT_SETTINGS:
+                    continue
+                default = DEFAULT_SETTINGS[k]
+                if isinstance(default, bool):
+                    v = bool(v) if not isinstance(v, str) else v.lower() in ("1", "true", "on", "ja")
+                elif isinstance(default, int) and not isinstance(default, bool):
+                    v = int(v or 0)
+                c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)", (k, json.dumps(v)))
+
+    # --- sync-state ---
+    def get_last(self, grp: str) -> int:
+        row = self.conn().execute("SELECT last FROM sync_state WHERE grp=?", (grp,)).fetchone()
+        return row["last"] if row else 0
+
+    def set_last(self, grp: str, last: int):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO sync_state(grp, last) VALUES (?, ?)", (grp, last))
+
+    # --- gedeelde status tussen processen ---
+    def runtime_get(self, key: str):
+        row = self.conn().execute("SELECT value FROM runtime WHERE key=?", (key,)).fetchone()
+        try:
+            return json.loads(row[0]) if row else None
+        except ValueError:
+            return None
+
+    def runtime_set(self, key: str, value):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO runtime(key, value) VALUES (?, ?)", (key, json.dumps(value)))
+
+    # --- spots ---
+    @staticmethod
+    def _row(s: SpotHeader, genre_fn) -> tuple:
+        r = parse_release(s.title)
+        cat = s.category
+        if cat == "films" and r.kind == "serie":
+            cat = "series"
+        kind = "serie" if cat == "series" else ("film" if cat == "films" else "overig")
+        stamp = s.stamp or int(time.time())
+        return (
+            spot_id(stamp, s.messageid), s.messageid, s.artnum, s.title, s.tag, s.poster, s.hcat, cat,
+            json.dumps(s.subcats, separators=(",", ":")), genre_fn(s.hcat, s.subcats), s.size, stamp,
+            r.name, r.key, r.year, kind, r.season, r.season_end, r.episode, r.episode_end,
+            int(r.is_pack), r.resolution, int(r.nlsub or r.dutch),
+            json.dumps(_compact_rel(r.to_dict()), separators=(",", ":")),
+        )
+
+    def _insert(self, c: sqlite3.Connection, spots: list[SpotHeader], genre_fn) -> int:
+        rows = [self._row(s, genre_fn) for s in spots]
+        if not rows:
+            return 0
+        rows = [r + (flag,) for r, flag in zip(rows, self._hide_flags(c, rows))]
+        added = max(c.executemany(INSERT_SQL, rows).rowcount, 0)
+        if added < len(rows):
+            # Overgeslagen: al aanwezig (normaal) of, heel zelden, een botsende id -> opnieuw met id+1
+            mids = [r[1] for r in rows]
+            present = set()
+            for i in range(0, len(mids), 500):
+                part = mids[i:i + 500]
+                present |= {x[0] for x in c.execute(
+                    f"SELECT messageid FROM spots WHERE messageid IN ({','.join('?' * len(part))})", part)}
+            for r in rows:
+                if r[1] in present:
+                    continue
+                for bump in range(1, 50):
+                    if c.execute(INSERT_SQL, (r[0] + bump,) + r[1:]).rowcount:
+                        added += 1
+                        break
+        return added
+
+    def add_spots(self, spots: list[SpotHeader], genre_fn) -> int:
+        c = self.conn()
+        with c:
+            return self._insert(c, spots, genre_fn)
+
+    # --- verbergen: geblokkeerde en nieuwe afzenders ---
+    def _hide_flags(self, c: sqlite3.Connection, rows: list[tuple]) -> list[int]:
+        """Verberg-reden per nieuwe spot (rij uit _row): afzender geblokkeerd en/of nieuw."""
+        names: dict[str, list[int]] = {}  # afzender -> [aantal in deze partij, eerste tijdstempel]
+        for r in rows:
+            e = names.setdefault(fold(r[5]), [0, r[0] >> ID_BITS])
+            e[0] += 1
+            e[1] = min(e[1], r[0] >> ID_BITS)
+        flags = dict.fromkeys(names, 0)
+        for (name,) in c.execute("SELECT name FROM blocked"):
+            if fold(name) in flags:
+                flags[fold(name)] |= HIDE_BLOCKED
+        if self.settings().get("hide_new_posters"):
+            known: dict[str, tuple[int, int]] = {}
+            keys = list(names)
+            for i in range(0, len(keys), 500):
+                part = keys[i:i + 500]
+                for name, first, n in c.execute(
+                        f"SELECT name, first, n FROM posters WHERE name IN ({','.join('?' * len(part))})", part):
+                    known[fold(name)] = (first, n)
+            cutoff = self._new_cutoff(c)
+            for k, (count, first) in names.items():
+                first0, n0 = known.get(k, (first, 0))
+                if n0 + count < NEW_POSTER_SPOTS or min(first0, first) > cutoff:
+                    flags[k] |= HIDE_NEW
+        return [flags[fold(r[5])] for r in rows]
+
+    def _new_cutoff(self, c: sqlite3.Connection) -> int:
+        """Wie na dit tijdstip zijn eerste spot plaatste, geldt als nieuwe afzender. Staat er minder dan
+        twee maanden geschiedenis in de database, dan schuift dat op (en telt anders alleen het aantal)."""
+        now = int(time.time())
+        oldest = c.execute("SELECT MIN(id) FROM spots").fetchone()[0]
+        start = (oldest >> ID_BITS) if oldest else now
+        return max(now - NEW_POSTER_DAYS * 86400, start + NEW_POSTER_DAYS * 86400)
+
+    def _set_hidden(self, c: sqlite3.Connection, bit: int, on: bool, where: str, args: tuple = ()) -> int:
+        """Zet (on=True) of wist verberg-reden `bit` bij de spots die aan `where` voldoen. De tellers volgen
+        via een trigger; het series-overzicht wordt hier bijgewerkt voor de series die erdoor veranderen."""
+        c.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_shows(namekey TEXT PRIMARY KEY) WITHOUT ROWID")
+        c.execute("DELETE FROM temp.dirty_shows")
+        # In een trigger mag de tabel geen voorvoegsel (temp.) hebben; dirty_shows bestaat alleen als TEMP-tabel
+        c.execute("CREATE TEMP TRIGGER IF NOT EXISTS hidden_dirty AFTER UPDATE OF hidden ON main.spots "
+                  "WHEN new.kind = 'serie' AND new.namekey != '' AND (old.hidden = 0) != (new.hidden = 0) BEGIN "
+                  "INSERT OR IGNORE INTO dirty_shows VALUES (new.namekey); END")
+        try:
+            if on:
+                sql = f"UPDATE spots SET hidden = hidden | {bit} WHERE hidden & {bit} = 0 AND ({where})"
+            else:
+                sql = f"UPDATE spots SET hidden = hidden & ~{bit} WHERE hidden != 0 AND hidden & {bit} != 0 AND ({where})"
+            n = c.execute(sql, args).rowcount
+        finally:
+            c.execute("DROP TRIGGER IF EXISTS temp.hidden_dirty")
+        if n and c.execute("SELECT 1 FROM temp.dirty_shows LIMIT 1").fetchone():
+            self._rebuild_summaries(c, only="SELECT namekey FROM temp.dirty_shows")
+        return n
+
+    def block_poster(self, name: str) -> int:
+        """Blokkeert een afzender (hoofdletters maken niet uit). Geeft het aantal verborgen spots."""
+        name = (name or "").strip()
+        if not name:
+            return 0
+        c = self.conn()
+        with c:
+            c.execute("INSERT OR IGNORE INTO blocked(name, at) VALUES (?, ?)", (name, int(time.time())))
+            return self._set_hidden(c, HIDE_BLOCKED, True, "poster = ? COLLATE NOCASE", (name,))
+
+    def unblock_poster(self, name: str) -> int:
+        """Haalt een afzender van de blokkeerlijst. Geeft het aantal spots dat weer zichtbaar is."""
+        name = (name or "").strip()
+        c = self.conn()
+        with c:
+            c.execute("DELETE FROM blocked WHERE name = ?", (name,))
+            return self._set_hidden(c, HIDE_BLOCKED, False, "poster = ? COLLATE NOCASE", (name,))
+
+    def blocked_list(self) -> list[dict]:
+        return [dict(r) for r in self.conn().execute(
+            "SELECT b.name, b.at, IFNULL(p.n, 0) AS spots FROM blocked b LEFT JOIN posters p ON p.name = b.name "
+            "ORDER BY b.name")]
+
+    def hidden_counts(self) -> dict:
+        """Aantal verborgen spots: totaal, door blokkeren en als nieuwe afzender."""
+        row = self.conn().execute(
+            f"SELECT COUNT(*), TOTAL(hidden & {HIDE_BLOCKED} != 0), TOTAL(hidden & {HIDE_NEW} != 0) "
+            f"FROM spots WHERE hidden != 0").fetchone()
+        return {"total": row[0], "blocked": int(row[1]), "new": int(row[2])}
+
+    def refresh_new_posters(self, on: bool | None = None) -> int:
+        """Spots van nieuwe afzenders verbergen, en weer tonen zodra een afzender niet meer nieuw is of
+        de optie uit staat. Na elke keer ophalen en bij het aan- of uitzetten van de optie."""
+        if on is None:
+            on = bool(self.settings().get("hide_new_posters"))
+        c = self.conn()
+        with c:
+            if not on:
+                return self._set_hidden(c, HIDE_NEW, False, "1")
+            c.execute("CREATE TEMP TABLE IF NOT EXISTS new_posters(name TEXT COLLATE NOCASE PRIMARY KEY) WITHOUT ROWID")
+            c.execute("DELETE FROM temp.new_posters")
+            c.execute("INSERT INTO temp.new_posters SELECT name FROM posters WHERE n < ? OR first > ?",
+                      (NEW_POSTER_SPOTS, self._new_cutoff(c)))
+            n = self._set_hidden(c, HIDE_NEW, False, "poster COLLATE NOCASE NOT IN (SELECT name FROM temp.new_posters)")
+            return n + self._set_hidden(c, HIDE_NEW, True, "poster COLLATE NOCASE IN (SELECT name FROM temp.new_posters)")
+
+    def oldest(self) -> tuple[int, int]:
+        """(laagste artikelnummer, oudste tijdstempel) in de database."""
+        row = self.conn().execute("SELECT MIN(artnum), MIN(stamp) FROM spots WHERE artnum > 0").fetchone()
+        return (row[0] or 0, row[1] or 0)
+
+    def count(self) -> int:
+        return sum(self.category_counts().values())
+
+    def category_counts(self) -> dict:
+        out = {c: 0 for c in CATEGORIES}
+        for row in self.conn().execute("SELECT category, n FROM cat_counts"):
+            out[row["category"]] = row["n"]
+        return out
+
+    def fts_match(self, q: str, prefix: bool = True) -> str | None:
+        """Zet een zoekopdracht om naar een FTS5-expressie: alle woorden moeten voorkomen
+        (met prefix=True ook als begin van een langer woord), woorden met een - ervoor niet."""
+        if not self.fts:
+            return None
+        pos, neg = [], []
+        for w in q.split():
+            if w.startswith("-") and len(w) > 1:
+                neg += _fts_terms(w[1:])
+            else:
+                pos += _fts_terms(w)
+        if not pos:
+            return None
+        quote = lambda t: '"' + t.replace('"', '""') + '"'
+        expr = " AND ".join(quote(t) + ("*" if prefix else "") for t in pos)
+        if neg:
+            expr = f"({expr}) NOT ({' OR '.join(quote(t) + '*' for t in neg)})"
+        return expr
+
+    @staticmethod
+    def _like_sql(q: str) -> tuple[list[str], list]:
+        sql, args = [], []
+        for word in q.split():
+            neg = word.startswith("-") and len(word) > 1
+            w = word[1:] if neg else word
+            if neg:
+                sql.append("(s.title NOT LIKE ? AND s.poster NOT LIKE ? AND s.tag NOT LIKE ?)")
+            else:
+                sql.append("(s.title LIKE ? OR s.poster LIKE ? OR s.tag LIKE ?)")
+            args += [f"%{w}%"] * 3
+        return sql, args
+
+    def get_spot(self, messageid: str) -> dict | None:
+        row = self.conn().execute("SELECT * FROM spots WHERE messageid=?", (messageid,)).fetchone()
+        return row_to_dict(row) if row else None
+
+    def query_spots(self, category: str | None = None, q: str = "", since: int = 0,
+                    min_res: int = 0, nlsub: bool = False, hide_downloaded: bool = False,
+                    exclude_categories: list[str] | None = None,
+                    limit: int = 1000, new_after: int = 0) -> list[dict]:
+        where: list[str] = ["s.hidden = 0"]  # geblokkeerde en (desgewenst) nieuwe afzenders niet
+        args: list = []
+        min_id = (int(since) << ID_BITS) if since else 0
+        if new_after:
+            floor = self.new_id_floor(new_after)
+            if floor is None:
+                return []
+            where.append("s.artnum > ?")
+            args.append(int(new_after))
+            min_id = max(min_id, floor)
+        if min_id:
+            # Ondergrens op id (= datum): de lijst en de zoekindex hoeven niet verder terug te kijken
+            where.append("s.id >= ?")
+            args.append(min_id)
+        if category:
+            where.append("s.category = ?")
+            args.append(category)
+        if exclude_categories:
+            where.append(f"s.category NOT IN ({','.join('?' * len(exclude_categories))})")
+            args += exclude_categories
+        if min_res:
+            where.append("s.resolution >= ?")
+            args.append(min_res)
+        if nlsub:
+            where.append("s.nlsub = 1")
+        if hide_downloaded:
+            where.append("d.messageid IS NULL")
+        cols = ("s.*, d.sent_at AS downloaded_at, "
+                "(SELECT COUNT(*) FROM comments c WHERE c.spot_id = s.id) AS ncomments")
+        exact = self.fts_match(q, prefix=False) if q.strip() else None
+        if exact:
+            # Zoekindex van nieuw naar oud doorlopen en stoppen zodra er genoeg zijn. Eerst op hele
+            # woorden (dat kan de index het snelst); levert dat te weinig op, dan ook woorddelen.
+            sql = (f"SELECT {cols} FROM spots_fts f CROSS JOIN spots s ON s.id = f.rowid "
+                   f"LEFT JOIN downloads d ON d.messageid = s.messageid "
+                   f"WHERE f.spots_fts MATCH ? AND f.rowid >= ? {''.join(' AND ' + w for w in where)} "
+                   f"ORDER BY f.rowid DESC LIMIT ?")
+            try:
+                rows = self.conn().execute(sql, [exact, min_id] + args + [limit]).fetchall()
+                if len(rows) < limit:
+                    rows = self.conn().execute(sql, [self.fts_match(q, prefix=True), min_id] + args + [limit]).fetchall()
+                return [row_to_dict(r) for r in rows]
+            except sqlite3.OperationalError:
+                pass  # ongeldige zoekexpressie: val terug op LIKE
+        if q.strip():
+            ls, la = self._like_sql(q)
+            where += ls
+            args += la
+        sql = (f"SELECT {cols} FROM spots s LEFT JOIN downloads d ON d.messageid = s.messageid "
+               f"{'WHERE ' + ' AND '.join(where) if where else ''} ORDER BY s.id DESC LIMIT ?")
+        return [row_to_dict(r) for r in self.conn().execute(sql, args + [limit])]
+
+    # --- nieuw sinds de vorige keer ---
+    # 'Nieuw' gaat op volgorde van binnenkomst (artikelnummer), niet op de datum in de spot:
+    # een spot die later binnenkomt dan zijn datum doet vermoeden, is toch nieuw.
+    def newest_artnum(self) -> int:
+        return self.conn().execute("SELECT MAX(artnum) FROM spots").fetchone()[0] or 0
+
+    def artnum_at(self, stamp: int) -> int:
+        """Artikelnummer van (ongeveer) de eerste spot vanaf dit tijdstip."""
+        row = self.conn().execute("SELECT artnum FROM spots WHERE id >= ? AND artnum > 0 ORDER BY id LIMIT 1",
+                                  (int(stamp) << ID_BITS,)).fetchone()
+        return row[0] if row else 0
+
+    def new_counts(self, after: int) -> dict:
+        out = {c: 0 for c in CATEGORIES}
+        for row in self.conn().execute(  # alleen de index (artnum, category): snel, ook bij veel nieuwe spots
+                "SELECT category, COUNT(*) n FROM spots INDEXED BY ix_spots_art WHERE artnum > ? GROUP BY category",
+                (int(after),)):
+            out[row["category"]] = row["n"]
+        for row in self.conn().execute(  # verborgen spots er weer af (meestal weinig: eigen kleine index)
+                "SELECT category, COUNT(*) n FROM spots INDEXED BY ix_spots_hidden WHERE hidden != 0 AND artnum > ? "
+                "GROUP BY category", (int(after),)):
+            out[row["category"]] = out.get(row["category"], 0) - row["n"]
+        return out
+
+    def new_id_floor(self, after: int) -> int | None:
+        """Laagste id (datum) onder de nieuwe spots, hooguit een maand terug. None als er niets nieuw is."""
+        row = self.conn().execute("SELECT MIN(id) FROM spots INDEXED BY ix_spots_art WHERE artnum > ?",
+                                  (int(after),)).fetchone()
+        if row[0] is None:
+            return None
+        return max(row[0], (int(time.time()) - 31 * 86400) << ID_BITS)
+
+    def new_show_keys(self, after: int) -> set[str]:
+        floor = self.new_id_floor(after)
+        if floor is None:
+            return set()
+        return {r[0] for r in self.conn().execute(
+            "SELECT DISTINCT namekey FROM spots WHERE id >= ? AND artnum > ? AND kind = 'serie' AND namekey != '' "
+            "AND hidden = 0",
+            (floor, int(after)))}
+
+    # --- reacties ---
+    def comments_for(self, spot_id: int) -> list[dict]:
+        return [dict(r) for r in self.conn().execute(
+            "SELECT id, artnum, rating, poster, body FROM comments WHERE spot_id = ? ORDER BY artnum, id", (spot_id,))]
+
+    def comment_count(self, spot_id: int) -> int:
+        return self.conn().execute("SELECT COUNT(*) FROM comments WHERE spot_id = ?", (spot_id,)).fetchone()[0]
+
+    def comment_scan(self, spot_id: int) -> dict | None:
+        row = self.conn().execute("SELECT upto, done, at FROM comment_scans WHERE spot_id = ?", (spot_id,)).fetchone()
+        return dict(row) if row else None
+
+    def save_comments(self, spot_id: int, found: list[tuple[int, int, int, str, str]], gone: list[int],
+                      upto: int, done: bool):
+        """found: (reactie-id, artikelnummer, waardering, afzender, tekst); gone: reactie-id's die niet
+        (meer) bestaan. Onthoudt ook tot waar gezocht is."""
+        with self.conn() as c:
+            if gone:
+                c.executemany("DELETE FROM comments WHERE spot_id = ? AND id = ?", [(spot_id, i) for i in gone])
+            # Verwijzingen uit versie 3 (zonder tekst) maken plaats voor de volledige reactie
+            c.executemany("DELETE FROM comments WHERE spot_id = ? AND artnum = ? AND body IS NULL AND id != ?",
+                          [(spot_id, num, cid) for cid, num, *_ in found])
+            c.executemany(
+                "INSERT INTO comments(spot_id, id, artnum, rating, poster, body) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(spot_id, id) DO UPDATE SET artnum = excluded.artnum, rating = excluded.rating, "
+                "poster = excluded.poster, body = excluded.body",
+                [(spot_id, cid, num, rating, poster, body) for cid, num, rating, poster, body in found])
+            c.execute("INSERT OR REPLACE INTO comment_scans(spot_id, upto, done, at) VALUES (?,?,?,?)",
+                      (spot_id, int(upto), int(bool(done)), int(time.time())))
+
+    def purge_comments(self) -> int:
+        """Alle bewaarde reacties wissen (ook de verwijzingen die versie 3 bij het ophalen verzamelde)."""
+        with self.conn() as c:
+            n = c.execute("SELECT COUNT(*) FROM comments").fetchone()[0]
+            c.execute("DELETE FROM comments")  # zonder triggers: SQLite leegt de tabel in één keer
+            c.execute("DELETE FROM comment_scans")
+            c.execute("DELETE FROM sync_state WHERE grp LIKE 'free.usenet%'")  # stand van het ophalen in versie 3
+        return n
+
+    def shows_list(self, q: str = "", since: int = 0, limit: int = 400) -> list[dict]:
+        """Series-overzicht uit de bijgehouden samenvatting (snel, ook bij miljoenen spots)."""
+        where, args = [], []
+        if since:
+            where.append("latest >= ?")
+            args.append(since)
+        for w in q.split():
+            key = normalize_key(w) or w.lower()
+            where.append("(namekey LIKE ? OR name LIKE ?)")
+            args += [f"%{key}%", f"%{w}%"]
+        c = self.conn()
+        shows = [dict(r) for r in c.execute(
+            f"SELECT namekey, name, latest, n FROM shows {'WHERE ' + ' AND '.join(where) if where else ''} "
+            f"ORDER BY latest DESC LIMIT ?", args + [limit])]
+        if not shows:
+            return []
+        keys = [s["namekey"] for s in shows]
+        ph = ",".join("?" * len(keys))
+        seasons: dict[str, list] = {}
+        for r in c.execute(f"SELECT * FROM show_seasons WHERE namekey IN ({ph}) ORDER BY namekey, season", keys):
+            seasons.setdefault(r["namekey"], []).append(dict(r))
+        dl = {r[0]: r[1] for r in c.execute(
+            f"SELECT namekey, COUNT(*) FROM downloads WHERE namekey IN ({ph}) GROUP BY namekey", keys)}
+        for s in shows:
+            s["seasons"] = seasons.get(s["namekey"], [])
+            s["downloaded"] = dl.get(s["namekey"], 0)
+        return shows
+
+    def spots_for_show(self, namekey: str) -> list[dict]:
+        rows = self.conn().execute(
+            "SELECT s.*, d.sent_at AS downloaded_at FROM spots s LEFT JOIN downloads d ON d.messageid = s.messageid "
+            "WHERE s.namekey = ? AND s.kind = 'serie' AND s.hidden = 0 ORDER BY s.id DESC", (namekey,))
+        return [row_to_dict(r) for r in rows]
+
+    def prune(self, older_than_days: int) -> int:
+        cutoff = int(time.time()) - older_than_days * 86400
+        with self.conn() as c:
+            n = c.execute("DELETE FROM spots WHERE id < ? AND messageid NOT IN (SELECT messageid FROM downloads)",
+                          (cutoff << ID_BITS,)).rowcount
+            c.execute("DELETE FROM comments WHERE spot_id < ? AND spot_id NOT IN (SELECT id FROM spots WHERE id < ?)",
+                      (cutoff << ID_BITS, cutoff << ID_BITS))
+            c.execute("DELETE FROM comment_scans WHERE spot_id < ? AND spot_id NOT IN (SELECT id FROM spots WHERE id < ?)",
+                      (cutoff << ID_BITS, cutoff << ID_BITS))
+        if n:
+            self.rebuild_summaries()
+        return n
+
+    # --- downloads ---
+    def mark_downloaded(self, spot: dict, nzo_id: str = ""):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO downloads(messageid, title, sent_at, nzo_id, namekey, season, episode) "
+                      "VALUES (?,?,?,?,?,?,?)",
+                      (spot["messageid"], spot["title"], int(time.time()), nzo_id,
+                       spot.get("namekey", ""), spot.get("season"), spot.get("episode")))
+
+    def history(self, limit: int = 200) -> list[dict]:
+        return [dict(r) for r in self.conn().execute(
+            "SELECT * FROM downloads ORDER BY sent_at DESC LIMIT ?", (limit,))]
+
+    def downloaded_ids(self) -> set[str]:
+        return {r[0] for r in self.conn().execute("SELECT messageid FROM downloads")}
+
+    def downloaded_episodes(self, namekey: str) -> set[tuple[int, int]]:
+        return {(r["season"], r["episode"]) for r in self.conn().execute(
+            "SELECT season, episode FROM downloads WHERE namekey=? AND season IS NOT NULL", (namekey,))}
+
+
+def _split_sql(script: str) -> list[str]:
+    """Splitst een SQL-script in losse statements (triggers bevatten zelf ';')."""
+    out, buf, in_trigger = [], [], False
+    for line in script.strip().splitlines():
+        if not line.strip() or line.strip().startswith("--"):
+            continue
+        buf.append(line)
+        up = line.strip().upper()
+        if up.startswith("CREATE TRIGGER"):
+            in_trigger = True
+        if (in_trigger and up == "END;") or (not in_trigger and up.endswith(";")):
+            out.append("\n".join(buf))
+            buf, in_trigger = [], False
+    if buf:
+        out.append("\n".join(buf))
+    return out
+
+
+def row_to_dict(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    for k in ("subcats", "rel"):
+        if isinstance(d.get(k), str):
+            try:
+                d[k] = json.loads(d[k])
+            except Exception:
+                d[k] = {}
+    return d

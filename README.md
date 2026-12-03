@@ -1,0 +1,152 @@
+# Spotvervanger
+
+Een snelle vervanger voor de Spotnet-client: spots bekijken in je browser en met één klik (of in bulk) naar
+SABnzbd sturen. Series worden herkend, zodat je een heel seizoen of alle seizoenen in één keer kunt versturen.
+De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; er is geen server of website nodig.
+
+![Spotvervanger met voorbeeldspots](docs/schermafbeelding.png)
+
+## Wat heb je nodig
+
+- Een Windows-pc. Linux en macOS werken ook, zie [Linux en macOS](#linux-en-macos).
+- Een Usenet-abonnement, bijvoorbeeld bij Eweka, en [SABnzbd](https://sabnzbd.org/).
+- Python hoef je niet te installeren: dat zit in de zip.
+
+## Installeren en starten (Windows)
+
+1. Download onder **Releases** (rechts op deze pagina) de nieuwste `Spotvervanger-...-windows.zip`.
+   Pak de zip uit in een eigen map, bijvoorbeeld `Documenten\Spotvervanger`.
+2. Dubbelklik op **`start.bat`**. Er hoeft niets geïnstalleerd te worden: Python en de benodigde pakketten
+   zitten in de map `python`. Zie je *Windows heeft uw pc beschermd*, klik dan op *Meer informatie* en
+   *Toch uitvoeren*.
+3. Je browser opent `http://127.0.0.1:8765` (zet die in je favorieten; dat is op Windows sneller dan `localhost`).
+4. Klik op **Instellingen** en vul in:
+   - **Usenet-server**: bijvoorbeeld `news.eweka.nl`, poort `563`, SSL aan, met je gebruikersnaam en wachtwoord.
+     Klik op *Test verbinding*.
+   - **SABnzbd**: adres `http://localhost:8080` (of de poort die jij gebruikt) en de API-key
+     (SABnzbd → Config → General → API Key). Klik op *Test SABnzbd*; je ziet dan ook je SAB-categorieën.
+     Vul bij *Categorie films/series* de namen in zoals ze in SABnzbd heten.
+5. Klik op **Vernieuwen**. Hij haalt eerst de nieuwste spots op en vult daarna op de achtergrond de hele
+   geschiedenis aan (ruim 2 miljoen spots, reken op 5 tot 15 minuten). Je kunt de app intussen gewoon gebruiken;
+   bovenin zie je hoe ver hij is. Stopt hij halverwege, dan gaat hij de volgende keer verder waar hij was.
+   Daarna haalt hij bij elke start meteen de nieuwe spots op, en elk half uur zolang hij draait.
+   Wil je minder geschiedenis, zet dan bij Instellingen het aantal dagen.
+
+Liever zonder de meegeleverde Python? Download dan via de groene knop **Code** → **Download ZIP** alleen de
+broncode en installeer Python 3.10 of nieuwer van [python.org](https://www.python.org/downloads/).
+`start.bat` maakt de eerste keer dan zelf een omgeving met de benodigde pakketten (ongeveer een minuut).
+
+Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat`**
+(verzonnen voorbeeldspots op poort 8766, er wordt niets echt naar SABnzbd gestuurd).
+
+## Wat kan het
+
+- **Eén klik**: de knop **⬇ SAB** op iedere regel stuurt de NZB direct naar SABnzbd. Openklikken is niet meer nodig.
+- **Bulk**: vink regels aan (Shift-klik selecteert een reeks) en klik op *Verstuur naar SABnzbd*.
+- **Varianten samengevoegd**: alle versies van dezelfde film of aflevering staan op één regel; de versie
+  die het best bij je voorkeur past (standaard 2160p, NL-ondertitels) staat bovenaan. Klik op
+  *andere versies* om ze allemaal te zien.
+- **Series per seizoen**: per serie zie je welke afleveringen er zijn (en welke ontbreken).
+  *Seizoen naar SAB* stuurt de beste versie van iedere aflevering, of een seizoenpakket als dat
+  minstens zo goed is. *Alles naar SABnzbd* doet dat voor S01 t/m de laatste.
+- **Slimme suggestie**: stuur je één aflevering, dan vraagt hij of je de rest van het seizoen of alle seizoenen wilt.
+- **Geen dubbele downloads**: wat je al verstuurd hebt krijgt een vinkje, en wordt bij een seizoen overgeslagen.
+- **Filters**: periode, minimale kwaliteit, alleen NL-ondertitels, verberg wat je al hebt.
+  Zoeken met `-woord` sluit iets uit (bijv. `-cam`). Druk op `/` om te zoeken.
+- **Wachtrij**: rechtsboven zie je hoeveel er in SABnzbd staat en hoe snel het gaat.
+- **Nieuw is dikgedrukt**: spots die erbij kwamen sinds je het programma de vorige keer open had, staan
+  vetgedrukt (net als in Spotnet). Laat je het programma openstaan, dan komen er elk half uur nieuwe
+  vetgedrukte spots bij en blijft alles vet tot je het programma afsluit en opnieuw start.
+  Links zie je per categorie hoeveel er nieuw zijn (`+12`), en met *Alleen nieuwe spots* zie je alleen die.
+  Ook in *Series per seizoen* staan series en afleveringen met iets nieuws vetgedrukt.
+- **Afbeelding**: klik op een titel en je ziet de afbeelding en de beschrijving.
+- **Reacties op verzoek**: in een geopende spot klik je op *Reacties ophalen*; hij zoekt dan alleen de reacties
+  op die ene spot (met waardering). Daarna staan ze bewaard en zie je op de regel 💬 met het aantal.
+  Bij een spot die nog geen maand oud is kun je later op *Opnieuw ophalen* klikken voor nieuwe reacties.
+  Bij Instellingen wist *Opgeslagen reacties wissen* ze allemaal.
+- **Erotiek**: standaard niet onder *Alles*, alleen onder de categorie Erotiek. Bij Instellingen kun je erotiek
+  ook helemaal verbergen (dan verdwijnt ook de categorie links, en zoeken vindt het niet meer).
+- **Afzender blokkeren**: klik op 🚫 bij de naam van de afzender (of op *Blokkeren* in een geopende spot). Al zijn
+  spots verdwijnen dan overal: lijst, zoeken, tellers en series, ook spots die hij later nog plaatst. Mis geklikt?
+  Kies *Ongedaan maken* in de melding. Bij Instellingen → *Afzenders* staat de lijst, met *Verwijderen* om iemand
+  terug te halen. Blokkeren gaat op naam (hoofdletters maken niet uit).
+- **Nieuwe afzenders verbergen**: een vinkje bij Instellingen → *Afzenders*, standaard uit. Spam komt meestal van
+  wegwerpnamen; met het vinkje aan verdwijnen spots van afzenders met minder dan 10 spots of die korter dan een
+  maand actief zijn. Zodra iemand dat niet meer is, komen zijn spots vanzelf terug.
+
+## Vanaf telefoon of laptop
+
+Standaard is de app alleen op je eigen pc bereikbaar. Start met `start.bat --host 0.0.0.0` en open
+`http://<ip-van-je-pc>:8765` om hem ook op je telefoon of laptop te gebruiken. Er zit geen wachtwoord op de app,
+dus doe dit alleen op je eigen thuisnetwerk.
+
+De app neemt alleen verzoeken aan via een IP-adres, `localhost` of de naam van je pc, en weigert opdrachten die
+van een andere website komen. Zo kan een website die je bezoekt de app niet stiekem bedienen of je instellingen
+uitlezen. Open je hem via een andere naam (bijvoorbeeld achter een reverse proxy), start dan met
+`--allow-host die-naam`.
+
+## Snelheid
+
+De app is getest met 2,2 miljoen spots en 3 miljoen reacties: de lijst en het series-overzicht openen in ongeveer
+0,01 seconde, zoeken op een woord duurt meestal 0,01 tot 0,15 seconde. Het ophalen draait in een apart proces, zodat de
+interface ook tijdens het binnenhalen even snel blijft. De database wordt ruim 1 GB.
+Reacties ophalen bij een spot kost een paar steekproeven en één zoekopdracht op de server, meestal 1 tot 3 seconden.
+
+## Bijwerken naar een nieuwe versie
+
+Sluit het zwarte venster van de draaiende app, download de nieuwe zip onder **Releases** en pak hem uit over je
+oude map (bestanden vervangen). Start daarna `start.bat` opnieuw. Je instellingen, geschiedenis en spots in de map `data`
+blijven bewaard; een oudere database wordt bij het opstarten vanzelf omgezet (dat kan de eerste keer tien tot
+twintig seconden duren, in het zwarte venster staat dan *Database bijwerken*). Gebruik je de broncode met je
+eigen Python en start hij daarna niet, verwijder dan de map `.venv`; `start.bat` maakt die opnieuw aan.
+
+## Bestanden
+
+- `data/spots.db`: database met spots, instellingen (ook je wachtwoorden, alleen lokaal) en geschiedenis.
+  Verwijder je dit bestand, dan begint hij opnieuw (instellingen moet je dan ook opnieuw invullen).
+- `data/nzb-cache/`: opgehaalde NZB's.
+- `data/image-cache/`: afbeeldingen van spots die je hebt geopend.
+
+## Hoe het werkt
+
+Spots staan op Usenet in de groep `free.pt`; titel, categorie en grootte zitten in de headers.
+Pas als je iets verstuurt, haalt de app de volledige spot op, daarna de NZB uit `alt.binaries.ftd`,
+pakt die uit en stuurt hem via de SABnzbd API (`mode=addfile`) door. De afbeelding van een spot staat ook
+in `alt.binaries.ftd` en wordt opgehaald als je de spot opent.
+
+Reacties staan in `free.usenet` en verwijzen (References) naar hun spot. Klik je op *Reacties ophalen*, dan zoekt
+de app met een paar steekproeven het stuk van die groep op van een dag voor tot 30 dagen na de spot, laat de server
+daarin zoeken naar berichten die naar de spot verwijzen (XPAT, of anders XHDR/XOVER) en haalt alleen die op.
+De categorie komt uit de codes van de spot: type z3 of een erotisch genre (d23-d26, d72-d89) is erotiek,
+verder z0 film, z1 serie, z2 boek.
+"Nieuw" gaat op volgorde van binnenkomst op de server (artikelnummer), zodat ook een spot die wat later
+binnenkomt dan zijn datum vet wordt.
+
+## Linux en macOS
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m spotapp          # of: .venv/bin/python -m spotapp --demo --port 8766
+```
+
+## Tests
+
+`.venv\Scripts\python -m pip install pytest` en dan `.venv\Scripts\python -m pytest`
+(op Linux en macOS `.venv/bin/python`).
+
+## Nieuwe versie uitbrengen
+
+Verhoog het nummer in `VERSION` en zet de wijziging op `main`. GitHub Actions
+([windows-zip.yml](.github/workflows/windows-zip.yml)) draait dan de tests, maakt de zip met de losse Python van
+python.org en de pakketten erin, probeert die op Windows uit en zet hem onder Releases.
+
+## Verantwoordelijkheid
+
+Spotvervanger host en verspreidt zelf niets. Het leest alleen spots die al op Usenet staan en stuurt NZB's door
+naar je eigen SABnzbd. Je bent zelf verantwoordelijk voor wat je downloadt: download alleen wat je volgens de wet
+mag downloaden. Spotvervanger is een los hobbyproject en niet verbonden aan Spotnet of Spotweb.
+
+## Licentie
+
+MIT, zie [LICENSE](LICENSE).

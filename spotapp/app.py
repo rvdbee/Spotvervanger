@@ -1,0 +1,478 @@
+"""Web-interface en API."""
+from __future__ import annotations
+
+import ipaddress
+import json
+import logging
+import os
+import re
+import socket
+import sqlite3
+import time
+from urllib.parse import quote, urlsplit
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS
+from .nntp import NNTPError
+from .releases import quality_label
+from .sab import SabError
+from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
+from .service import SpotService
+from .spotnet import CATEGORY_LABELS, SPOT_GROUP, genre_of
+
+log = logging.getLogger("spotapp")
+STATIC = Path(__file__).parent / "static"
+MASK = "••••••••"
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _hostname(netloc: str) -> str:
+    """'127.0.0.1:8765' -> '127.0.0.1', '[::1]:8765' -> '::1', 'Mijn-PC' -> 'mijn-pc'."""
+    netloc = netloc.strip().lower()
+    if netloc.startswith("["):
+        return netloc[1:netloc.find("]")] if "]" in netloc else ""
+    return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
+
+
+def host_allowed(netloc: str, extra: set[str] | frozenset[str] = frozenset()) -> bool:
+    """De app neemt alleen verzoeken aan die gericht zijn aan een IP-adres, localhost of de naam van deze pc
+    (plus namen die je met --allow-host toestaat). Een website die je bezoekt kan de app dan niet via een
+    eigen domeinnaam die naar jouw pc wijst (DNS-rebinding) uitlezen of bedienen."""
+    name = _hostname(netloc)
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    if name == "localhost" or name.endswith(".localhost") or name in extra:
+        return True
+    pc = socket.gethostname().lower()
+    short = pc.split(".")[0]
+    return bool(short) and (name == pc or name == short or name.startswith(short + "."))
+
+
+def request_problem(host: str, origin: str | None, method: str,
+                    extra: set[str] | frozenset[str] = frozenset()) -> str | None:
+    """Reden om een verzoek te weigeren, of None als het in orde is."""
+    if not host_allowed(host, extra):
+        name = _hostname(host)
+        name = name if re.fullmatch(r"[a-z0-9.-]{1,100}", name) else "naam"
+        return ("Geweigerd: Spotvervanger werkt alleen via 127.0.0.1, localhost of de naam van deze pc. "
+                f"Wil je hem via '{name}' openen, start dan met --allow-host {name}")
+    if method.upper() in _UNSAFE_METHODS and origin is not None \
+            and urlsplit(origin).netloc.lower() != host.strip().lower():
+        return "Geweigerd: dit verzoek kwam van een andere website."
+    return None
+
+
+def fast_json(data) -> Response:
+    """JSON zonder FastAPI's trage jsonable_encoder (scheelt tientallen ms bij grote lijsten)."""
+    return Response(json.dumps(data, ensure_ascii=False, separators=(",", ":")), media_type="application/json")
+
+
+def slim(s: dict, prefs=None) -> dict:
+    """Compacte weergave van een spot voor de interface; lege velden worden weggelaten."""
+    return {k: v for k, v in _slim(s, prefs).items() if v or k in ("messageid", "title")}
+
+
+def _slim(s: dict, prefs=None) -> dict:
+    rel = s.get("rel") or {}
+    return {
+        "artnum": s.get("artnum", 0), "messageid": s["messageid"], "title": s["title"], "poster": s["poster"],
+        "tag": s.get("tag", ""), "comments": s.get("ncomments", 0),
+        "category": s["category"], "genre": _genre(s), "size": s.get("size", 0),
+        "stamp": s.get("stamp", 0), "name": s.get("name"), "namekey": s.get("namekey"), "year": s.get("year"),
+        "kind": s.get("kind"), "season": s.get("season"), "season_end": s.get("season_end"),
+        "episode": s.get("episode"), "episode_end": s.get("episode_end"), "is_pack": bool(s.get("is_pack")),
+        "quality": quality_label(rel), "resolution": rel.get("resolution", 0), "nlsub": rel.get("nlsub", False),
+        "hdr": rel.get("hdr", ""), "codec": rel.get("codec", ""), "source": rel.get("source", ""),
+        "is_3d": rel.get("is_3d", False), "dutch": rel.get("dutch", False),
+        "downloaded": bool(s.get("downloaded_at")),
+        "ep": ep_label(s.get("season"), s.get("episode"), s.get("episode_end"), s.get("season_end"))
+        if s.get("kind") == "serie" else "",
+    }
+
+
+def _genre(s: dict) -> str:
+    # Uit de categorie-codes, zodat ook spots van vóór de verbeterde genrenamen goed worden getoond
+    if isinstance(s.get("subcats"), dict):
+        return genre_of(s.get("hcat") or 0, s["subcats"])
+    return s.get("genre", "")
+
+
+class SendReq(BaseModel):
+    messageids: list[str]
+
+
+class SeasonReq(BaseModel):
+    namekey: str
+    season: int | None = None   # None = alle seizoenen
+
+
+class PosterReq(BaseModel):
+    name: str
+
+
+def create_app(db_path: str | None = None, data_dir: str | None = None, service: SpotService | None = None,
+               start_scheduler: bool = True, demo: bool = False) -> FastAPI:
+    data = Path(data_dir or os.environ.get("SPOTAPP_DATA", Path.cwd() / "data"))
+    data.mkdir(parents=True, exist_ok=True)
+    db = DB(db_path or data / "spots.db")
+    demo_added = 0
+    if demo:
+        from .demo import seed
+        demo_added = seed(db)
+    svc = service or SpotService(db, data / "nzb-cache")
+    @asynccontextmanager
+    async def lifespan(_app):
+        if start_scheduler:
+            svc.start_scheduler()
+        yield
+        svc.stop()
+
+    app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan)
+    app.state.db, app.state.svc, app.state.demo_added = db, svc, demo_added
+    extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        problem = request_problem(request.headers.get("host", ""), request.headers.get("origin"),
+                                  request.method, extra_hosts)
+        if problem:
+            log.warning("%s (%s %s)", problem, request.method, request.url.path)
+            return PlainTextResponse(problem, status_code=403)
+        return await call_next(request)
+
+    # Nieuw (dikgedrukt) = alles wat erbij kwam sinds je de vorige keer keek. Dat blijft zo zolang
+    # het programma draait, ook als er elk half uur nieuwe bij komen; pas bij opnieuw opstarten
+    # schuift het op. 'last_seen' is het hoogste artikelnummer dat de geopende interface heeft gezien.
+    if db.count():
+        baseline = max(int(db.runtime_get("last_seen") or 0) or db.newest_artnum(),
+                       db.artnum_at(int(time.time()) - 31 * 86400))  # hooguit een maand terug
+    else:
+        baseline = 1 << 62  # lege database (eerste keer): nog niets 'nieuw'
+    seen = {"baseline": baseline, "stored": None}
+    cache: dict = {}
+
+    def cached(name: str, fn):
+        """Onthoud een uitkomst tot er spots bijkomen (of verdwijnen)."""
+        key = (seen["baseline"], db.count())
+        if name not in cache or cache[name][0] != key:
+            cache[name] = (key, fn(seen["baseline"]))
+        return cache[name][1]
+
+    def new_counts() -> dict:
+        return cached("counts", db.new_counts)
+
+    def remember_seen(newest: int):
+        if newest and newest != seen["stored"]:
+            try:
+                db.runtime_set("last_seen", newest)
+                seen["stored"] = newest
+            except sqlite3.OperationalError:
+                pass  # database even bezet door het ophalen: de volgende keer opnieuw
+
+    @app.middleware("http")
+    async def timing(request: Request, call_next):
+        t0 = time.perf_counter()
+        resp = await call_next(request)
+        ms = (time.perf_counter() - t0) * 1000
+        resp.headers["Server-Timing"] = f"app;dur={ms:.0f}"
+        if (ms > 500 and request.url.path.startswith("/api/") and request.method == "GET"
+                and request.url.path not in ("/api/send", "/api/send/season")):
+            log.warning("Trage aanvraag (%.0f ms): %s?%s", ms, request.url.path, request.url.query)
+        return resp
+
+
+    def since_from_days(days: int) -> int:
+        return int(time.time()) - days * 86400 if days else 0
+
+    def excluded_cats(category: str | None) -> list[str]:
+        s = db.settings()
+        if s.get("hide_erotiek_all"):
+            return ["erotiek"]  # nergens tonen, ook niet als iemand de categorie zelf kiest
+        if category:
+            return []
+        return ["erotiek"] if s.get("hide_erotiek") else []
+
+    def busy(e: sqlite3.OperationalError) -> Exception:
+        """Database even bezet (het ophalen schrijft net): 503. Andere databasefouten niet verbergen."""
+        if "locked" in str(e) or "busy" in str(e):
+            return HTTPException(503, f"Database is even bezet, probeer het zo nog eens ({e})")
+        return e
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/status")
+    def status():
+        s = db.settings()
+        remember_seen(db.newest_artnum())  # de interface staat open: alles tot hier is gezien
+        return {
+            "total": db.count(),
+            "counts": db.category_counts(),
+            "new_after": seen["baseline"],
+            "new_counts": new_counts(),
+            "hidden": cached("hidden", lambda _: db.hidden_counts()["total"]),
+            "labels": CATEGORY_LABELS,
+            "sync": svc.sync_status(),
+            "configured": {"nntp": bool(s["nntp_user"]), "sab": bool(s["sab_apikey"])},
+            "hide_erotiek": s["hide_erotiek"],
+            "hide_erotiek_all": s["hide_erotiek_all"],
+        }
+
+    @app.get("/api/spots")
+    def spots(category: str | None = None, q: str = "", days: int = 0, min_res: int = 0,
+              nlsub: bool = False, hide_dl: bool = False, group: bool = True, limit: int = 1000,
+              only_new: bool = False):
+        prefs = svc.prefs()
+        rows = db.query_spots(category or None, q, since_from_days(days), min_res, nlsub, hide_dl,
+                              excluded_cats(category), min(max(limit, 1), 5000),
+                              new_after=seen["baseline"] if only_new else 0)
+        if not group:
+            groups = [{"key": r["messageid"], "variants": [slim(r)], "count": 1,
+                       "downloaded": bool(r.get("downloaded_at"))} for r in rows]
+        else:
+            groups = [{"key": g["key"], "variants": [slim(v) for v in g["variants"]], "count": g["count"],
+                       "downloaded": g["downloaded"]} for g in group_variants(rows, prefs)]
+        return fast_json({"groups": groups, "total": len(rows), "limit": limit, "new_after": seen["baseline"]})
+
+    @app.get("/api/series")
+    def series_list(q: str = "", days: int = 0):
+        out = []
+        fresh = cached("shows", db.new_show_keys)
+        for sh in db.shows_list(q, since_from_days(days)):
+            seasons, packs = [], []
+            for r in sh["seasons"]:
+                season = None if r["season"] == -1 else r["season"]
+                if r["is_pack"]:
+                    packs.append(ep_label(season, season_end=None if r["season_end"] == -1 else r["season_end"]))
+                elif season is not None:
+                    seasons.append({"season": season, "label": f"S{season:02d}", "episodes": r["eps"]})
+            out.append({"namekey": sh["namekey"], "name": sh["name"], "latest": sh["latest"], "spots": sh["n"],
+                        "seasons": seasons, "packs": sorted(set(packs)), "downloaded": sh["downloaded"],
+                        "new": sh["namekey"] in fresh})
+        return {"shows": out, "new_after": seen["baseline"]}
+
+    @app.get("/api/series/{namekey}")
+    def series_detail(namekey: str):
+        prefs = svc.prefs()
+        sp = db.spots_for_show(namekey)
+        if not sp:
+            raise HTTPException(404, "Serie niet gevonden")
+        show = build_show(sp, prefs, db.downloaded_episodes(namekey))
+        for s in show["seasons"]:
+            for e in s["episodes"]:
+                e["best"] = slim(e["best"], prefs)
+                e["variants"] = [slim(v, prefs) for v in e["variants"]]
+            s["packs"] = [slim(p, prefs) for p in s["packs"]]
+        show["multi_packs"] = [slim(p, prefs) for p in show["multi_packs"]]
+        show["all_plan"] = all_seasons_plan(show, prefs)
+        show["new_after"] = seen["baseline"]
+        return show
+
+    def _suggest(sent: list[str]) -> dict | None:
+        prefs = svc.prefs()
+        for mid in sent:
+            s = db.get_spot(mid)
+            if not s or s.get("kind") != "serie" or s.get("is_pack") or s.get("season") is None:
+                continue
+            show = build_show(db.spots_for_show(s["namekey"]), prefs, db.downloaded_episodes(s["namekey"]))
+            downloaded = db.downloaded_ids()
+            sug = season_suggestion(show, s["season"], set(sent) | downloaded)
+            if sug:
+                return sug
+        return None
+
+    def _send(mids: list[str]) -> dict:
+        try:
+            res = svc.send(mids)
+        except (SabError, NNTPError) as e:
+            raise HTTPException(400, str(e))
+        sent = [r["messageid"] for r in res["results"] if r["ok"]]
+        res["suggestion"] = _suggest(sent) if sent else None
+        return res
+
+    @app.post("/api/send")
+    def send(req: SendReq):
+        if not req.messageids:
+            raise HTTPException(400, "Niets geselecteerd")
+        return _send(req.messageids)
+
+    @app.post("/api/send/season")
+    def send_season(req: SeasonReq):
+        prefs = svc.prefs()
+        sp = db.spots_for_show(req.namekey)
+        if not sp:
+            raise HTTPException(404, "Serie niet gevonden")
+        show = build_show(sp, prefs, db.downloaded_episodes(req.namekey))
+        downloaded = db.downloaded_ids()
+        if req.season is None:
+            plan = all_seasons_plan(show, prefs)
+        else:
+            s = next((x for x in show["seasons"] if x["season"] == req.season), None)
+            if not s:
+                raise HTTPException(404, "Seizoen niet gevonden")
+            plan = s["plan"]
+        plan = [m for m in plan if m not in downloaded]
+        if not plan:
+            return {"sent": 0, "failed": 0, "results": [], "message": "Alles is al eerder verstuurd"}
+        res = _send(plan)
+        res["suggestion"] = None
+        return res
+
+    @app.post("/api/sync")
+    def sync():
+        if not db.settings().get("nntp_user"):
+            raise HTTPException(400, "Vul eerst je Usenet-server en inloggegevens in bij Instellingen")
+        svc.start_sync()
+        return svc.sync_status()
+
+    @app.get("/api/spot/{messageid:path}")
+    def spot_detail(messageid: str):
+        s = db.get_spot(messageid)
+        if not s:
+            raise HTTPException(404, "Spot niet gevonden")
+        out = slim(s, svc.prefs())
+        try:
+            full = svc.spot_full(messageid)
+            web = lambda u: u if (u or "").lower().startswith(("http://", "https://")) else ""  # geen javascript: e.d.
+            image = f"/api/image/{quote(messageid, safe='')}" if full.image_segments else web(full.image_url)
+            out.update(description=full.description, website=web(full.website), image=image)
+        except Exception as e:  # noqa: BLE001
+            out["description_error"] = str(e)
+        return out
+
+    @app.get("/api/image/{messageid:path}")
+    def image(messageid: str):
+        try:
+            img = svc.get_image(messageid)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Afbeelding ophalen mislukt (%s): %s", messageid, e)
+            raise HTTPException(502, "Afbeelding kon niet worden opgehaald")
+        if not img:
+            raise HTTPException(404, "Geen afbeelding")
+        data, ctype = img
+        return Response(data, media_type=ctype, headers={"Cache-Control": "max-age=604800"})
+
+    @app.get("/api/comments/{messageid:path}")
+    def comments(messageid: str):
+        """Wat er al bewaard is; vraagt niets aan de server."""
+        try:
+            return svc.stored_comments(messageid)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+
+    @app.post("/api/comments/{messageid:path}")
+    def fetch_comments(messageid: str):
+        """Knop "Reacties ophalen": zoekt de reacties op deze ene spot op de server."""
+        try:
+            return svc.fetch_comments(messageid)
+        except LookupError as e:
+            raise HTTPException(404, str(e))
+        except Exception as e:  # noqa: BLE001
+            log.warning("Reacties ophalen mislukt (%s): %s", messageid, e)
+            raise HTTPException(502, f"Reacties konden niet worden opgehaald: {e}")
+
+    @app.post("/api/purge/comments")
+    def purge_comments():
+        try:
+            return {"deleted": db.purge_comments()}
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+
+    # --- afzenders blokkeren ---
+    @app.get("/api/blocked")
+    def blocked_list():
+        return {"items": db.blocked_list(), "hidden": db.hidden_counts()}
+
+    @app.post("/api/blocked")
+    def block(req: PosterReq):
+        name = req.name.strip()
+        if not name:
+            raise HTTPException(400, "Geen afzender opgegeven")
+        try:
+            hidden = db.block_poster(name)
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        cache.clear()
+        return {"name": name, "hidden": hidden}
+
+    @app.post("/api/unblock")
+    def unblock(req: PosterReq):
+        try:
+            shown = db.unblock_poster(req.name)
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        cache.clear()
+        return {"name": req.name.strip(), "shown": shown}
+
+    @app.get("/api/nzb/{messageid:path}")
+    def nzb(messageid: str):
+        s = db.get_spot(messageid)
+        if not s:
+            raise HTTPException(404, "Spot niet gevonden")
+        try:
+            data = svc.get_nzb(messageid)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, str(e))
+        safe = "".join(c for c in s["title"] if c.isalnum() or c in " .-_")[:150]
+        return Response(data, media_type="application/x-nzb",
+                        headers={"Content-Disposition": f'attachment; filename="{safe}.nzb"'})
+
+    @app.get("/api/settings")
+    def get_settings():
+        s = db.settings()
+        return {k: (MASK if k in SECRET_KEYS and v else v) for k, v in s.items()}
+
+    @app.post("/api/settings")
+    def set_settings(values: dict):
+        clean = {k: v for k, v in values.items() if k in DEFAULT_SETTINGS and not (k in SECRET_KEYS and v == MASK)}
+        db.save_settings(clean)
+        svc.server_changed()  # mogelijk andere server of inlog
+        try:  # 'nieuwe afzenders verbergen' meteen toepassen (of terugdraaien)
+            if db.refresh_new_posters():
+                cache.clear()
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        return get_settings()
+
+    @app.get("/api/test/sab")
+    def test_sab():
+        try:
+            sab = svc.sab()
+            return {"ok": True, "version": sab.version(), "categories": sab.categories()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    @app.get("/api/test/nntp")
+    def test_nntp():
+        try:
+            with svc.nntp() as n:
+                count, first, last = n.group(SPOT_GROUP)
+            return {"ok": True, "message": f"Verbonden. {SPOT_GROUP} bevat {count:,} berichten".replace(",", ".")}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    @app.get("/api/queue")
+    def queue():
+        try:
+            return {"ok": True, **svc.sab().queue()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)}
+
+    @app.get("/api/history")
+    def history():
+        return {"items": db.history()}
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app

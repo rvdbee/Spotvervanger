@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spotvervanger</title>
+<link rel="stylesheet" href="/static/style.css?v=5">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Spot<span>vervanger</span></div>
+  <div class="search">
+    <input id="q" type="search" placeholder="Zoeken op titel, afzender of tag  ( / )   tip: -cam sluit uit" autocomplete="off">
+  </div>
+  <div class="top-right">
+    <div id="queue" class="queue" title="SABnzbd-wachtrij"></div>
+    <button id="btn-sync" class="btn">Vernieuwen</button>
+    <button id="btn-settings" class="btn ghost" title="Instellingen">Instellingen</button>
+  </div>
+</header>
+<div id="syncbar" class="syncbar hidden"></div>
+
+<div class="layout">
+  <aside class="side">
+    <nav id="cats" class="cats"></nav>
+    <div class="side-section">
+      <h4>Periode</h4>
+      <div class="seg" id="f-days">
+        <button data-v="1">1 dag</button><button data-v="3">3 dagen</button><button data-v="7">week</button><button data-v="0" class="on">alles</button>
+      </div>
+      <h4>Minimale kwaliteit</h4>
+      <div class="seg" id="f-res">
+        <button data-v="0" class="on">alle</button><button data-v="720">720p</button><button data-v="1080">1080p</button><button data-v="2160">4K</button>
+      </div>
+      <label class="chk" title="Nieuw = binnengekomen sinds je het programma de vorige keer open had"><input type="checkbox" id="f-new"> Alleen nieuwe spots <span id="new-total" class="muted"></span></label>
+      <label class="chk"><input type="checkbox" id="f-nlsub"> Alleen NL-ondertitels / Nederlands</label>
+      <label class="chk"><input type="checkbox" id="f-hidedl"> Verberg wat ik al verstuurd heb</label>
+      <label class="chk"><input type="checkbox" id="f-group" checked> Varianten samenvoegen</label>
+    </div>
+    <div class="side-section small" id="side-total"></div>
+  </aside>
+
+  <main class="main">
+    <section id="view-list">
+      <div class="list-head">
+        <h2 id="list-title">Alles</h2>
+        <span id="list-count" class="muted"></span>
+      </div>
+      <table class="spots">
+        <thead><tr>
+          <th class="c-chk"><input type="checkbox" id="chk-all" title="Alles selecteren"></th>
+          <th>Titel</th><th class="c-genre">Genre</th><th class="c-poster">Afzender</th>
+          <th class="c-size">Grootte</th><th class="c-age">Leeftijd</th><th class="c-act"></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="empty" class="empty hidden"></div>
+    </section>
+
+    <section id="view-series" class="hidden">
+      <div class="series-wrap">
+        <div class="show-list">
+          <input id="show-q" type="search" placeholder="Filter series">
+          <div id="shows"></div>
+        </div>
+        <div id="show-detail" class="show-detail"><div class="empty">Kies een serie links.</div></div>
+      </div>
+    </section>
+
+    <section id="view-history" class="hidden">
+      <div class="list-head"><h2>Verstuurd naar SABnzbd</h2></div>
+      <table class="spots"><tbody id="history"></tbody></table>
+    </section>
+  </main>
+</div>
+
+<div id="bulkbar" class="bulkbar hidden">
+  <span id="bulk-count"></span>
+  <button id="bulk-send" class="btn primary">Verstuur naar SABnzbd</button>
+  <button id="bulk-clear" class="btn ghost">Selectie wissen</button>
+</div>
+
+<div id="drawer" class="drawer hidden">
+  <button class="close" data-close="drawer">×</button>
+  <div id="drawer-body"></div>
+</div>
+
+<div id="settings" class="modal hidden">
+  <div class="modal-card">
+    <button class="close" data-close="settings">×</button>
+    <h2>Instellingen</h2>
+    <form id="settings-form">
+      <fieldset><legend>Usenet-server (voor spots)</legend>
+        <label>Server <input name="nntp_host"></label>
+        <div class="row2"><label>Poort <input name="nntp_port" type="number"></label>
+        <label class="chk"><input name="nntp_ssl" type="checkbox"> SSL</label></div>
+        <label>Gebruikersnaam <input name="nntp_user" autocomplete="off"></label>
+        <label>Wachtwoord <input name="nntp_pass" type="password" autocomplete="new-password"></label>
+        <button type="button" class="btn small" id="test-nntp">Test verbinding</button> <span id="test-nntp-res" class="muted"></span>
+      </fieldset>
+      <fieldset><legend>SABnzbd</legend>
+        <label>Adres <input name="sab_url" placeholder="http://localhost:8080"></label>
+        <label>API-key <input name="sab_apikey" type="password" autocomplete="off"></label>
+        <p class="hint">Te vinden in SABnzbd onder Config → General → API Key.</p>
+        <div class="row2"><label>Categorie films <input name="sab_cat_films"></label>
+        <label>Categorie series <input name="sab_cat_series"></label></div>
+        <label>Categorie overig <input name="sab_cat_other" placeholder="(leeg = standaard)"></label>
+        <button type="button" class="btn small" id="test-sab">Test SABnzbd</button> <span id="test-sab-res" class="muted"></span>
+      </fieldset>
+      <fieldset><legend>Voorkeuren (bepaalt welke versie gekozen wordt)</legend>
+        <div class="row2"><label>Gewenste resolutie
+          <select name="pref_resolution"><option value="2160">2160p (4K)</option><option value="1080">1080p</option><option value="720">720p</option></select></label>
+        <label>Maximale resolutie
+          <select name="pref_max_resolution"><option value="2160">2160p (4K)</option><option value="1080">1080p</option><option value="720">720p</option></select></label></div>
+        <label class="chk"><input name="pref_nlsub" type="checkbox"> Voorkeur voor NL-ondertitels</label>
+        <label class="chk"><input name="pref_require_nlsub" type="checkbox"> NL-ondertitels verplicht</label>
+        <label class="chk"><input name="pref_hdr" type="checkbox"> Voorkeur voor HDR / Dolby Vision</label>
+        <label class="chk"><input name="pref_avoid_3d" type="checkbox"> 3D-versies vermijden</label>
+      </fieldset>
+      <fieldset><legend>Ophalen en weergave</legend>
+        <div class="row2"><label>Geschiedenis ophalen (dagen, 0 = alles) <input name="history_days" type="number" min="0"></label>
+        <label>Automatisch vernieuwen (min, 0 = alleen bij opstarten) <input name="sync_interval_min" type="number" min="0"></label></div>
+      </fieldset>
+      <fieldset><legend>Afzenders</legend>
+        <p class="hint">Klik in de lijst op 🚫 bij een afzender om hem te blokkeren. Zijn spots verdwijnen dan overal: lijst, zoeken, tellers en series.</p>
+        <div id="blocked-list" class="blocked-list"></div>
+        <div class="row-add"><input id="block-name" placeholder="Naam van een afzender" autocomplete="off">
+          <button type="button" class="btn small" id="block-add">Blokkeren</button></div>
+        <label class="chk"><input name="hide_new_posters" type="checkbox"> Spots van nieuwe afzenders verbergen (minder dan 10 spots of korter dan een maand actief)</label>
+        <p class="hint" id="hidden-info"></p>
+      </fieldset>
+      <fieldset><legend>Erotiek</legend>
+        <label class="chk"><input name="hide_erotiek" type="checkbox"> Niet tonen onder "Alles", alleen onder Erotiek</label>
+        <label class="chk"><input name="hide_erotiek_all" type="checkbox"> Erotiek helemaal verbergen (ook de categorie links)</label>
+      </fieldset>
+      <fieldset><legend>Reacties</legend>
+        <p class="hint">Reacties worden alleen opgehaald als je bij een spot op "Reacties ophalen" klikt.</p>
+        <button type="button" class="btn small" id="purge-cmts">Opgeslagen reacties wissen</button> <span id="purge-res" class="muted"></span>
+      </fieldset>
+      <div class="modal-actions"><button class="btn primary" type="submit">Opslaan</button></div>
+    </form>
+  </div>
+</div>
+
+<div id="toasts" class="toasts"></div>
+<script src="/static/app.js?v=5"></script>
+</body>
+</html>

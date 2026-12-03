@@ -1,0 +1,7 @@
+data/
+data-demo/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+python/
