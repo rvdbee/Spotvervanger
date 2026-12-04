@@ -27,6 +27,7 @@ from .sab import SabError
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
 from .service import SpotService
 from .spotnet import CATEGORY_LABELS, SPOT_GROUP, genre_of
+from .update import Layout, UpdateError, Updater
 
 log = logging.getLogger("spotapp")
 STATIC = Path(__file__).parent / "static"
@@ -130,7 +131,7 @@ class CommentReq(BaseModel):
 
 
 def create_app(db_path: str | None = None, data_dir: str | None = None, service: SpotService | None = None,
-               start_scheduler: bool = True, demo: bool = False) -> FastAPI:
+               start_scheduler: bool = True, demo: bool = False, layout: Layout | None = None) -> FastAPI:
     data = Path(data_dir or os.environ.get("SPOTAPP_DATA", Path.cwd() / "data"))
     data.mkdir(parents=True, exist_ok=True)
     db = DB(db_path or data / "spots.db")
@@ -139,15 +140,20 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         from .demo import seed
         demo_added = seed(db)
     svc = service or SpotService(db, data / "nzb-cache")
+    upd = Updater(db, layout)
+
     @asynccontextmanager
     async def lifespan(_app):
         if start_scheduler:
             svc.start_scheduler()
+            if not demo:
+                upd.start()
         yield
+        upd.stop()
         svc.stop()
 
     app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan)
-    app.state.db, app.state.svc, app.state.demo_added = db, svc, demo_added
+    app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
     extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
 
     @app.middleware("http")
@@ -256,6 +262,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "configured": {"nntp": bool(s["nntp_user"]), "sab": bool(s["sab_apikey"])},
             "hide_erotiek": s["hide_erotiek"],
             "hide_erotiek_all": s["hide_erotiek_all"],
+            "update": upd.brief(),
         }
 
     @app.get("/api/spots")
@@ -474,6 +481,38 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         safe = "".join(c for c in s["title"] if c.isalnum() or c in " .-_")[:150]
         return Response(data, media_type="application/x-nzb",
                         headers={"Content-Disposition": f'attachment; filename="{safe}.nzb"'})
+
+    # --- bijwerken (zie update.py) ---
+    def local(request: Request) -> bool:
+        """Installeren of terugzetten alleen vanaf de pc zelf, niet via telefoon of een reverse proxy."""
+        client = request.client.host if request.client else ""
+        return (client in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+                and _hostname(request.headers.get("host", "")) in ("127.0.0.1", "localhost", "::1"))
+
+    @app.get("/api/update")
+    def update_info(request: Request):
+        return upd.info(local(request))
+
+    @app.post("/api/update/check")
+    def update_check(request: Request):
+        upd.check()
+        return upd.info(local(request))
+
+    @app.post("/api/update/install")
+    def update_install(request: Request):
+        try:
+            upd.install(local(request))
+        except UpdateError as e:
+            raise HTTPException(409, str(e))
+        return upd.info(local(request))
+
+    @app.post("/api/update/rollback")
+    def update_rollback(request: Request):
+        try:
+            upd.rollback(local(request))
+        except UpdateError as e:
+            raise HTTPException(409, str(e))
+        return upd.info(local(request))
 
     @app.get("/api/settings")
     def get_settings():

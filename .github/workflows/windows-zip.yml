@@ -1,5 +1,8 @@
 # Maakt de Windows-zip met Python erin: uitpakken en start.bat dubbelklikken is genoeg.
-# Bij elke nieuwe versie (VERSION gewijzigd op main) komt de zip onder Releases.
+# Bij elke nieuwe versie (VERSION gewijzigd op main) komt de zip onder Releases; een versie met een
+# letter erin (9.0b1, 9.0rc1) wordt een pre-release (bèta) die gewone gebruikers niet krijgen.
+# Opbouw van de zip: start.bat en de README's bovenin, het programma met Python in app/<versie>
+# (zie spotapp/update.py: zo kan de app zichzelf bijwerken).
 name: Windows-zip
 
 on:
@@ -68,23 +71,28 @@ jobs:
           VER=$(python -c "import platform; print(platform.python_version())")
           TAG=$(python -c "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]}')")
           APP="dist/$OUT"
-          mkdir -p "$APP/python"
+          V="$APP/app/$APPVER"
+          mkdir -p "$V/python"
           curl -fsSL -o embed.zip "https://www.python.org/ftp/python/$VER/python-$VER-embed-amd64.zip"
-          python -m zipfile -e embed.zip "$APP/python"
+          python -m zipfile -e embed.zip "$V/python"
           python -m pip install --disable-pip-version-check -q --no-compile \
-            --target "$APP/python/Lib/site-packages" -r "$SRC/requirements.txt"
-          rm -rf "$APP/python/Lib/site-packages/bin"
-          # Zoekpad van de losse Python: eigen bibliotheek, de pakketten en de app-map erboven
-          printf 'python%s.zip\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$APP/python/python$TAG._pth"
-          cp -r "$SRC/spotapp" "$SRC/start.bat" "$SRC/start-demo.bat" "$SRC/README.md" "$SRC/README.en.md" "$SRC/LICENSE" \
-            "$SRC/VERSION" "$SRC/requirements.txt" "$APP/"
+            --target "$V/python/Lib/site-packages" -r "$SRC/requirements.txt"
+          rm -rf "$V/python/Lib/site-packages/bin"
+          # Zoekpad van de losse Python: eigen bibliotheek, de pakketten en de versiemap erboven (spotapp)
+          printf 'python%s.zip\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$V/python/python$TAG._pth"
+          cp -r "$SRC/spotapp" "$SRC/VERSION" "$SRC/requirements.txt" "$V/"
+          cp "$SRC/start.bat" "$SRC/start-demo.bat" "$SRC/README.md" "$SRC/README.en.md" "$SRC/LICENSE" "$APP/"
+          printf '%s' "$APPVER" > "$APP/app/current.txt"
           find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
           echo "Python $VER"; du -sh "$APP"
       - name: Proefstart op Windows (demo en ophaalproces)
         shell: pwsh
         run: |
           Set-Location "dist/$env:OUT"
-          $p = Start-Process -FilePath "python\python.exe" -PassThru -NoNewWindow `
+          $py = "app\$env:APPVER\python\python.exe"
+          & $py -m spotapp --selftest
+          if ($LASTEXITCODE -ne 0) { throw "Proefstart (--selftest) mislukt" }
+          $p = Start-Process -FilePath $py -PassThru -NoNewWindow `
             -ArgumentList "-m", "spotapp", "--demo", "--data", "$env:RUNNER_TEMP\demo", "--port", "8766"
           $ok = $false
           for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
@@ -124,13 +132,15 @@ jobs:
               p.join(60)
               assert p.exitcode == 0
           '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\proef.py"
-          python\python.exe "$env:RUNNER_TEMP\proef.py"
+          & $py "$env:RUNNER_TEMP\proef.py"
           if ($LASTEXITCODE -ne 0) { throw "Apart proces werkt niet" }
       - name: Zip maken
         run: |
           cd dist
           python -m zipfile -c "../$OUT-windows.zip" "$OUT"
           ls -la "../$OUT-windows.zip"
+      - name: Bijwerken en terugvallen testen (start.bat, meegeleverde Python)
+        run: python "$SRC/tests/windows_update.py" "dist/$OUT" "$OUT-windows.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.OUT }}-windows
@@ -141,11 +151,22 @@ jobs:
           if gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "v$APPVER" "$OUT-windows.zip" --clobber -R "$GITHUB_REPOSITORY"
           else
-            cat > "$RUNNER_TEMP/notes.md" <<EOF
-          Download $OUT-windows.zip, pak hem uit en dubbelklik op start.bat in de map $OUT. Python zit erin, je hoeft niets te installeren. Bijwerken: sluit de oude versie, pak de nieuwe zip uit en kopieer de map data uit je oude map naar de nieuwe map. Daarin staan je instellingen en spots.
+            PRE=""
+            : > "$RUNNER_TEMP/notes.md"
+            if [[ "$APPVER" == *[a-z]* ]]; then
+              PRE="--prerelease"
+              cat >> "$RUNNER_TEMP/notes.md" <<EOF
+          **Bètaversie** om nieuwe functies eerder te proberen. Liever een stabiele versie? Kies dan de nieuwste versie zonder *Pre-release*. / **Beta version** to try new features early. Prefer a stable version? Pick the newest release without *Pre-release*.
 
-          **English:** download $OUT-windows.zip, unzip it and double-click start.bat in the $OUT folder. Python is included, there is nothing to install. Updating: close the old version, unzip the new zip and copy the data folder from your old folder into the new one. It holds your settings and spots.
+          EOF
+            fi
+            cat >> "$RUNNER_TEMP/notes.md" <<EOF
+          Download $OUT-windows.zip, pak hem uit en dubbelklik op start.bat in de map $OUT. Python zit erin, je hoeft niets te installeren.
+
+          Bijwerken: vanaf versie 9.0 werkt Spotvervanger zichzelf bij; rechtsboven in de app zie je wanneer er een nieuwe versie is. Kom je van een oudere versie? Sluit die dan, pak de nieuwe zip uit en kopieer de map data uit je oude map naar de nieuwe map. Daarin staan je instellingen en spots.
+
+          **English:** download $OUT-windows.zip, unzip it and double-click start.bat in the $OUT folder. Python is included, there is nothing to install. Updating: from version 9.0 on Spotvervanger updates itself; the top right of the app shows when a new version is available. Coming from an older version? Close it, unzip the new zip and copy the data folder from your old folder into the new one. It holds your settings and spots.
           EOF
             gh release create "v$APPVER" "$OUT-windows.zip" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md"
+              --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE
           fi

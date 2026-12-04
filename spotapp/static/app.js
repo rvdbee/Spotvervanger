@@ -743,11 +743,12 @@ $("#q").addEventListener("keydown", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
-  if (e.key === "Escape") { $("#drawer").classList.add("hidden"); $("#settings").classList.add("hidden"); }
+  if (e.key === "Escape") for (const id of ["#drawer", "#settings", "#update"]) $(id).classList.add("hidden");
 });
 document.addEventListener("click", (e) => {
   if (e.target.dataset.close) $("#" + e.target.dataset.close).classList.add("hidden");
   if (e.target.matches("[data-open-settings]")) { e.preventDefault(); openSettings(); }
+  if (e.target.matches("[data-open-update]")) { e.preventDefault(); openUpdate(); }
   if (e.target.matches("[data-search-all]")) { e.preventDefault(); state.category = ""; renderCats(); loadList().catch(toastError); }
 });
 
@@ -780,6 +781,7 @@ async function loadStatus() {
     bar.classList.toggle("err", !!sy.error);
     bar.textContent = sy.message;
   } else bar.classList.add("hidden");
+  renderVersionButton(st.update);
   $("#btn-sync").disabled = sy.running;
   $("#btn-sync").textContent = sy.running ? t("Bezig…") : t("Vernieuwen");
   if (wasRunning && !sy.running) {
@@ -905,6 +907,112 @@ for (const which of ["sab", "nntp"]) {
   };
 }
 
+// ---------- Versie en bijwerken (zie update.py) ----------
+const upd = { loaded: "", info: null, down: false };
+const LATER = "spotapp-update-later";  // "Later" geklikt bij deze versie
+const later = () => { try { return localStorage.getItem(LATER) || ""; } catch { return ""; } };
+function phaseText(u) {
+  return u.phase === "download" ? t("Downloaden… {p}%", { p: u.progress })
+    : u.phase === "test" ? t("Nieuwe versie testen…") : t("Opnieuw starten…");
+}
+function renderVersionButton(u) {
+  if (!u || !u.version) return;
+  if (!upd.loaded) upd.loaded = u.version;
+  if (u.version !== upd.loaded) return location.reload();  // inmiddels draait er een andere versie
+  const b = $("#btn-version"), fresh = u.available && u.available !== later();
+  b.textContent = u.phase ? phaseText(u) : fresh ? t("Nieuwe versie {v}", { v: u.available }) : "v" + u.version;
+  b.classList.toggle("new", !!(u.phase || fresh));
+}
+async function openUpdate(check = false) {
+  $("#update").classList.remove("hidden");
+  const body = $("#update-body");
+  if (!upd.info) body.innerHTML = `<p class="muted">${esc(t("Laden…"))}</p>`;
+  try {
+    upd.info = await api(check ? "/api/update/check" : "/api/update", check ? { method: "POST" } : {});
+  } catch (err) {
+    body.innerHTML = `<p class="err-text">${esc(err.message)}</p>`;
+    return;
+  }
+  renderUpdate();
+}
+function renderUpdate() {
+  const i = upd.info, out = [];
+  if (i.failed && i.failed.version) {
+    out.push(`<p class="err-text">${esc(t("Bijwerken naar {v} is mislukt, je gebruikt weer {cur}.", { v: i.failed.version, cur: i.version }))}<br><span class="small">${esc(i.failed.error)}</span></p>`);
+  }
+  out.push(`<p>${esc(t("Je gebruikt Spotvervanger {v}.", { v: i.version }))}</p>`);
+  if (i.phase) {
+    out.push(`<p><b>${esc(phaseText(i))}</b></p><progress max="100" value="${i.phase === "download" ? i.progress : 100}"></progress>`);
+    if (i.phase === "restart") out.push(`<p class="hint">${esc(t("De pagina laadt vanzelf opnieuw zodra de nieuwe versie draait."))}</p>`);
+  } else if (i.latest) {
+    const n = i.latest, url = safeUrl(n.url);
+    out.push(`<p><b>${esc(t("Nieuwe versie beschikbaar: {v}", { v: n.version }))}</b>${n.beta ? ` <span class="badge">${esc(t("bèta"))}</span>` : ""}<br>`
+      + `<span class="muted">${esc(t("Downloadgrootte: {size}", { size: fmtSize(n.size) }))}</span></p>`);
+    const btns = [];
+    if (url) btns.push(`<a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">${esc(t("Release notes bekijken"))}</a>`);
+    if (i.can_install) btns.push(`<button type="button" class="btn small primary" data-update-install>${esc(t("Nu bijwerken"))}</button>`);
+    btns.push(`<button type="button" class="btn small" data-update-later>${esc(t("Later"))}</button>`);
+    out.push(`<div class="update-actions">${btns.join("")}</div>`);
+    if (!i.can_install) out.push(`<p class="hint">${esc(i.reason)}</p>`);
+  } else {
+    out.push(`<p>${esc(i.checked ? t("Dit is de nieuwste versie.") : t("Nog niet gecontroleerd."))}</p>`);
+  }
+  if (i.error) out.push(`<p class="err-text">${esc(i.error)}</p>`);
+  if (!i.phase) {
+    out.push(`<div class="update-actions"><button type="button" class="btn small" data-update-check>${esc(t("Nu controleren"))}</button>`
+      + (i.checked ? ` <span class="muted small">${esc(t("Laatst gecontroleerd: {when}", { when: fmtAge(i.checked) }))}</span>` : "") + `</div>`);
+    if (i.previous) {
+      out.push(`<p class="hint">${esc(t("Werkt deze versie niet goed? Dan kun je terug naar {v}.", { v: i.previous }))} `
+        + `<button type="button" class="btn small" data-update-rollback>${esc(t("Terug naar {v}", { v: i.previous }))}</button></p>`);
+    }
+  }
+  $("#update-body").innerHTML = out.join("");
+}
+$("#btn-version").onclick = () => openUpdate();
+$("#update-body").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.matches("[data-update-check]")) {
+    b.disabled = true;
+    b.textContent = t("Controleren…");
+    openUpdate(true);
+  } else if (b.matches("[data-update-later]")) {
+    try { localStorage.setItem(LATER, upd.info.latest.version); } catch { /* dan blijft de melding staan */ }
+    $("#update").classList.add("hidden");
+    renderVersionButton(state.status && state.status.update);
+  } else if (b.matches("[data-update-install]")) {
+    runUpdate("/api/update/install", b);
+  } else if (b.matches("[data-update-rollback]")) {
+    if (!b.dataset.sure) {  // eerst bevestigen
+      b.dataset.sure = "1";
+      b.textContent = t("Zeker weten? Klik nogmaals");
+      b.classList.add("danger");
+      return;
+    }
+    runUpdate("/api/update/rollback", b);
+  }
+});
+// Installeren of terugzetten en de voortgang volgen. Daarna start de server opnieuw en laadt de pagina
+// zichzelf opnieuw (ook als de nieuwe versie niet startte en de vorige terugkwam: die meldt waarom).
+async function runUpdate(path, b) {
+  b.disabled = true;
+  try { upd.info = await api(path, { method: "POST" }); } catch (err) { b.disabled = false; return toastError(err); }
+  renderUpdate();
+  let down = false;
+  for (const until = Date.now() + 5 * 60e3; Date.now() < until;) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      upd.info = await api("/api/update");
+    } catch (err) {
+      if (err instanceof TypeError) down = true;  // server is even weg (herstart)
+      continue;
+    }
+    if (down || upd.info.version !== upd.loaded) return location.reload();
+    renderUpdate();
+    if (!upd.info.phase) return;  // mislukt: de foutmelding staat in het venster
+  }
+}
+
 // ---------- Start ----------
 (async function init() {
   await loadLanguage();
@@ -915,6 +1023,16 @@ for (const which of ["sab", "nntp"]) {
     toast(esc(t("Welkom! Vul eerst je Usenet- en SABnzbd-gegevens in.")) + ` <a href="#" data-open-settings>${esc(t("Instellingen openen"))}</a>`, "", 15000);
   }
   loadQueue();
-  setInterval(() => loadStatus().catch(() => {}), 3000);
+  setInterval(() => loadStatus()
+    .then(() => { if (upd.down) location.reload(); })  // de server was even weg (opnieuw gestart)
+    .catch((err) => { if (err instanceof TypeError) upd.down = true; }), 3000);
+  api("/api/update").then((i) => {  // vorige poging om bij te werken mislukt?
+    let shown = "";
+    try { shown = sessionStorage.getItem("spotapp-update-failed") || ""; } catch { /* leeg */ }
+    if (!i.failed || !i.failed.version || shown === i.failed.version) return;
+    try { sessionStorage.setItem("spotapp-update-failed", i.failed.version); } catch { /* leeg */ }
+    toast(esc(t("Bijwerken naar {v} is mislukt, je gebruikt weer {cur}.", { v: i.failed.version, cur: i.version }))
+      + ` <a href="#" data-open-update>${esc(t("Meer weten"))}</a>`, "err", 15000);
+  }).catch(() => {});
   setInterval(loadQueue, 10000);
 })();

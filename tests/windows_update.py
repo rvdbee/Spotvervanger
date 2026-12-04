@@ -1,0 +1,115 @@
+"""Bijwerken en terugvallen testen met de echte start.bat en de meegeleverde Python (Windows).
+
+    python tests/windows_update.py dist/Spotvervanger-<versie> Spotvervanger-<versie>-windows.zip
+
+Draait in GitHub Actions na het maken van de zip. Maakt van de gebouwde map een 'oude' installatie
+(versie 0.1), zet een nagebootste GitHub op 127.0.0.1 met de nieuwe zip, en laat de oude versie
+zichzelf bijwerken via de API, net als de knop Nu bijwerken. Daarna terug naar 0.1 met de knop
+Terug. Geen pytest-bestand: het heeft Windows en de gebouwde zip nodig.
+"""
+import functools
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+FEED_PORT, APP_PORT = 8799, 8767
+API = f"http://127.0.0.1:{APP_PORT}/api"
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def call(method: str, path: str, body: dict | None = None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json"} if data else {})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read() or b"null")
+
+
+def wait_for(check, what: str, timeout: float = 240):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            if check():
+                return
+        except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError):
+            pass
+        time.sleep(0.5)
+    raise AssertionError("Wachten duurde te lang: " + what)
+
+
+def version_is(v: str):
+    wait_for(lambda: call("GET", "/status")["update"]["version"] == v, f"versie {v} draait")
+
+
+def main():
+    dist, zpath = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    new = (dist / "app" / "current.txt").read_text().strip()
+    tmp = Path(os.environ.get("RUNNER_TEMP") or tempfile.mkdtemp()) / "bijwerktest"
+    inst, feed, logfile = tmp / "Spotvervanger", tmp / "feed", tmp / "uitvoer.log"
+    shutil.copytree(dist, inst)
+    app = inst / "app"
+    read = lambda name: (app / name).read_text().strip() if (app / name).exists() else ""  # noqa: E731
+    (app / new).rename(app / "0.1")
+    (app / "0.1" / "VERSION").write_text("0.1")
+    (app / "current.txt").write_text("0.1")
+    bat = inst / "start.bat"  # een eigen aanpassing in start.bat blijft staan
+    bat.write_bytes(b"REM eigen aanpassing\r\n" + bat.read_bytes())
+
+    feed.mkdir()
+    shutil.copy(zpath, feed / zpath.name)
+    data = zpath.read_bytes()
+    (feed / "releases").write_text(json.dumps([{
+        "tag_name": "v" + new, "prerelease": True, "draft": False, "published_at": "2026-12-04T12:00:00Z",
+        "html_url": "https://github.com/rvdbee/Spotvervanger/releases",
+        "assets": [{"name": zpath.name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+                    "browser_download_url": f"http://127.0.0.1:{FEED_PORT}/{zpath.name}"}]}]))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", FEED_PORT), functools.partial(Quiet, directory=str(feed)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    env = dict(os.environ, SPOTAPP_UPDATE_API=f"http://127.0.0.1:{FEED_PORT}")
+    with open(logfile, "wb") as log:
+        proc = subprocess.Popen(["cmd", "/c", "start.bat", "--no-browser", "--port", str(APP_PORT),
+                                 "--data", str(tmp / "data")], cwd=inst, env=env,
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        version_is("0.1")
+        call("POST", "/settings", {"update_beta": True})
+        info = call("POST", "/update/check")
+        assert info["latest"] and info["latest"]["version"] == new and info["can_install"], info
+        call("POST", "/update/install")
+        version_is(new)
+        assert (read("current.txt"), read("previous.txt")) == (new, "0.1")
+        wait_for(lambda: not (app / "pending.txt").exists(), "nieuwe versie goed gestart")
+        assert bat.read_bytes().startswith(b"REM eigen aanpassing"), "start.bat is overschreven"
+        assert sorted(p.name for p in app.iterdir() if p.is_dir()) == sorted(["0.1", new])
+        info = call("GET", "/update")
+        assert info["version"] == new and info["previous"] == "0.1" and not info["failed"], info
+        print(f"Bijgewerkt van 0.1 naar {new}")
+        call("POST", "/update/rollback")
+        version_is("0.1")
+        assert (read("current.txt"), read("previous.txt")) == ("0.1", new)
+        print("Terug naar 0.1: werkt")
+    except BaseException:
+        print(logfile.read_text(errors="replace"))
+        raise
+    finally:
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    main()

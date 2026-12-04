@@ -1,0 +1,533 @@
+"""Bijwerken vanuit de app: nieuwe versies van GitHub halen en installeren (de Windows-zip).
+
+Opbouw van een installatie uit de zip (vanaf versie 9.0):
+
+    Spotvervanger-<versie>\\
+        start.bat             start app\\<versie uit current.txt>\\python\\python.exe -m spotapp
+        data\\                instellingen, spots en cache: bijwerken komt hier niet aan
+        app\\current.txt       de versie die start.bat start
+        app\\previous.txt      de vorige versie, om op terug te vallen (die map blijft staan)
+        app\\pending.txt       net geïnstalleerd en nog niet goed gestart
+        app\\<versie>\\         python\\, spotapp\\ en VERSION: elke versie in een eigen map
+
+Bijwerken: de zip downloaden en de SHA-256 controleren die GitHub bij het bestand vermeldt, de
+programmamap uitpakken naar app\\<nieuw>, die proefstarten (python -m spotapp --selftest),
+current.txt omzetten en stoppen met RESTART_CODE: start.bat start dan de nieuwe versie. Er wordt
+niets overschreven wat in gebruik is, dus Python en de pakketten gaan gewoon mee. Start de nieuwe
+versie niet goed op, dan zet die zelf current.txt terug (zie __main__.py).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import ssl
+import subprocess
+import threading
+import time
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
+
+from .i18n import N_, fmt, tr
+
+log = logging.getLogger("spotapp.update")
+
+REPO = "rvdbee/Spotvervanger"
+RELEASES = f"https://github.com/{REPO}/releases"
+# Alleen voor de test op Windows (GitHub Actions): een nagebootste GitHub op 127.0.0.1
+TEST_API = os.environ.get("SPOTAPP_UPDATE_API", "").rstrip("/")
+API = TEST_API or f"https://api.github.com/repos/{REPO}"
+RESTART_CODE = 75           # start.bat start dan opnieuw, met de versie uit app\current.txt
+CHECK_EVERY = 24 * 3600     # automatisch controleren: bij het opstarten en daarna elke dag
+MAX_ZIP = 300 << 20         # grootte van de download
+MAX_UNPACKED = 1 << 30      # uitgepakt
+WORK = ".download"          # tijdelijke map in app\
+ROOT_FILES = ("README.md", "README.en.md", "LICENSE")  # start.bat blijft staan (eigen aanpassingen)
+
+_VER = re.compile(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?")
+
+
+def parse_version(text) -> tuple | None:
+    """'9.0b1' -> ((9,), 1, 1). Hoger is nieuwer; a, b en rc (bèta's) komen vóór de echte versie."""
+    m = _VER.fullmatch(re.sub(r"^[vV]", "", str(text or "").strip()))
+    if not m:
+        return None
+    nums = [int(x) for x in m.group(1).split(".")]
+    while len(nums) > 1 and nums[-1] == 0:  # 9.0 is hetzelfde als 9
+        nums.pop()
+    return tuple(nums), {"a": 0, "b": 1, "rc": 2}.get(m.group(2), 3), int(m.group(3) or 0)
+
+
+def is_beta(version: str) -> bool:
+    v = parse_version(version)
+    return bool(v) and v[1] < 3
+
+
+def app_version() -> str:
+    try:
+        return (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+class UpdateError(Exception):
+    """Fout met een Nederlandse tekst die pas in de API vertaald wordt (zie i18n.fmt)."""
+
+    def __init__(self, text: str, **values):
+        super().__init__(text)
+        self.text, self.values = text, values
+
+    def __str__(self):
+        return fmt(self.text, self.values)
+
+
+@dataclass
+class Layout:
+    app: Path       # de map app
+    version: str    # de versie (map) waar deze code uit draait
+
+    @property
+    def root(self) -> Path:
+        return self.app.parent
+
+    def python(self, version: str) -> Path:
+        return self.app / version / "python" / "python.exe"
+
+    def read(self, name: str) -> str:
+        try:
+            return (self.app / name).read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def write(self, name: str, text: str):
+        _put(self.app / name, text.encode("utf-8"))
+
+    def remove(self, name: str):
+        try:
+            (self.app / name).unlink()
+        except FileNotFoundError:
+            pass
+
+
+def layout(here: Path | None = None) -> Layout | None:
+    """De installatie waar deze code in draait, of None: broncode, of een zip van voor versie 9.0."""
+    vdir = here or Path(__file__).resolve().parent.parent
+    app = vdir.parent
+    if app.name.lower() != "app" or not (app / "current.txt").is_file() or not parse_version(vdir.name):
+        return None
+    lay = Layout(app, vdir.name)
+    return lay if lay.python(vdir.name).is_file() else None
+
+
+def _put(path: Path, data: bytes):
+    """Bestand in één keer vervangen (nooit half geschreven). Een virusscanner kan een bestand even
+    vasthouden; dan nog een paar keer proberen."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.25)
+
+
+# --- GitHub ---
+def _client(timeout: float):
+    import httpx
+    # De certificaten van Windows zelf (net als bij de Usenet-server), niet een eigen lijst
+    return httpx.Client(timeout=timeout, follow_redirects=True, verify=ssl.create_default_context(),
+                        headers={"User-Agent": f"Spotvervanger/{app_version() or '?'}"})
+
+
+def fetch_releases() -> list:
+    with _client(20) as c:
+        r = c.get(f"{API}/releases", params={"per_page": 30},
+                  headers={"Accept": "application/vnd.github+json"})
+    if r.status_code in (403, 429):
+        raise UpdateError(N_("GitHub weigert even (te vaak gevraagd), probeer het later nog eens"))
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, list):
+        raise UpdateError(N_("Onverwacht antwoord van GitHub"))
+    return data
+
+
+def choose(releases: list, current: str, beta: bool) -> dict | None:
+    """De nieuwste versie boven 'current' die een Windows-zip heeft; bèta's alleen als 'beta'."""
+    cur = parse_version(current)
+    if not cur:
+        return None
+    best = None
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get("draft"):
+            continue
+        ver = re.sub(r"^[vV]", "", str(rel.get("tag_name") or ""))
+        v = parse_version(ver)
+        if not v or v <= cur or ((rel.get("prerelease") or v[1] < 3) and not beta):
+            continue
+        name = f"Spotvervanger-{ver}-windows.zip"
+        asset = next((a for a in rel.get("assets") or [] if isinstance(a, dict) and a.get("name") == name), None)
+        if asset and (best is None or v > best[0]):
+            best = (v, ver, rel, asset)
+    if best is None:
+        return None
+    _, ver, rel, asset = best
+    digest = str(asset.get("digest") or "")
+    url = str(rel.get("html_url") or "")
+    return {
+        "version": ver,
+        "beta": bool(rel.get("prerelease")) or is_beta(ver),
+        "url": url if url.startswith("https://") else f"{RELEASES}/tag/v{ver}",
+        "published": str(rel.get("published_at") or ""),
+        "size": int(asset.get("size") or 0),
+        "download": str(asset.get("browser_download_url") or ""),
+        "sha256": digest[7:].lower() if re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest) else "",
+    }
+
+
+def _trusted(url: str) -> bool:
+    if url.startswith(f"https://github.com/{REPO}/releases/download/"):
+        return True
+    if TEST_API:  # test: alles van dezelfde (nagebootste) server
+        a, b = urlsplit(TEST_API), urlsplit(url)
+        return (a.scheme, a.netloc) == (b.scheme, b.netloc)
+    return False
+
+
+def download(cand: dict, dest: Path, progress=lambda done, total: None) -> None:
+    url, size, want = cand["download"], cand["size"], cand["sha256"]
+    if not _trusted(url):
+        raise UpdateError(N_("Downloadadres niet vertrouwd: {url}"), url=url)
+    if not want:
+        raise UpdateError(N_("GitHub vermeldt geen controlegetal (SHA-256) bij dit bestand"))
+    if not 0 < size <= MAX_ZIP:
+        raise UpdateError(N_("Onverwachte grootte van de download"))
+    h, done = hashlib.sha256(), 0
+    with _client(60) as c, c.stream("GET", url) as r:
+        r.raise_for_status()
+        with open(dest, "wb") as f:
+            for chunk in r.iter_bytes(1 << 16):
+                done += len(chunk)
+                if done > size:
+                    raise UpdateError(N_("De download is groter dan verwacht"))
+                h.update(chunk)
+                f.write(chunk)
+                progress(done, size)
+    if done != size:
+        raise UpdateError(N_("De download is onvolledig"))
+    if h.hexdigest() != want:
+        raise UpdateError(N_("Controlegetal (SHA-256) klopt niet, de download wordt niet gebruikt"))
+
+
+def extract(zpath: Path, version: str, target: Path) -> dict[str, bytes]:
+    """Pakt Spotvervanger-<versie>/app/<versie>/ uit naar target. Geeft de losse bestanden uit de
+    bovenste map van de zip terug (README's, LICENSE). Paden die buiten de map wijzen: geweigerd."""
+    top = f"Spotvervanger-{version}/"
+    prefix = f"{top}app/{version}/"
+    with zipfile.ZipFile(zpath) as z:
+        infos = z.infolist()
+        names = {i.filename for i in infos}
+        if prefix + "python/python.exe" not in names or prefix + "spotapp/__main__.py" not in names:
+            raise UpdateError(N_("De zip bevat geen programmamap voor versie {v}"), v=version)
+        if sum(i.file_size for i in infos) > MAX_UNPACKED:
+            raise UpdateError(N_("Onverwachte grootte van de download"))
+        target.mkdir(parents=True)
+        for info in infos:
+            if info.is_dir() or not info.filename.startswith(prefix):
+                continue
+            rel = info.filename[len(prefix):]
+            parts = PurePosixPath(rel).parts
+            if not parts or rel.startswith("/") or "\\" in rel or ":" in rel or any(p in (".", "..") for p in parts):
+                raise UpdateError(N_("Ongeldig pad in de zip: {name}"), name=info.filename)
+            dest = target.joinpath(*parts)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, open(dest, "wb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+        return {n: z.read(top + n) for n in ROOT_FILES if top + n in names}
+
+
+def selftest(folder: Path, version: str) -> None:
+    """Start de nieuwe versie één keer met --selftest (laadt alles, raakt geen gegevens aan)."""
+    try:
+        r = subprocess.run([str(folder / "python" / "python.exe"), "-m", "spotapp", "--selftest"],
+                           cwd=folder, capture_output=True, text=True, errors="replace", timeout=180,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise UpdateError(N_("Proefstart van de nieuwe versie mislukt: {err}"), err=str(e))
+    if r.returncode != 0 or f"Spotvervanger {version} OK" not in r.stdout:
+        lines = (r.stdout + "\n" + r.stderr).strip().splitlines()
+        raise UpdateError(N_("Proefstart van de nieuwe versie mislukt: {err}"),
+                          err=(lines[-1] if lines else f"code {r.returncode}")[:300])
+
+
+def selftest_main() -> int:
+    """python -m spotapp --selftest: kan deze versie (met zijn eigen Python) alles laden?"""
+    import sqlite3
+
+    from . import app, service  # noqa: F401  alles wat de app en het ophaalproces nodig hebben
+    sqlite3.connect(":memory:").execute("SELECT 1").fetchone()
+    ssl.create_default_context()
+    print(f"Spotvervanger {app_version()} OK")
+    return 0
+
+
+# --- versies wisselen ---
+def switch(lay: Layout, new: str):
+    """Vanaf de volgende start draait 'new'; de huidige wordt de vorige."""
+    lay.write("previous.txt", lay.version)
+    lay.write("pending.txt", new)
+    lay.write("restart.txt", "update")
+    lay.write("current.txt", new)  # dit is het moment waarop het omgaat
+
+
+def revert(lay: Layout, error: str) -> bool:
+    """Deze (net geïnstalleerde) versie start niet: terug naar de vorige. False als dat niet kan."""
+    prev = lay.read("previous.txt")
+    if not prev or prev.lower() == lay.version.lower() or not lay.python(prev).is_file():
+        return False
+    lay.write("update-failed.txt", json.dumps({"version": lay.version, "error": error[:500]}))
+    lay.write("restart.txt", "revert")
+    lay.write("current.txt", prev)
+    lay.remove("previous.txt")  # de mislukte versie wordt bij de volgende goede start opgeruimd
+    lay.remove("pending.txt")
+    return True
+
+
+def started(lay: Layout):
+    """Deze versie draait goed: niet meer terugvallen, en oude versies opruimen."""
+    if lay.read("current.txt").lower() != lay.version.lower():
+        return  # intussen omgeschakeld (bijwerken of terug): dat is voor de volgende versie
+    if lay.read("pending.txt").lower() == lay.version.lower():
+        lay.remove("pending.txt")
+    cleanup(lay)
+
+
+def cleanup(lay: Layout):
+    """Alleen de huidige en de vorige versie bewaren. Een map waar nog iets uit draait (bijv. een
+    tweede Spotvervanger) laat Windows niet hernoemen; die blijft dan nog even staan."""
+    keep = {lay.version.lower(), lay.read("previous.txt").lower()}
+    dirs = [d for d in lay.app.iterdir() if d.is_dir() and d.name.lower() not in keep]
+    for d in dirs:  # eerst wat een vorige keer niet helemaal weg kon
+        if d.name.lower().endswith(".weg"):
+            shutil.rmtree(d, ignore_errors=True)
+    for d in dirs:
+        name = d.name.lower()
+        if name.endswith(".weg") or not (parse_version(d.name) or name == WORK):
+            continue
+        gone = d.with_name(d.name + ".weg")
+        if gone.exists():
+            continue
+        try:
+            os.replace(d, gone)
+        except OSError:
+            continue
+        shutil.rmtree(gone, ignore_errors=True)
+
+
+class Updater:
+    """Houdt bij of er een nieuwe versie is en installeert die op verzoek (in de achtergrond)."""
+
+    def __init__(self, db, lay: Layout | None = None, version: str | None = None):
+        self.db, self.lay = db, lay
+        self.version = version or app_version()
+        self.lock = threading.Lock()
+        self.latest: dict | None = None
+        self.checked = 0
+        self.error: tuple | None = None     # (tekst, waarden) van de laatste controle of installatie
+        self.phase = ""                     # "", "download", "test", "restart"
+        self.progress = 0
+        self.failed: dict | None = None     # een mislukte poging, gemeld door de versie die niet startte
+        self.restart = None                 # stopt de server met RESTART_CODE (zie __main__.py)
+        self._stop = threading.Event()
+        self._busy = threading.Lock()       # installeren en opruimen niet tegelijk
+        if lay:
+            raw = lay.read("update-failed.txt")
+            lay.remove("update-failed.txt")
+            try:
+                self.failed = json.loads(raw) if raw else None
+            except ValueError:
+                self.failed = None
+
+    def mark_started(self):
+        """Deze versie draait (de server luistert): niet meer terugvallen, oude versies opruimen."""
+        if self.lay:
+            with self._busy:
+                started(self.lay)
+
+    def beta(self) -> bool:
+        """Bèta's: als je dat aanzet, of als je er al een gebruikt."""
+        return bool(self.db.settings().get("update_beta")) or is_beta(self.version)
+
+    def start(self):
+        threading.Thread(target=self._loop, daemon=True, name="update-check").start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _loop(self):
+        if self._stop.wait(5):  # eerst rustig opstarten
+            return
+        while True:
+            try:
+                if self.db.settings().get("update_check", True):
+                    self.check()
+            except Exception:
+                log.exception("Controleren op updates")
+            if self._stop.wait(CHECK_EVERY):
+                return
+
+    def check(self) -> dict | None:
+        try:
+            cand, err = choose(fetch_releases(), self.version, self.beta()), None
+        except UpdateError as e:
+            cand, err = None, (e.text, e.values)
+        except Exception as e:
+            cand, err = None, (N_("GitHub is niet bereikbaar: {err}"), {"err": str(e)})
+        with self.lock:
+            self.checked = int(time.time())
+            self.error = err
+            if err is None:
+                self.latest = cand
+        if err:
+            log.warning(fmt(*err))
+        elif cand:
+            log.info(tr("Nieuwe versie beschikbaar: {v} (zie rechtsboven in de app)", v=cand["version"]))
+        return cand
+
+    def previous(self) -> str:
+        """De vorige versie, als die er nog staat en ouder is (anders is het geen 'terug')."""
+        if not self.lay:
+            return ""
+        prev = self.lay.read("previous.txt")
+        pv, cv = parse_version(prev), parse_version(self.lay.version)
+        if not pv or not cv or pv >= cv or not self.lay.python(prev).is_file():
+            return ""
+        return prev
+
+    def _blocked(self, local: bool) -> tuple | None:
+        """Waarom installeren hier niet kan (tekst, waarden), of None."""
+        if not self.lay:
+            return N_("Automatisch bijwerken kan alleen met de Windows-zip van versie 9.0 of nieuwer. "
+                      "Download de nieuwe versie via GitHub."), {}
+        if not local:
+            return N_("Bijwerken kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1)"), {}
+        return None
+
+    def info(self, local: bool) -> dict:
+        with self.lock:
+            latest = dict(self.latest) if self.latest else None
+            error, phase, progress, checked = self.error, self.phase, self.progress, self.checked
+        blocked = self._blocked(local)
+        return {
+            "version": self.version,
+            "latest": latest and {k: latest[k] for k in ("version", "beta", "url", "published", "size")},
+            "checked": checked,
+            "error": fmt(*error) if error else "",
+            "phase": phase,
+            "progress": progress,
+            "can_install": blocked is None,
+            "reason": fmt(*blocked) if blocked else "",
+            "previous": self.previous() if blocked is None else "",
+            "failed": self.failed and {"version": str(self.failed.get("version", "")),
+                                       "error": str(self.failed.get("error", ""))},
+        }
+
+    def brief(self) -> dict:
+        """Klein deel voor /api/status (elke paar seconden opgevraagd)."""
+        with self.lock:
+            return {"version": self.version, "available": (self.latest or {}).get("version", ""),
+                    "phase": self.phase, "progress": self.progress}
+
+    def _set(self, **kw):
+        with self.lock:
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    def _restart(self):
+        if self.restart:
+            self.restart()
+
+    def install(self, local: bool):
+        blocked = self._blocked(local)
+        if blocked:
+            raise UpdateError(blocked[0], **blocked[1])
+        with self.lock:
+            if self.phase:
+                raise UpdateError(N_("Bijwerken is al bezig"))
+            if not self.latest:
+                raise UpdateError(N_("Er is geen nieuwe versie"))
+            cand = dict(self.latest)
+            self.phase, self.progress, self.error = "download", 0, None
+        threading.Thread(target=self._install, args=(cand,), daemon=True, name="update").start()
+
+    def _install(self, cand: dict):
+        with self._busy:
+            self._install_now(cand)
+
+    def _install_now(self, cand: dict):
+        lay, ver = self.lay, cand["version"]
+        work, target = lay.app / WORK, lay.app / ver
+        made = False
+        try:
+            shutil.rmtree(work, ignore_errors=True)
+            work.mkdir()
+            log.info(tr("Versie {v} downloaden...", v=ver))
+            zpath = work / f"Spotvervanger-{ver}-windows.zip"
+            download(cand, zpath, lambda done, total: self._set(progress=int(done * 100 / total)))
+            self._set(phase="test")
+            if ver.lower() == lay.version.lower():
+                raise UpdateError(N_("Versie {v} draait al"), v=ver)
+            if target.exists():  # overblijfsel van een eerdere poging, of de versie waar je van terugviel
+                shutil.rmtree(target)
+            made = True
+            root_files = extract(zpath, ver, target)
+            selftest(target, ver)
+            for name, data in root_files.items():
+                try:
+                    _put(lay.root / name, data)
+                except OSError:
+                    pass  # niet belangrijk
+            switch(lay, ver)
+            shutil.rmtree(work, ignore_errors=True)
+            log.info(tr("Versie {v} staat klaar, Spotvervanger start opnieuw...", v=ver))
+            self._set(phase="restart")
+            self._restart()
+        except Exception as e:
+            err = (e.text, e.values) if isinstance(e, UpdateError) else (N_("Bijwerken mislukt: {err}"),
+                                                                         {"err": str(e)})
+            log.warning(tr("Bijwerken naar {v} mislukt: {err}", v=ver, err=fmt(*err)))
+            if made and lay.read("current.txt").lower() != ver.lower():
+                shutil.rmtree(target, ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)
+            self._set(phase="", progress=0, error=err)
+
+    def rollback(self, local: bool):
+        blocked = self._blocked(local)
+        if blocked:
+            raise UpdateError(blocked[0], **blocked[1])
+        with self.lock:
+            if self.phase:
+                raise UpdateError(N_("Bijwerken is al bezig"))
+            prev = self.previous()
+            if not prev:
+                raise UpdateError(N_("Er is geen vorige versie"))
+            self.phase = "restart"
+        lay = self.lay
+        try:
+            lay.write("previous.txt", lay.version)  # zo kun je daarna weer vooruit (wordt dan als nieuwe versie aangeboden)
+            lay.remove("pending.txt")
+            lay.write("restart.txt", "rollback")
+            lay.write("current.txt", prev)
+        except OSError as e:
+            self._set(phase="")
+            raise UpdateError(N_("Bijwerken mislukt: {err}"), err=str(e))
+        log.info(tr("Terug naar versie {v}, Spotvervanger start opnieuw...", v=prev))
+        self._restart()

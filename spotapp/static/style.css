@@ -33,6 +33,10 @@ a { color: var(--link); }  /* geldt ook voor bezochte links */
 .top-right { display: flex; gap: 8px; align-items: center; margin-left: auto; }
 .queue { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .queue b { color: var(--ok); }
+.ver { border: 1px solid transparent; background: none; color: var(--muted); font-size: 12px; padding: 4px 6px;
+  border-radius: 6px; white-space: nowrap; }
+.ver:hover { border-color: var(--line); color: var(--text); }
+.ver.new { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }
 
 .btn { border: 1px solid var(--line); background: var(--panel); padding: 7px 12px; border-radius: 7px; color: var(--text); }
 .btn:hover { border-color: var(--accent); }
@@ -153,6 +157,10 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
   padding: 40px 16px; overflow-y: auto; }
 .modal-card { position: relative; background: var(--panel); border-radius: 12px; padding: 20px 24px; width: min(640px, 100%); box-shadow: var(--shadow); }
 .modal-card h2 { margin-top: 0; }
+.modal-card.narrow { width: min(480px, 100%); }
+.update-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+#update-body progress { width: 100%; }
+#update-body .small { font-size: 12px; }
 fieldset { border: 1px solid var(--line); border-radius: 9px; margin: 0 0 14px; padding: 10px 14px 14px; }
 legend { font-weight: 600; padding: 0 6px; }
 fieldset label:not(.chk) { display: block; font-size: 13px; color: var(--muted); margin: 8px 0; }

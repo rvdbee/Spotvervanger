@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -201,6 +203,8 @@ DEFAULT_SETTINGS = {
     "language": "",             # taal van de interface: "" = die van de browser, of "nl", "en", ...
     "comment_name": "",         # naam bij je eigen reacties
     "nntp_post_host": "",       # server om reacties te plaatsen; "" = automatisch (zie service.post_host)
+    "update_check": True,       # bij het opstarten en elke dag kijken of er een nieuwe versie is (update.py)
+    "update_beta": False,       # ook bètaversies aanbieden
 }
 
 SECRET_KEYS = {"nntp_pass", "sab_apikey"}
@@ -250,12 +254,48 @@ class DB:
         return c
 
     # --- schema / migratie ---
+    # Een migratie voegt alleen iets toe (kolom, tabel, index), zodat een vorige versie de database
+    # nog kan gebruiken als je na bijwerken terugvalt (zie update.py). Ervoor komt een reservekopie.
+    def _backup(self, c: sqlite3.Connection, version: int):
+        """Reservekopie vóór het ombouwen: data/backup/spots-schema<oud nummer>.db (alleen de laatste)."""
+        db_file = Path(self.path)
+        folder = db_file.parent / "backup"
+        dest = folder / f"spots-schema{version}.db"
+        tmp = dest.with_suffix(".tmp")
+        try:
+            folder.mkdir(exist_ok=True)
+            need = db_file.stat().st_size + 200 * 1024 * 1024
+            if shutil.disk_usage(folder).free < need:
+                log.warning(tr("Te weinig schijfruimte voor een reservekopie van de database"))
+                return
+            log.info(tr("Reservekopie van de database maken: {path}", path=dest))
+            out = sqlite3.connect(tmp)
+            try:
+                c.backup(out)
+            finally:
+                out.close()
+            os.replace(tmp, dest)
+            for old in folder.glob("spots-schema*.db"):
+                if old != dest:
+                    old.unlink()
+        except (OSError, sqlite3.Error) as e:
+            log.warning(tr("Reservekopie van de database mislukt: {err}", err=e))
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
     def _migrate(self, c: sqlite3.Connection):
         version = c.execute("PRAGMA user_version").fetchone()[0]
         has_spots = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='spots'").fetchone()
         old_rows: list = []
         if has_spots and version < SCHEMA_VERSION:
             log.info(tr("Database bijwerken naar de nieuwe versie (eenmalig, dat kan even duren)..."))
+            self._backup(c, version)
+        elif version > SCHEMA_VERSION:
+            # Van een nieuwere versie (je bent teruggegaan naar een oudere). Migraties voegen alleen
+            # iets toe, dus deze versie kan er gewoon mee werken; het nummer blijft staan.
+            log.info(tr("Database is van een nieuwere versie van Spotvervanger"))
         c.execute("BEGIN IMMEDIATE")
         try:
             if has_spots and version == 3:
@@ -302,7 +342,7 @@ class DB:
                 self._recategorize(c)
             if has_spots and version < 5:
                 self._migrate_v5(c, fill_posters=version >= 2)
-            c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            c.execute(f"PRAGMA user_version = {max(version, SCHEMA_VERSION)}")
             c.commit()
         except Exception:
             c.rollback()

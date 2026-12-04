@@ -19,7 +19,7 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
 1. Download onder **Releases** (rechts op deze pagina) de nieuwste `Spotvervanger-...-windows.zip` en pak hem uit,
    bijvoorbeeld in `Documenten`. Je krijgt dan een map `Spotvervanger-...` met daarin `start.bat`.
 2. Dubbelklik op **`start.bat`**. Er hoeft niets geïnstalleerd te worden: Python en de benodigde pakketten
-   zitten in de map `python`. Zie je *Windows heeft uw pc beschermd*, klik dan op *Meer informatie* en
+   zitten in de map `app`. Zie je *Windows heeft uw pc beschermd*, klik dan op *Meer informatie* en
    *Toch uitvoeren*.
 3. Je browser opent `http://127.0.0.1:8765` (zet die in je favorieten; dat is op Windows sneller dan `localhost`).
 4. Klik op **Instellingen** en vul in:
@@ -112,11 +112,30 @@ Reacties ophalen bij een spot kost een paar steekproeven en één zoekopdracht o
 
 ## Bijwerken naar een nieuwe versie
 
-Je instellingen (ook je Usenet- en SABnzbd-gegevens), geschiedenis en spots staan in de map `data`, naast
-`start.bat`. Die neem je mee naar de nieuwe versie, dus opnieuw instellen is niet nodig.
+Vanaf versie 9.0 werkt Spotvervanger zichzelf bij. Is er een nieuwe versie, dan staat dat rechtsboven in de app,
+waar normaal het versienummer staat. Klik erop en dan op **Nu bijwerken**: de app downloadt de nieuwe versie van
+GitHub, controleert of het bestand klopt (SHA-256), probeert hem uit en start zichzelf opnieuw. De pagina laadt
+daarna vanzelf opnieuw. Je instellingen en spots blijven gewoon staan. Bijwerken kan alleen op de pc zelf, niet via
+een telefoon of laptop.
+
+- Werkt de nieuwe versie niet goed? Klik op het versienummer en dan op **Terug naar ...**: de vorige versie blijft
+  bewaard. Start een nieuwe versie helemaal niet op, dan gaat de app vanzelf terug naar de vorige.
+- Controleren gebeurt bij het opstarten en daarna elke dag. De app vraagt dan bij GitHub de lijst met versies op;
+  je instellingen en gegevens gaan niet mee. Uitzetten kan bij **Instellingen → Updates**. Daar zet je ook
+  **bètaversies** aan: die krijg je dan eerder, maar ze zijn minder getest. Gebruik je al een bètaversie, dan krijg
+  je ook de volgende bèta.
+- Elke versie staat in een eigen map onder `app`, met zijn eigen Python; `app\current.txt` zegt welke versie
+  `start.bat` start. Een aanpassing in je eigen `start.bat` blijft bij bijwerken staan.
+- Wordt de database bij een nieuwe versie omgebouwd, dan maakt de app eerst een reservekopie in `data\backup`.
+
+### Van een versie van voor 9.0
+
+Een oudere versie kan zichzelf nog niet bijwerken, dus dat doe je één keer met de hand. Je instellingen (ook je
+Usenet- en SABnzbd-gegevens), geschiedenis en spots staan in de map `data`, naast `start.bat`. Die neem je mee naar
+de nieuwe versie, dus opnieuw instellen is niet nodig.
 
 1. Sluit het zwarte venster van de draaiende app.
-2. Download onder **Releases** de nieuwe zip en pak hem uit. Je krijgt een nieuwe map, bijvoorbeeld `Spotvervanger-7.0`.
+2. Download onder **Releases** de nieuwe zip en pak hem uit. Je krijgt een nieuwe map, bijvoorbeeld `Spotvervanger-9.0`.
 3. Kopieer de map `data` uit je oude map naar de nieuwe map, naast `start.bat`. Met de hele geschiedenis is die
    ruim 1 GB; het kopiëren duurt dan even.
 4. Dubbelklik op `start.bat` in de nieuwe map. Een oudere database wordt bij het opstarten vanzelf omgezet (dat kan
@@ -178,7 +197,9 @@ python3 -m venv .venv
 
 Verhoog het nummer in `VERSION` en zet de wijziging op `main`. GitHub Actions
 ([windows-zip.yml](.github/workflows/windows-zip.yml)) draait dan de tests, maakt de zip met de losse Python van
-python.org en de pakketten erin, probeert die op Windows uit en zet hem onder Releases.
+python.org en de pakketten erin, probeert die op Windows uit (ook het bijwerken vanuit een vorige versie en weer
+terug) en zet hem onder Releases. Een nummer met een letter, zoals `9.0b1`, wordt een bètaversie (*Pre-release*):
+die krijgt alleen wie bètaversies aanzet, en op GitHub blijft de vorige gewone versie *Latest*.
 
 ## Verantwoordelijkheid
 
