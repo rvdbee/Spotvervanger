@@ -314,19 +314,22 @@ def cleanup(lay: Layout):
     """Alleen de huidige en de vorige versie bewaren. Een map waar nog iets uit draait (bijv. een
     tweede Spotvervanger) laat Windows niet hernoemen; die blijft dan nog even staan."""
     keep = {lay.version.lower(), lay.read("previous.txt").lower()}
-    for d in lay.app.iterdir():
-        name = d.name.lower()
-        if not d.is_dir() or name in keep:
-            continue
-        if name.endswith(".weg"):
+    dirs = [d for d in lay.app.iterdir() if d.is_dir() and d.name.lower() not in keep]
+    for d in dirs:  # eerst wat een vorige keer niet helemaal weg kon
+        if d.name.lower().endswith(".weg"):
             shutil.rmtree(d, ignore_errors=True)
-        elif parse_version(d.name) or name == WORK:
-            gone = d.with_name(d.name + ".weg")
-            try:
-                os.replace(d, gone)
-            except OSError:
-                continue
-            shutil.rmtree(gone, ignore_errors=True)
+    for d in dirs:
+        name = d.name.lower()
+        if name.endswith(".weg") or not (parse_version(d.name) or name == WORK):
+            continue
+        gone = d.with_name(d.name + ".weg")
+        if gone.exists():
+            continue
+        try:
+            os.replace(d, gone)
+        except OSError:
+            continue
+        shutil.rmtree(gone, ignore_errors=True)
 
 
 class Updater:
