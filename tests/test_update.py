@@ -255,6 +255,9 @@ def test_update_api(tmp_path, monkeypatch):
     assert en["phase"] == "download"
     s = pc.get("/api/settings").json()
     assert s["update_check"] is True and s["update_beta"] is False
+    assert en["updated_from"] == ""
+    upd.updated_from = "8.8"  # net bijgewerkt (gezet door __main__ na de herstart)
+    assert pc.get("/api/update").json()["updated_from"] == "8.8"
 
 
 def test_selftest_of_this_version():

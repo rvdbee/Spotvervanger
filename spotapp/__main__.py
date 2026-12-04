@@ -74,7 +74,8 @@ def main():
 
     # Uit de Windows-zip (app\<versie>): na bijwerken of terugvallen start start.bat ons opnieuw
     lay = None if args.demo else update.layout()
-    restarted = bool(lay and lay.read("restart.txt"))
+    reason = lay.read("restart.txt") if lay else ""  # update, rollback of revert
+    restarted = bool(reason)
     if restarted:
         lay.remove("restart.txt")
     trying = bool(lay and lay.read("pending.txt").lower() == lay.version.lower())  # net bijgewerkt
@@ -102,6 +103,8 @@ def main():
     try:
         from .app import create_app
         app = create_app(demo=args.demo, layout=lay)
+        if reason == "update":  # de pagina meldt na het herladen dat het gelukt is
+            app.state.updater.updated_from = lay.read("previous.txt")
         choice = app.state.db.settings().get("language")
         if i18n.known(choice):  # gekozen in Instellingen
             i18n.use(choice)
