@@ -76,7 +76,7 @@ jobs:
           rm -rf "$APP/python/Lib/site-packages/bin"
           # Zoekpad van de losse Python: eigen bibliotheek, de pakketten en de app-map erboven
           printf 'python%s.zip\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$APP/python/python$TAG._pth"
-          cp -r "$SRC/spotapp" "$SRC/start.bat" "$SRC/start-demo.bat" "$SRC/README.md" "$SRC/LICENSE" \
+          cp -r "$SRC/spotapp" "$SRC/start.bat" "$SRC/start-demo.bat" "$SRC/README.md" "$SRC/README.en.md" "$SRC/LICENSE" \
             "$SRC/VERSION" "$SRC/requirements.txt" "$APP/"
           find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
           echo "Python $VER"; du -sh "$APP"
@@ -141,7 +141,11 @@ jobs:
           if gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "v$APPVER" "$OUT-windows.zip" --clobber -R "$GITHUB_REPOSITORY"
           else
+            cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Download $OUT-windows.zip, pak hem uit in een eigen map en dubbelklik op start.bat. Python zit erin, je hoeft niets te installeren. Bijwerken: pak de zip uit over je oude map; je instellingen en spots in de map data blijven bewaard.
+
+          **English:** download $OUT-windows.zip, unzip it into a folder of its own and double-click start.bat. Python is included, there is nothing to install. Updating: unzip it over your old folder; your settings and spots in the data folder are kept.
+          EOF
             gh release create "v$APPVER" "$OUT-windows.zip" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Spotvervanger $APPVER" \
-              --notes "Download $OUT-windows.zip, pak hem uit in een eigen map en dubbelklik op start.bat. Python zit erin, je hoeft niets te installeren. Bijwerken: pak de zip uit over je oude map; je instellingen en spots in de map data blijven bewaard."
+              --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md"
           fi

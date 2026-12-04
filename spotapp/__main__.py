@@ -9,6 +9,9 @@ import webbrowser
 
 import uvicorn
 
+from . import i18n
+from .i18n import tr
+
 
 def _bind(host: str, port: int) -> socket.socket | None:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -34,15 +37,16 @@ def _bind(host: str, port: int) -> socket.socket | None:
 
 
 def main():
+    i18n.use(i18n.system_lang())  # tot de database open is: de taal van de computer
     ap = argparse.ArgumentParser(description="Spotvervanger")
-    ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 om ook vanaf telefoon/laptop te openen")
+    ap.add_argument("--host", default="127.0.0.1", help=tr("0.0.0.0 om ook vanaf telefoon/laptop te openen"))
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--data", default=None, help="map voor database en NZB-cache (standaard ./data)")
-    ap.add_argument("--demo", action="store_true", help="vul de database met voorbeeldspots om de app te proberen")
+    ap.add_argument("--data", default=None, help=tr("map voor database en NZB-cache (standaard ./data)"))
+    ap.add_argument("--demo", action="store_true", help=tr("vul de database met voorbeeldspots om de app te proberen"))
     ap.add_argument("--no-browser", action="store_true")
-    ap.add_argument("--allow-host", action="append", default=[], metavar="NAAM",
-                    help="extra naam waarmee je de app opent, bijv. via een reverse proxy "
-                         "(127.0.0.1, localhost en de naam van deze pc mogen altijd)")
+    ap.add_argument("--allow-host", action="append", default=[], metavar=tr("NAAM"),
+                    help=tr("extra naam waarmee je de app opent, bijv. via een reverse proxy "
+                            "(127.0.0.1, localhost en de naam van deze pc mogen altijd)"))
     args = ap.parse_args()
     if args.data:
         os.environ["SPOTAPP_DATA"] = args.data
@@ -54,7 +58,8 @@ def main():
     try:
         main_sock = _bind(args.host, args.port)
     except OSError:
-        print(f"Poort {args.port} is al in gebruik: Spotvervanger draait waarschijnlijk al. Ik open {url}")
+        print(tr("Poort {port} is al in gebruik: Spotvervanger draait waarschijnlijk al. Ik open {url}",
+                 port=args.port, url=url))
         if not args.no_browser:
             webbrowser.open(url)
         return
@@ -71,13 +76,37 @@ def main():
 
     from .app import create_app
     app = create_app(demo=args.demo)
+    choice = app.state.db.settings().get("language")
+    if i18n.known(choice):  # gekozen in Instellingen
+        i18n.use(choice)
     if args.demo:
-        print(f"Demo: {app.state.demo_added} voorbeeldspots toegevoegd")
-    print(f"Spotvervanger draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)")
+        print(tr("Demo: {n} voorbeeldspots toegevoegd", n=app.state.demo_added))
+    print(tr("Spotvervanger draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)", url=url))
     if not args.no_browser:
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    make_server(app).run(sockets=sockets)
+
+
+def _nodelay(protocol_class):
+    """Elk antwoord meteen versturen (TCP_NODELAY). Zonder dat houdt de computer het tweede stukje van
+    een antwoord vast tot de browser het eerste bevestigd heeft, en de browser wacht daar even mee:
+    gemeten ruim 40 ms bij elk verzoek na het eerste op een verbinding. asyncio zet het zelf niet aan
+    op sockets die we zelf maken (zie _bind), en op Windows nooit."""
+    class NoDelay(protocol_class):
+        def connection_made(self, transport):
+            try:
+                transport.get_extra_info("socket").setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except (AttributeError, OSError):
+                pass
+            super().connection_made(transport)
+    return NoDelay
+
+
+def make_server(app) -> uvicorn.Server:
     config = uvicorn.Config(app, log_level="warning", timeout_keep_alive=120)
-    uvicorn.Server(config).run(sockets=sockets)
+    config.load()
+    config.http_protocol_class = _nodelay(config.http_protocol_class)
+    return uvicorn.Server(config)
 
 
 if __name__ == "__main__":

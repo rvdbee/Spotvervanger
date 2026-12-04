@@ -200,3 +200,5 @@ fieldset label input:not([type=checkbox]), fieldset select { display: block; wid
 @media (max-width: 560px) {
   .d-top { grid-template-columns: 120px 1fr; }
 }
+/* Tot de vertalingen geladen zijn (een paar milliseconden): geen Nederlandse tekst laten flitsen */
+.i18n-wait { visibility: hidden; }

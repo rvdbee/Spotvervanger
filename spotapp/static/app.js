@@ -5,6 +5,39 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 // Alleen gewone weblinks of onze eigen afbeeldingen (een spot kan van iedereen komen)
 const safeUrl = (u) => (/^(https?:\/\/|\/api\/image\/)/i.test(u || "") ? u : "");
 
+// ---------- Taal ----------
+// De teksten in dit bestand zijn Nederlands; t() zoekt de vertaling op in static/lang/<taal>.json
+// (die stuurt de server mee via /api/lang). Ontbreekt een vertaling, dan blijft het Nederlands.
+const L = { lang: "nl", locale: "nl-NL", choice: "", languages: [], dict: {} };
+function t(s, p) {
+  let r = L.dict[s] ?? s;
+  if (p) r = r.replace(/\{(\w+)\}/g, (m, k) => (k in p ? p[k] : m));
+  return r;
+}
+const tGenre = (g) => (g ? g.split(", ").map((x) => t(x)).join(", ") : "");
+// Vaste teksten in index.html: alleen exacte, bekende zinnen. Dit gebeurt één keer bij het starten,
+// voordat er spots op de pagina staan, dus de inhoud van spots komt hier nooit langs.
+function translatePage(root) {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const key = n.nodeValue.trim();
+    if (key && L.dict[key] !== undefined) n.nodeValue = n.nodeValue.replace(key, () => L.dict[key]);
+  }
+  for (const el of root.querySelectorAll("[placeholder], [title]")) {
+    for (const a of ["placeholder", "title"]) {
+      const v = el.getAttribute(a);
+      if (v && L.dict[v] !== undefined) el.setAttribute(a, L.dict[v]);
+    }
+  }
+}
+async function loadLanguage() {
+  try { Object.assign(L, await api("/api/lang")); } catch { /* dan Nederlands */ }
+  document.documentElement.lang = L.lang;
+  if (Object.keys(L.dict).length) translatePage(document.body);
+  const sel = $("#settings-form").elements.language;
+  for (const x of L.languages) sel.add(new Option(x.name, x.code));
+}
+
 const state = {
   view: "list", category: "", q: "", days: 0, minRes: 0, nlsub: false, hideDl: false, group: true, onlyNew: false,
   groups: [], selected: new Set(), open: new Set(), lastIdx: null, show: null, shows: [], status: null,
@@ -21,7 +54,7 @@ async function api(path, opts = {}) {
   });
   let data = null;
   try { data = await r.json(); } catch { /* leeg */ }
-  if (!r.ok) throw new Error((data && data.detail) || `Fout ${r.status}`);
+  if (!r.ok) throw new Error((data && data.detail) || t("Fout {status}", { status: r.status }));
   return data;
 }
 
@@ -42,21 +75,23 @@ function fmtSize(b) {
 function fmtAge(ts) {
   if (!ts) return "";
   const d = new Date(ts * 1000), now = new Date();
-  const hm = d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  const hm = d.toLocaleTimeString(L.locale, { hour: "2-digit", minute: "2-digit" });
   const days = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
-  if (days === 0) return `vandaag ${hm}`;
-  if (days === 1) return `gisteren ${hm}`;
-  if (days < 7) return `${days} dagen`;
-  return d.toLocaleDateString("nl-NL", d.getFullYear() === now.getFullYear()
+  if (days === 0) return t("vandaag {time}", { time: hm });
+  if (days === 1) return t("gisteren {time}", { time: hm });
+  if (days < 7) return t("{n} dagen", { n: days });
+  return d.toLocaleDateString(L.locale, d.getFullYear() === now.getFullYear()
     ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
 }
 function fmtFull(ts) {
-  return ts ? new Date(ts * 1000).toLocaleString("nl-NL", { dateStyle: "medium", timeStyle: "short" }) : "";
+  return ts ? new Date(ts * 1000).toLocaleString(L.locale, { dateStyle: "medium", timeStyle: "short" }) : "";
 }
-const fmtNum = (n) => (n || 0).toLocaleString("nl-NL");
+const fmtNum = (n) => (n || 0).toLocaleString(L.locale);
+// "S01 compleet" bij een seizoenpakket; "Compleet" (alle seizoenen) staat er al
+const epText = (s) => (s.ep === "Compleet" ? t("Compleet") : s.is_pack ? t("{ep} compleet", { ep: s.ep }) : s.ep);
 function badges(s, { withEp = true } = {}) {
   const b = [];
-  if (withEp && s.ep) b.push(`<span class="badge ${s.is_pack ? "pack" : "ep"}">${esc(s.is_pack ? s.ep + " compleet" : s.ep)}</span>`);
+  if (withEp && s.ep) b.push(`<span class="badge ${s.is_pack ? "pack" : "ep"}">${esc(epText(s))}</span>`);
   if (s.resolution === 2160) b.push('<span class="badge res4k">4K</span>');
   else if (s.resolution === 1080) b.push('<span class="badge res1080">1080p</span>');
   else if (s.resolution === 720) b.push('<span class="badge">720p</span>');
@@ -66,7 +101,7 @@ function badges(s, { withEp = true } = {}) {
   if (s.dutch) b.push('<span class="badge nl">NL</span>');
   if (s.is_3d) b.push('<span class="badge d3">3D</span>');
   if (s.source) b.push(`<span class="badge">${esc({ "web-dl": "WEB-DL", webrip: "WEB", bluray: "BluRay", remux: "Remux", hdtv: "HDTV", dvd: "DVD" }[s.source] || s.source)}</span>`);
-  if (s.downloaded) b.push('<span class="badge done">✓ verstuurd</span>');
+  if (s.downloaded) b.push(`<span class="badge done">${esc(t("✓ verstuurd"))}</span>`);
   return b.join("");
 }
 
@@ -83,7 +118,7 @@ async function loadList() {
   const seq = ++loadSeq;
   if (listAbort) listAbort.abort();
   listAbort = new AbortController();
-  $("#list-count").textContent = "zoeken…";
+  $("#list-count").textContent = t("zoeken…");
   let data;
   try {
     data = await api("/api/spots?" + readFilters(), { signal: listAbort.signal });
@@ -95,12 +130,13 @@ async function loadList() {
   for (const g of data.groups) g.best = g.variants[0];
   state.groups = data.groups;
   if (data.new_after != null) state.newAfter = data.new_after;
-  const label = (state.category ? (state.status?.labels[state.category] || state.category) : "Alles")
-    + (state.onlyNew ? " · alleen nieuw" : "");
+  const label = (state.category ? t(state.status?.labels[state.category] || state.category) : t("Alles"))
+    + (state.onlyNew ? " · " + t("alleen nieuw") : "");
   $("#list-title").textContent = state.q ? `${label}: "${state.q}"` : label;
   $("#list-count").textContent = state.group && data.total !== data.groups.length
-    ? `${data.groups.length} titels (${data.total} spots)` : `${data.total} spots`;
-  if (data.total >= data.limit) $("#list-count").textContent += ` · de nieuwste ${data.limit}, zoek of filter om verder te kijken`;
+    ? t("{titles} titels ({n} spots)", { titles: data.groups.length, n: data.total })
+    : t(data.total === 1 ? "{n} spot" : "{n} spots", { n: data.total });
+  if (data.total >= data.limit) $("#list-count").textContent += " · " + t("de nieuwste {n}, zoek of filter om verder te kijken", { n: data.limit });
   renderRows();
 }
 
@@ -108,20 +144,20 @@ function rowHtml(s, idx, g, isVariant = false) {
   const sel = state.selected.has(s.messageid);
   const newOthers = isVariant ? 0 : g.variants.slice(1).filter(isNew).length;
   const more = !isVariant && g.count > 1
-    ? `<span class="more" data-toggle="${esc(g.key)}">${state.open.has(g.key) ? "▾" : "▸"} ${g.count - 1} andere versie${g.count > 2 ? "s" : ""}${newOthers ? `, <b>${newOthers} nieuw</b>` : ""}</span>` : "";
+    ? `<span class="more" data-toggle="${esc(g.key)}">${state.open.has(g.key) ? "▾" : "▸"} ${esc(t(g.count > 2 ? "{n} andere versies" : "{n} andere versie", { n: g.count - 1 }))}${newOthers ? `, <b>${esc(t("{n} nieuw", { n: newOthers }))}</b>` : ""}</span>` : "";
   const name = s.kind === "serie" || s.kind === "film" ? (s.name || s.title) + (s.year && s.kind === "film" ? ` (${s.year})` : "") : s.title;
-  const showLink = s.kind === "serie" ? `<button class="icon-btn" title="Hele serie bekijken" data-show="${esc(s.messageid)}">▤ serie</button>` : "";
+  const showLink = s.kind === "serie" ? `<button class="icon-btn" title="${esc(t("Hele serie bekijken"))}" data-show="${esc(s.messageid)}">▤ ${esc(t("serie"))}</button>` : "";
   const fresh = isVariant ? isNew(s) : g.variants.some(isNew);
-  const cmts = s.comments ? `<span class="cmt-n" data-cmts title="${s.comments} reactie${s.comments === 1 ? "" : "s"}">💬 ${s.comments}</span>` : "";
+  const cmts = s.comments ? `<span class="cmt-n" data-cmts title="${esc(t(s.comments === 1 ? "{n} reactie" : "{n} reacties", { n: s.comments }))}">💬 ${s.comments}</span>` : "";
   return `<tr data-mid="${esc(s.messageid)}" data-idx="${idx}" class="${sel ? "sel" : ""} ${s.downloaded ? "done" : ""} ${isVariant ? "variant" : ""} ${fresh ? "new" : ""}">
     <td class="c-chk"><input type="checkbox" ${sel ? "checked" : ""} data-chk></td>
     <td class="t-title" title="${esc(s.title)}">${isVariant ? "" : `<span class="t-name">${esc(name)}</span> `}${badges(s)}${cmts}${more}
       <span class="t-raw">${isVariant ? esc(s.title) : (name !== s.title ? esc(s.title) : "")}</span></td>
-    <td class="c-genre">${esc(s.genre)}</td>
-    <td class="c-poster" title="${esc(s.poster)}">${s.poster ? `<button class="block-btn" data-block="${esc(s.poster)}" title="Afzender blokkeren: al zijn spots verbergen">🚫</button>` : ""}${esc(s.poster)}</td>
+    <td class="c-genre">${esc(tGenre(s.genre))}</td>
+    <td class="c-poster" title="${esc(s.poster)}">${s.poster ? `<button class="block-btn" data-block="${esc(s.poster)}" title="${esc(t("Afzender blokkeren: al zijn spots verbergen"))}">🚫</button>` : ""}${esc(s.poster)}</td>
     <td class="c-size">${fmtSize(s.size)}</td>
     <td class="c-age">${fmtAge(s.stamp)}</td>
-    <td class="c-act">${showLink}<button class="btn send ${s.downloaded ? "" : "primary"}" data-send="${esc(s.messageid)}" title="Naar SABnzbd">⬇ SAB</button></td>
+    <td class="c-act">${showLink}<button class="btn send ${s.downloaded ? "" : "primary"}" data-send="${esc(s.messageid)}" title="${esc(t("Naar SABnzbd"))}">⬇ SAB</button></td>
   </tr>`;
 }
 
@@ -138,12 +174,13 @@ function renderRows() {
     empty.classList.remove("hidden");
     empty.innerHTML = state.status && !state.status.total
       ? (state.status.configured.nntp
-        ? 'Nog geen spots. Klik op <b>Vernieuwen</b> om ze op te halen.'
-        : 'Nog geen spots. Vul eerst je Usenet-gegevens in bij <a href="#" data-open-settings>Instellingen</a> en klik daarna op <b>Vernieuwen</b>.')
-      : state.onlyNew ? "Geen nieuwe spots sinds je de vorige keer keek."
+        ? t("Nog geen spots. Klik op <b>Vernieuwen</b> om ze op te halen.")
+        : t('Nog geen spots. Vul eerst je Usenet-gegevens in bij <a href="#" data-open-settings>Instellingen</a> en klik daarna op <b>Vernieuwen</b>.'))
+      : state.onlyNew ? esc(t("Geen nieuwe spots sinds je de vorige keer keek."))
       : (state.category && state.q
-        ? `Niets gevonden in ${esc(state.status?.labels[state.category] || state.category)}. <a href="#" data-search-all>Zoek in alle categorieën</a>`
-        : "Niets gevonden met deze filters.");
+        ? esc(t("Niets gevonden in {cat}.", { cat: t(state.status?.labels[state.category] || state.category) }))
+          + ` <a href="#" data-search-all>${esc(t("Zoek in alle categorieën"))}</a>`
+        : esc(t("Niets gevonden met deze filters.")));
   } else empty.classList.add("hidden");
   updateBulk();
 }
@@ -153,7 +190,7 @@ function visibleMids() { return $$("#rows tr").map((tr) => tr.dataset.mid); }
 function updateBulk() {
   const n = state.selected.size;
   $("#bulkbar").classList.toggle("hidden", n === 0);
-  $("#bulk-count").textContent = `${n} geselecteerd`;
+  $("#bulk-count").textContent = t("{n} geselecteerd", { n });
   $("#chk-all").checked = n > 0 && visibleMids().every((m) => state.selected.has(m));
 }
 
@@ -192,16 +229,16 @@ $("#bulk-clear").onclick = () => { state.selected.clear(); renderRows(); };
 $("#bulk-send").onclick = () => sendSpots([...state.selected]);
 
 // ---------- Versturen ----------
-async function sendSpots(mids, { label } = {}) {
+async function sendSpots(mids) {
   if (!mids.length) return;
-  const t = toast(`${label || (mids.length === 1 ? "Versturen" : `${mids.length} spots versturen`)} naar SABnzbd…`, "", 0);
+  const note = toast(esc(mids.length === 1 ? t("Versturen naar SABnzbd…") : t("{n} spots versturen naar SABnzbd…", { n: mids.length })), "", 0);
   try {
     const res = await api("/api/send", { method: "POST", body: { messageids: mids } });
-    t.remove();
+    note.remove();
     afterSend(res);
     for (const r of res.results) if (r.ok) state.selected.delete(r.messageid);
   } catch (err) {
-    t.remove();
+    note.remove();
     toastError(err);
   }
   refreshCurrent();
@@ -209,29 +246,30 @@ async function sendSpots(mids, { label } = {}) {
 
 function afterSend(res) {
   if (res.message) toast(esc(res.message));
-  if (res.sent) toast(`✓ ${res.sent} ${res.sent === 1 ? "spot" : "spots"} naar SABnzbd gestuurd`, "ok");
+  if (res.sent) toast(esc(t(res.sent === 1 ? "✓ {n} spot naar SABnzbd gestuurd" : "✓ {n} spots naar SABnzbd gestuurd", { n: res.sent })), "ok");
   const fails = res.results.filter((r) => !r.ok);
-  if (fails.length) toast(`✗ ${fails.length} mislukt:<br>${fails.slice(0, 5).map((f) => esc((f.title || f.messageid) + ": " + f.error)).join("<br>")}`, "err", 10000);
+  if (fails.length) toast(`${esc(t("✗ {n} mislukt:", { n: fails.length }))}<br>${fails.slice(0, 5).map((f) => esc((f.title || f.messageid) + ": " + f.error)).join("<br>")}`, "err", 10000);
   if (res.suggestion) suggest(res.suggestion);
 }
 
 function toastError(err) {
-  const needsSettings = /Instellingen|API-key/.test(err.message);
-  toast(esc(err.message) + (needsSettings ? ' <a href="#" data-open-settings>Instellingen openen</a>' : ""), "err", 8000);
+  const needsSettings = err.message.includes(t("Instellingen")) || /API.?key/i.test(err.message);
+  toast(esc(err.message) + (needsSettings ? ` <a href="#" data-open-settings>${esc(t("Instellingen openen"))}</a>` : ""), "err", 8000);
 }
 
 function suggest(s) {
   const parts = [];
-  if (s.season_count) parts.push(`<button class="btn small primary" data-sug="season">Rest van ${esc(s.season_label)} (${s.season_kind === "pakket" ? "seizoenpakket" : s.season_count + " afl."})</button>`);
-  if (s.other_seasons.length) parts.push(`<button class="btn small" data-sug="all">Alle seizoenen</button>`);
-  parts.push(`<button class="btn small ghost" data-sug="show">Bekijk serie</button>`);
-  parts.push(`<button class="btn small ghost" data-sug="no">Nee</button>`);
-  const extra = s.other_seasons.length ? ` Er zijn ook spots voor ${esc(s.other_seasons.join(", "))}.` : "";
-  const t = toast(`<b>${esc(s.name)}</b>: ook de rest van ${esc(s.season_label)} downloaden?${extra}<div class="actions">${parts.join("")}</div>`, "suggest", 20000);
-  t.addEventListener("click", async (e) => {
+  const what = s.season_kind === "pakket" ? t("seizoenpakket") : t("{n} afl.", { n: s.season_count });
+  if (s.season_count) parts.push(`<button class="btn small primary" data-sug="season">${esc(t("Rest van {season} ({what})", { season: s.season_label, what }))}</button>`);
+  if (s.other_seasons.length) parts.push(`<button class="btn small" data-sug="all">${esc(t("Alle seizoenen"))}</button>`);
+  parts.push(`<button class="btn small ghost" data-sug="show">${esc(t("Bekijk serie"))}</button>`);
+  parts.push(`<button class="btn small ghost" data-sug="no">${esc(t("Nee"))}</button>`);
+  const extra = s.other_seasons.length ? " " + esc(t("Er zijn ook spots voor {list}.", { list: s.other_seasons.join(", ") })) : "";
+  const box = toast(`<b>${esc(s.name)}</b>: ${esc(t("ook de rest van {season} downloaden?", { season: s.season_label }))}${extra}<div class="actions">${parts.join("")}</div>`, "suggest", 20000);
+  box.addEventListener("click", async (e) => {
     const a = e.target.dataset.sug;
     if (!a) return;
-    t.remove();
+    box.remove();
     if (a === "season") await sendSeason(s.namekey, s.season);
     if (a === "all") await sendSeason(s.namekey, null);
     if (a === "show") openShow(s.namekey);
@@ -239,12 +277,12 @@ function suggest(s) {
 }
 
 async function sendSeason(namekey, season) {
-  const t = toast(season == null ? "Alle seizoenen versturen…" : `Seizoen ${season} versturen…`, "", 0);
+  const note = toast(esc(season == null ? t("Alle seizoenen versturen…") : t("Seizoen {n} versturen…", { n: season })), "", 0);
   try {
     const res = await api("/api/send/season", { method: "POST", body: { namekey, season } });
-    t.remove();
+    note.remove();
     afterSend(res);
-  } catch (err) { t.remove(); toastError(err); }
+  } catch (err) { note.remove(); toastError(err); }
   refreshCurrent();
 }
 
@@ -255,17 +293,17 @@ function findSpot(mid) {
 }
 
 function detailHead(s, image) {
-  const img = image ? `<a class="d-img" href="${esc(image)}" target="_blank" rel="noopener noreferrer" title="Afbeelding groot openen">
+  const img = image ? `<a class="d-img" href="${esc(image)}" target="_blank" rel="noopener noreferrer" title="${esc(t("Afbeelding groot openen"))}">
       <img src="${esc(image)}" alt="" referrerpolicy="no-referrer" onload="this.parentNode.classList.add('loaded')"
         onerror="this.closest('.d-top').classList.add('noimg')"></a>` : "";
   return `<h3>${esc(s.title)}</h3><div>${badges(s)}</div>
     <div class="d-top ${image ? "" : "noimg"}">${img}<div>
-      <div class="kv"><div>Afzender</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="Al zijn spots verbergen">🚫 Blokkeren</button>` : ""}</div><div>Genre</div><div>${esc(s.genre) || "-"}</div>
-      <div>Grootte</div><div>${fmtSize(s.size) || "-"}</div><div>Geplaatst</div><div>${fmtFull(s.stamp)}</div>
-      ${s.tag ? `<div>Tag</div><div>${esc(s.tag)}</div>` : ""}</div>
-      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ Naar SABnzbd</button>
-      <a class="btn ghost" href="/api/nzb/${encodeURIComponent(s.messageid)}">NZB downloaden</a>
-      ${s.kind === "serie" ? `<button class="btn ghost" data-show-d="${esc(s.messageid)}">Hele serie</button>` : ""}</p>
+      <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div><div>${esc(t("Genre"))}</div><div>${esc(tGenre(s.genre)) || "-"}</div>
+      <div>${esc(t("Grootte"))}</div><div>${fmtSize(s.size) || "-"}</div><div>${esc(t("Geplaatst"))}</div><div>${fmtFull(s.stamp)}</div>
+      ${s.tag ? `<div>${esc(t("Tag"))}</div><div>${esc(s.tag)}</div>` : ""}</div>
+      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ ${esc(t("Naar SABnzbd"))}</button>
+      <a class="btn ghost" href="/api/nzb/${encodeURIComponent(s.messageid)}">${esc(t("NZB downloaden"))}</a>
+      ${s.kind === "serie" ? `<button class="btn ghost" data-show-d="${esc(s.messageid)}">${esc(t("Hele serie"))}</button>` : ""}</p>
     </div></div>`;
 }
 
@@ -274,19 +312,21 @@ function commentsHtml(info, { busy = false, error = "" } = {}) {
   const list = info?.comments || [];
   const fetched = !!info?.fetched_at;
   const canFetch = !info || !info.complete || info.pending > 0;
-  const btn = canFetch ? `<button class="btn small" data-fetch-cmts ${busy ? "disabled" : ""}>${busy ? "Bezig met ophalen…" : fetched ? "Opnieuw ophalen" : "Reacties ophalen"}</button>` : "";
-  const when = fetched && !busy ? `<span class="muted small">opgehaald ${esc(fmtAge(info.fetched_at))}</span>` : "";
+  const btn = canFetch ? `<button class="btn small" data-fetch-cmts ${busy ? "disabled" : ""}>${esc(busy ? t("Bezig met ophalen…") : fetched ? t("Opnieuw ophalen") : t("Reacties ophalen"))}</button>` : "";
+  const when = fetched && !busy ? `<span class="muted small">${esc(t("opgehaald {when}", { when: fmtAge(info.fetched_at) }))}</span>` : "";
   let body = list.map((c) => `<div class="cmt">
-      <div class="cmt-h"><b>${esc(c.poster || "Onbekend")}</b> <span class="muted">${fmtAge(c.stamp)}</span>
-        ${c.rating ? `<span class="rate" title="Waardering ${c.rating} van 10">★ ${c.rating}</span>` : ""}</div>
-      ${c.body ? `<div class="cmt-b">${esc(c.body)}</div>` : '<div class="cmt-b muted">(lege reactie)</div>'}
+      <div class="cmt-h"><b>${esc(c.poster || t("Onbekend"))}</b> <span class="muted">${fmtAge(c.stamp)}</span>
+        ${c.rating ? `<span class="rate" title="${esc(t("Waardering {n} van 10", { n: c.rating }))}">★ ${c.rating}</span>` : ""}</div>
+      ${c.body ? `<div class="cmt-b">${esc(c.body)}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
     </div>`).join("");
-  if (busy) body = '<p class="muted">Reacties zoeken op de server…</p>' + body;
-  else if (!list.length) body = !info ? '<p class="muted">Laden…</p>'
-    : fetched ? '<p class="muted">Geen reacties gevonden.</p>'
-    : `<p class="muted">${info.pending ? `${info.pending} reactie${info.pending === 1 ? "" : "s"} bekend, klik op Reacties ophalen om ze te lezen.` : "Nog niet opgehaald."}</p>`;
+  const muted = (text) => `<p class="muted">${esc(text)}</p>`;
+  if (busy) body = muted(t("Reacties zoeken op de server…")) + body;
+  else if (!list.length) body = !info ? muted(t("Laden…"))
+    : fetched ? muted(t("Geen reacties gevonden."))
+    : muted(info.pending ? t(info.pending === 1 ? "{n} reactie bekend, klik op Reacties ophalen om ze te lezen." : "{n} reacties bekend, klik op Reacties ophalen om ze te lezen.", { n: info.pending })
+      : t("Nog niet opgehaald."));
   if (error) body += `<p class="err-text">${esc(error)}</p>`;
-  return `<div class="cmts-head"><h4>Reacties${list.length ? ` <span class="muted">(${list.length})</span>` : ""}</h4>${btn}${when}</div>${body}`;
+  return `<div class="cmts-head"><h4>${esc(t("Reacties"))}${list.length ? ` <span class="muted">(${list.length})</span>` : ""}</h4>${btn}${when}</div>${body}`;
 }
 
 function setCommentCount(mid, n) {
@@ -313,7 +353,7 @@ async function openDetail(mid, { toComments = false } = {}) {
   const s = findSpot(mid);
   $("#drawer").classList.remove("hidden");
   $("#drawer-body").innerHTML = `<div id="d-head">${s ? detailHead(s, null) : ""}</div>
-    <div id="d-desc"><p class="muted">Beschrijving laden…</p></div>
+    <div id="d-desc"><p class="muted">${esc(t("Beschrijving laden…"))}</p></div>
     <section id="d-cmts" class="cmts">${commentsHtml(null)}</section>`;
   $("#drawer").scrollTop = 0;
   const comments = api("/api/comments/" + encodeURIComponent(mid)).catch((err) => err);
@@ -321,7 +361,7 @@ async function openDetail(mid, { toComments = false } = {}) {
     const d = await api("/api/spot/" + encodeURIComponent(mid));
     if (seq !== detailSeq) return;
     $("#d-head").innerHTML = detailHead(d, safeUrl(d.image));
-    $("#d-desc").innerHTML = (d.description ? `<pre>${esc(d.description)}</pre>` : `<p class="muted">${esc(d.description_error || "Geen beschrijving")}</p>`)
+    $("#d-desc").innerHTML = (d.description ? `<pre>${esc(d.description)}</pre>` : `<p class="muted">${esc(d.description_error || t("Geen beschrijving"))}</p>`)
       + (safeUrl(d.website) ? `<p><a href="${esc(d.website)}" target="_blank" rel="noopener noreferrer">${esc(d.website)}</a></p>` : "");
   } catch (err) {
     if (seq === detailSeq) $("#d-desc").innerHTML = `<p class="muted">${esc(err.message)}</p>`;
@@ -345,13 +385,16 @@ async function blockPoster(name) {
   try { r = await api("/api/blocked", { method: "POST", body: { name } }); } catch (err) { return toastError(err); }
   const low = name.toLowerCase();  // geselecteerde spots van deze afzender zijn straks niet meer te zien
   for (const g of state.groups) for (const v of g.variants) if ((v.poster || "").toLowerCase() === low) state.selected.delete(v.messageid);
-  const t = toast(`🚫 <b>${esc(name)}</b> geblokkeerd${r.hidden ? `, ${fmtNum(r.hidden)} spot${r.hidden === 1 ? "" : "s"} verborgen` : ""}.
-    <div class="actions"><button class="btn small" data-undo>Ongedaan maken</button></div>`, "ok", 10000);
-  $("[data-undo]", t).onclick = async () => {
-    t.remove();
+  const who = `<b>${esc(name)}</b>`;  // in de vertaling staat {name} op de plek van de naam
+  const msg = !r.hidden ? t("{name} geblokkeerd.", { name: who })
+    : t(r.hidden === 1 ? "{name} geblokkeerd, {n} spot verborgen." : "{name} geblokkeerd, {n} spots verborgen.", { name: who, n: fmtNum(r.hidden) });
+  const note = toast(`🚫 ${msg}
+    <div class="actions"><button class="btn small" data-undo>${esc(t("Ongedaan maken"))}</button></div>`, "ok", 10000);
+  $("[data-undo]", note).onclick = async () => {
+    note.remove();
     try {
       await api("/api/unblock", { method: "POST", body: { name } });
-      toast(`<b>${esc(name)}</b> is weer zichtbaar`, "ok");
+      toast(t("{name} is weer zichtbaar", { name: who }), "ok");
     } catch (err) { toastError(err); }
     afterBlockChange();
   };
@@ -366,12 +409,13 @@ async function loadBlocked() {
   const box = $("#blocked-list");
   try {
     const d = await api("/api/blocked");
-    box.innerHTML = d.items.map((b) => `<div class="blocked-item"><span>🚫 <b>${esc(b.name)}</b><span class="muted">${fmtNum(b.spots)} spot${b.spots === 1 ? "" : "s"}</span></span>
-        <button type="button" class="btn small ghost" data-unblock="${esc(b.name)}">Verwijderen</button></div>`).join("")
-      || '<p class="hint">Nog niemand geblokkeerd.</p>';
+    box.innerHTML = d.items.map((b) => `<div class="blocked-item"><span>🚫 <b>${esc(b.name)}</b><span class="muted">${esc(t(b.spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(b.spots) }))}</span></span>
+        <button type="button" class="btn small ghost" data-unblock="${esc(b.name)}">${esc(t("Verwijderen"))}</button></div>`).join("")
+      || `<p class="hint">${esc(t("Nog niemand geblokkeerd."))}</p>`;
     const h = d.hidden;
-    $("#hidden-info").textContent = h.total
-      ? `Nu verborgen: ${fmtNum(h.total)} spots${h.new ? `, waarvan ${fmtNum(h.new)} van nieuwe afzenders` : ""}.` : "";
+    $("#hidden-info").textContent = !h.total ? ""
+      : h.new ? t("Nu verborgen: {n} spots, waarvan {new} van nieuwe afzenders.", { n: fmtNum(h.total), new: fmtNum(h.new) })
+      : t("Nu verborgen: {n} spots.", { n: fmtNum(h.total) });
   } catch (err) { box.innerHTML = `<p class="err-text">${esc(err.message)}</p>`; }
 }
 $("#blocked-list").addEventListener("click", async (e) => {
@@ -402,9 +446,9 @@ function renderShows() {
   const list = state.shows;
   $("#shows").innerHTML = list.map((s) => `<div class="show-item ${state.show?.namekey === s.namekey ? "on" : ""} ${s.new ? "new" : ""}" data-key="${esc(s.namekey)}">
       <div class="sn">${esc(s.name)}</div>
-      <div class="ss">${s.seasons.map((x) => `${x.label} (${x.episodes})`).join(" · ")}${s.packs.length ? (s.seasons.length ? " · " : "") + "pakket " + esc(s.packs.join(", ")) : ""}</div>
-      <div class="ss">${fmtAge(s.latest)}${s.downloaded ? ` · ${s.downloaded} verstuurd` : ""}</div></div>`).join("")
-    || '<div class="empty">Geen series gevonden.</div>';
+      <div class="ss">${s.seasons.map((x) => `${x.label} (${x.episodes})`).join(" · ")}${s.packs.length ? (s.seasons.length ? " · " : "") + esc(t("pakket {list}", { list: s.packs.map((p) => (p === "Compleet" ? t("Compleet") : p)).join(", ") })) : ""}</div>
+      <div class="ss">${fmtAge(s.latest)}${s.downloaded ? " · " + esc(t("{n} verstuurd", { n: s.downloaded })) : ""}</div></div>`).join("")
+    || `<div class="empty">${esc(t("Geen series gevonden."))}</div>`;
 }
 $("#shows").addEventListener("click", (e) => { const it = e.target.closest(".show-item"); if (it) openShow(it.dataset.key); });
 let sqTimer;
@@ -419,7 +463,7 @@ async function openShow(namekey) {
   setView("series");
   if (!state.shows.length) loadShows().catch(() => {});
   const box = $("#show-detail");
-  box.innerHTML = '<div class="empty">Laden…</div>';
+  box.innerHTML = `<div class="empty">${esc(t("Laden…"))}</div>`;
   try {
     const show = await api("/api/series/" + encodeURIComponent(namekey));
     state.show = show;
@@ -432,15 +476,15 @@ function renderShow() {
   const s = state.show;
   const box = $("#show-detail");
   const seasonsLabel = s.season_numbers.length > 1
-    ? `S${String(s.season_numbers[0]).padStart(2, "0")} t/m S${String(s.season_numbers.at(-1)).padStart(2, "0")}` : "";
+    ? t("{from} t/m {to}", { from: "S" + String(s.season_numbers[0]).padStart(2, "0"), to: "S" + String(s.season_numbers.at(-1)).padStart(2, "0") }) : "";
   state.newAfter = s.new_after;
   const multi = s.multi_packs.length
-    ? `<div class="packline">Pakketten: ${s.multi_packs.slice(0, 3).map((p) => `${badges(p)} <span class="muted">${esc(p.title)}</span> <button class="btn small" data-send-one="${esc(p.messageid)}">⬇</button>`).join("<br>")}</div>` : "";
+    ? `<div class="packline">${esc(t("Pakketten:"))} ${s.multi_packs.slice(0, 3).map((p) => `${badges(p)} <span class="muted">${esc(p.title)}</span> <button class="btn small" data-send-one="${esc(p.messageid)}">⬇</button>`).join("<br>")}</div>` : "";
   box.innerHTML = `<h2>${esc(s.name)}</h2>
-    <div class="muted">${s.seasons.length} seizoen${s.seasons.length === 1 ? "" : "en"} gevonden · laatste spot ${fmtAge(s.latest)}</div>
+    <div class="muted">${esc(t(s.seasons.length === 1 ? "{n} seizoen gevonden" : "{n} seizoenen gevonden", { n: s.seasons.length }))} · ${esc(t("laatste spot {when}", { when: fmtAge(s.latest) }))}</div>
     <div class="show-actions">
-      ${s.seasons.length + s.multi_packs.length > 0 ? `<button class="btn primary" data-all>⬇ Alles naar SABnzbd${seasonsLabel ? " (" + seasonsLabel + ")" : ""} · ${s.all_plan.length} NZB${s.all_plan.length === 1 ? "" : "'s"}</button>` : ""}
-      <span class="muted">Kiest per aflevering de versie die het best bij je voorkeuren past, of een seizoenpakket als dat er is.</span>
+      ${s.seasons.length + s.multi_packs.length > 0 ? `<button class="btn primary" data-all>⬇ ${esc(t("Alles naar SABnzbd"))}${seasonsLabel ? " (" + esc(seasonsLabel) + ")" : ""} · ${esc(t(s.all_plan.length === 1 ? "{n} NZB" : "{n} NZB's", { n: s.all_plan.length }))}</button>` : ""}
+      <span class="muted">${esc(t("Kiest per aflevering de versie die het best bij je voorkeuren past, of een seizoenpakket als dat er is."))}</span>
     </div>
     ${multi}
     ${s.seasons.map(seasonHtml).join("")}`;
@@ -451,17 +495,18 @@ function seasonHtml(se) {
   const chips = [];
   for (let n = 1; n <= max; n++) {
     const e = se.episodes.find((x) => x.episode === n);
-    if (!e) chips.push(`<span class="ep missing" title="Niet gevonden">E${String(n).padStart(2, "0")}</span>`);
-    else chips.push(`<span class="ep ${e.downloaded ? "done" : ""} ${e.best.resolution === 2160 ? "k4" : ""} ${e.variants.some(isNew) ? "new" : ""}" data-ep="${se.season}:${n}" title="${esc(e.best.title)} (${e.variants.length} versie${e.variants.length > 1 ? "s" : ""})">E${String(n).padStart(2, "0")}</span>`);
+    if (!e) chips.push(`<span class="ep missing" title="${esc(t("Niet gevonden"))}">E${String(n).padStart(2, "0")}</span>`);
+    else chips.push(`<span class="ep ${e.downloaded ? "done" : ""} ${e.best.resolution === 2160 ? "k4" : ""} ${e.variants.some(isNew) ? "new" : ""}" data-ep="${se.season}:${n}" title="${esc(e.best.title)} (${esc(t(e.variants.length > 1 ? "{n} versies" : "{n} versie", { n: e.variants.length }))})">E${String(n).padStart(2, "0")}</span>`);
   }
   const plan = se.plan_kind === "pakket"
-    ? `Seizoenpakket: ${badges(se.packs[0], { withEp: false })}`
-    : `${se.plan.length} aflevering${se.plan.length === 1 ? "" : "en"}, beste versie per aflevering` + (se.missing.length ? ` · ontbreekt: ${se.missing.map((m) => "E" + String(m).padStart(2, "0")).join(", ")}` : "");
+    ? `${esc(t("Seizoenpakket:"))} ${badges(se.packs[0], { withEp: false })}`
+    : esc(t(se.plan.length === 1 ? "{n} aflevering, beste versie per aflevering" : "{n} afleveringen, beste versie per aflevering", { n: se.plan.length }))
+      + (se.missing.length ? " · " + esc(t("ontbreekt: {list}", { list: se.missing.map((m) => "E" + String(m).padStart(2, "0")).join(", ") })) : "");
   return `<div class="season" data-season="${se.season}">
-    <div class="season-head"><h3>${esc(se.label)}</h3>${se.downloaded ? '<span class="badge done">✓ verstuurd</span>' : ""}
+    <div class="season-head"><h3>${esc(se.label)}</h3>${se.downloaded ? `<span class="badge done">${esc(t("✓ verstuurd"))}</span>` : ""}
       <span class="plan">${plan}</span>
-      <button class="btn small" data-toggle-season="${se.season}">Details</button>
-      <button class="btn small primary" data-season-send="${se.season}">⬇ Seizoen naar SAB</button></div>
+      <button class="btn small" data-toggle-season="${se.season}">${esc(t("Details"))}</button>
+      <button class="btn small primary" data-season-send="${se.season}">⬇ ${esc(t("Seizoen naar SAB"))}</button></div>
     <div class="eps">${chips.join("")}</div>
     <div class="season-table hidden"></div>
   </div>`;
@@ -469,7 +514,7 @@ function seasonHtml(se) {
 
 function seasonTable(se) {
   const rows = [];
-  for (const p of se.packs) rows.push(epRow(p, "Pakket"));
+  for (const p of se.packs) rows.push(epRow(p, t("Pakket")));
   for (const e of se.episodes) e.variants.forEach((v, i) => rows.push(epRow(v, i === 0 ? `E${String(e.episode).padStart(2, "0")}` : "", i > 0)));
   return `<table class="spots"><tbody>${rows.join("")}</tbody></table>`;
 }
@@ -501,7 +546,7 @@ $("#show-detail").addEventListener("click", (e) => {
 async function loadHistory() {
   const data = await api("/api/history");
   $("#history").innerHTML = data.items.map((h) => `<tr><td>${esc(h.title)}</td><td class="c-age">${fmtAge(h.sent_at)}</td></tr>`).join("")
-    || '<tr><td class="empty">Nog niets verstuurd.</td></tr>';
+    || `<tr><td class="empty">${esc(t("Nog niets verstuurd."))}</td></tr>`;
 }
 
 // ---------- Navigatie ----------
@@ -526,12 +571,12 @@ function renderCats() {
   if (!st) return;
   const item = (key, label, n, nn = 0, view = "list") => `<a href="#" data-cat="${key}" data-view="${view}"
       class="${state.view === view && (view !== "list" || state.category === key) ? "on" : ""} ${nn ? "has-new" : ""}">
-    <span class="lbl">${label}</span><span class="n">${nn ? `<b class="nn" title="${fmtNum(nn)} nieuw">+${fmtNum(nn)}</b>` : ""}${n === "" ? "" : fmtNum(n)}</span></a>`;
+    <span class="lbl">${esc(label)}</span><span class="n">${nn ? `<b class="nn" title="${esc(t("{n} nieuw", { n: fmtNum(nn) }))}">+${fmtNum(nn)}</b>` : ""}${n === "" ? "" : fmtNum(n)}</span></a>`;
   const sum = (obj) => Object.entries(obj || {}).reduce((a, [k, n]) => a + (notInAll(k) ? 0 : n), 0);
   const nc = st.new_counts || {};
-  $("#cats").innerHTML = item("", "Alles", sum(st.counts), sum(nc))
-    + Object.entries(st.labels).filter(([k]) => !hiddenCat(k)).map(([k, l]) => item(k, l, st.counts[k], nc[k])).join("")
-    + "<hr>" + item("", "Series per seizoen", "", 0, "series") + item("", "Verstuurd", "", 0, "history");
+  $("#cats").innerHTML = item("", t("Alles"), sum(st.counts), sum(nc))
+    + Object.entries(st.labels).filter(([k]) => !hiddenCat(k)).map(([k, l]) => item(k, t(l), st.counts[k], nc[k])).join("")
+    + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history");
 }
 $("#cats").addEventListener("click", (e) => {
   const a = e.target.closest("a");
@@ -599,8 +644,8 @@ async function loadStatus() {
   document.title = fresh ? `(${fresh > 999 ? "999+" : fresh}) Spotvervanger` : "Spotvervanger";
   $("#new-total").textContent = fresh ? `(${fmtNum(fresh)})` : "";
   renderCats();
-  $("#side-total").innerHTML = `${fmtNum(st.total)} spots in database`
-    + (st.hidden ? ` · <a href="#" data-open-settings title="Geblokkeerde en nieuwe afzenders, zie Instellingen">${fmtNum(st.hidden)} verborgen</a>` : "");
+  $("#side-total").innerHTML = esc(t("{n} spots in database", { n: fmtNum(st.total) }))
+    + (st.hidden ? ` · <a href="#" data-open-settings title="${esc(t("Geblokkeerde en nieuwe afzenders, zie Instellingen"))}">${esc(t("{n} verborgen", { n: fmtNum(st.hidden) }))}</a>` : "");
   const bar = $("#syncbar");
   const sy = st.sync;
   if (sy.running || sy.error) {
@@ -609,7 +654,7 @@ async function loadStatus() {
     bar.textContent = sy.message;
   } else bar.classList.add("hidden");
   $("#btn-sync").disabled = sy.running;
-  $("#btn-sync").textContent = sy.running ? "Bezig…" : "Vernieuwen";
+  $("#btn-sync").textContent = sy.running ? t("Bezig…") : t("Vernieuwen");
   if (wasRunning && !sy.running) {
     toast(esc(sy.message), sy.error ? "err" : "ok");
     if (state.view === "list") loadList().catch(() => {});
@@ -624,7 +669,7 @@ async function loadQueue() {
   try {
     const q = await api("/api/queue");
     $("#queue").innerHTML = q.ok
-      ? (q.slots.length ? `SAB: <b>${q.slots.length}</b> in wachtrij · ${esc(q.speed || "0")}B/s · ${esc(q.timeleft)}` : "SAB: wachtrij leeg")
+      ? (q.slots.length ? `SAB: ${t("{n} in wachtrij", { n: `<b>${q.slots.length}</b>` })} · ${esc(q.speed || "0")}B/s · ${esc(q.timeleft)}` : "SAB: " + esc(t("wachtrij leeg")))
       : "";
   } catch { /* stil */ }
 }
@@ -638,6 +683,7 @@ async function openSettings() {
     if (el.type === "checkbox") el.checked = !!s[el.name];
     else el.value = s[el.name];
   }
+  f.elements.language.value = L.choice || "";
   syncEroticBoxes();
   $("#purge-res").textContent = "";
   $("#block-name").value = "";
@@ -652,38 +698,39 @@ function syncEroticBoxes() {
 }
 $("#settings-form").elements.hide_erotiek_all.addEventListener("change", syncEroticBoxes);
 
-const PURGE_LABEL = "Opgeslagen reacties wissen";
+const purgeLabel = () => t("Opgeslagen reacties wissen");
 $("#purge-cmts").onclick = async (e) => {
   const b = e.currentTarget, out = $("#purge-res");
   if (!b.dataset.sure) {  // eerst bevestigen
     b.dataset.sure = "1";
-    b.textContent = "Zeker weten? Klik nogmaals";
+    b.textContent = t("Zeker weten? Klik nogmaals");
     b.classList.add("danger");
-    setTimeout(() => { if (b.dataset.sure) { delete b.dataset.sure; b.textContent = PURGE_LABEL; b.classList.remove("danger"); } }, 5000);
+    setTimeout(() => { if (b.dataset.sure) { delete b.dataset.sure; b.textContent = purgeLabel(); b.classList.remove("danger"); } }, 5000);
     return;
   }
   delete b.dataset.sure;
   b.classList.remove("danger");
   b.disabled = true;
-  b.textContent = "Bezig met wissen…";
+  b.textContent = t("Bezig met wissen…");
   out.textContent = "";
   try {
     const r = await api("/api/purge/comments", { method: "POST" });
-    out.textContent = r.deleted ? `${fmtNum(r.deleted)} reacties gewist` : "Er waren geen reacties opgeslagen";
+    out.textContent = r.deleted ? t("{n} reacties gewist", { n: fmtNum(r.deleted) }) : t("Er waren geen reacties opgeslagen");
     for (const g of state.groups) for (const v of g.variants) v.comments = 0;
     if (state.view === "list") renderRows();
   } catch (err) { out.textContent = "✗ " + err.message; }
   b.disabled = false;
-  b.textContent = PURGE_LABEL;
+  b.textContent = purgeLabel();
 };
 $("#settings-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("#settings-form .modal-actions button");  // kan even duren als 'nieuwe afzenders verbergen' omgaat
   btn.disabled = true;
-  btn.textContent = "Opslaan…";
-  try { await saveSettings(); } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = "Opslaan"; }
+  btn.textContent = t("Opslaan…");
+  try { await saveSettings(); } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = t("Opslaan"); }
+  if (($("#settings-form").elements.language.value || "") !== (L.choice || "")) return location.reload();  // andere taal
   $("#settings").classList.add("hidden");
-  toast("Instellingen opgeslagen", "ok");
+  toast(esc(t("Instellingen opgeslagen")), "ok");
   refreshCurrent();
 });
 async function saveSettings() {
@@ -697,19 +744,22 @@ async function saveSettings() {
 for (const which of ["sab", "nntp"]) {
   $("#test-" + which).onclick = async () => {
     const out = $(`#test-${which}-res`);
-    out.textContent = "Testen…";
+    out.textContent = t("Testen…");
     await saveSettings();
     const r = await api("/api/test/" + which);
-    out.textContent = r.ok ? (r.message || `OK, SABnzbd ${r.version}${r.categories ? " · categorieën: " + r.categories.join(", ") : ""}`) : "✗ " + r.error;
+    out.textContent = r.ok ? (r.message || t("OK, SABnzbd {version}", { version: r.version }) + (r.categories ? " · " + t("categorieën: {list}", { list: r.categories.join(", ") }) : ""))
+      : "✗ " + r.error;
   };
 }
 
 // ---------- Start ----------
 (async function init() {
+  await loadLanguage();
+  document.body.classList.remove("i18n-wait");
   await loadStatus();
   await loadList().catch(toastError);
   if (!state.status.configured.nntp || !state.status.configured.sab) {
-    toast('Welkom! Vul eerst je Usenet- en SABnzbd-gegevens in. <a href="#" data-open-settings>Instellingen openen</a>', "", 15000);
+    toast(esc(t("Welkom! Vul eerst je Usenet- en SABnzbd-gegevens in.")) + ` <a href="#" data-open-settings>${esc(t("Instellingen openen"))}</a>`, "", 15000);
   }
   loadQueue();
   setInterval(() => loadStatus().catch(() => {}), 3000);
