@@ -67,12 +67,15 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   op die ene spot (met waardering). Daarna staan ze bewaard en zie je op de regel 💬 met het aantal.
   Bij een spot die nog geen maand oud is kun je later op *Opnieuw ophalen* klikken voor nieuwe reacties.
   Bij Instellingen wist *Opgeslagen reacties wissen* ze allemaal. Smileys uit Spotnet, zoals `[img=klappen]`,
-  zie je als emoji.
+  zie je als emoji, en citaten (ook een citaat in een citaat) als citaat.
 - **Zelf reageren**: onder de reacties van een geopende spot typ je je reactie en je naam, en klik je op
   *Plaatsen* (of Ctrl+Enter). Je reactie staat dan net als een reactie uit Spotnet in de nieuwsgroep, en is
-  in Spotnet, Spotweb en Spotvervanger te lezen. Let op: een reactie is openbaar en kan niet meer worden
-  verwijderd. Je reacties worden ondertekend met een eigen sleutel, die de app de eerste keer maakt en in
-  `data/spots.db` bewaart; neem je de map `data` mee naar een nieuwe versie, dan blijf je dezelfde schrijver.
+  in Spotnet, Spotweb en Spotvervanger te lezen. Met *Beantwoorden* en *Citeren* bij een reactie zet je
+  `@naam: ` of het citaat in je reactie, op dezelfde manier als Spotnet Modern (`[quote="naam"]…[/quote]`,
+  met `[br]` voor een nieuwe regel). Een reactie is hooguit 900 tekens. Let op: een reactie is openbaar en kan
+  niet meer worden verwijderd. Je reacties worden ondertekend met een eigen sleutel, die de app de eerste keer
+  maakt en in `data/spots.db` bewaart; neem je de map `data` mee naar een nieuwe versie, dan blijf je dezelfde
+  schrijver.
   Bij Eweka gaat plaatsen via `post.eweka.nl`; dat regelt de app zelf. Heeft een andere provider daar een aparte
   server voor, vul die dan in bij Instellingen onder *Reacties*.
 - **Erotiek**: standaard niet onder *Alles*, alleen onder de categorie Erotiek. Bij Instellingen kun je erotiek

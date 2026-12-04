@@ -689,6 +689,12 @@ def test_comment_name(name, ok):
             spotnet.clean_name(name)
 
 
+def test_comment_max_same_in_app():
+    """De teller in de app en de controle op de server gebruiken hetzelfde maximum."""
+    js = (ROOT / "spotapp/static/app.js").read_text(encoding="utf-8")
+    assert re.search(r"const COMMENT_MAX = (\d+);", js).group(1) == str(spotnet.COMMENT_MAX) == "900"
+
+
 def test_post_comment(env3):
     client, svc, db, srv = env3
     svc.sync()
@@ -736,8 +742,9 @@ def test_post_comment_refused(env3):
     post = lambda **kw: client.post("/api/post-comment", json={"messageid": "w1@spot.net", "body": "Prima!", "name": "R", **kw})
     assert post(name="").status_code == 400
     assert post(body=" x ").status_code == 400
-    r = post(body="x" * 5001)
-    assert r.status_code == 400 and "5000" in r.json()["detail"]
+    r = post(body="x" * 901)
+    assert r.status_code == 400 and "900" in r.json()["detail"]
+    assert len(spotnet.clean_comment("x" * 900)) == 900  # precies het maximum mag wel
     assert post(messageid="bestaat-niet@spot.net").status_code == 404
     srv.post_reply = b"440 posting not allowed"
     r = post()
