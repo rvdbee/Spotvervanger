@@ -19,8 +19,8 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
 
 ## Installing and starting (Windows)
 
-1. Under **Releases** (on the right of this page), download the latest `Spotvervanger-...-windows.zip`.
-   Unzip it into a folder of its own, for example `Documents\Spotvervanger`.
+1. Under **Releases** (on the right of this page), download the latest `Spotvervanger-...-windows.zip` and unzip
+   it, for example into `Documents`. You then get a folder `Spotvervanger-...` with `start.bat` in it.
 2. Double-click **`start.bat`**. Nothing needs to be installed: Python and the required packages are in the
    `python` folder. If you see *Windows protected your PC*, click *More info* and then *Run anyway*.
 3. Your browser opens `http://127.0.0.1:8765` (bookmark it; on Windows that is faster than `localhost`).
@@ -99,11 +99,18 @@ Fetching the comments on a spot takes a few samples and one search on the server
 
 ## Updating to a new version
 
-Close the black window of the running app, download the new zip under **Releases** and unzip it over your old
-folder (replace the files). Then start `start.bat` again. Your settings, history and spots in the `data` folder
-are kept; an older database is converted automatically at startup (the first time that can take ten to twenty
-seconds, and the black window then says *Updating the database*). If you use the source code with your own
-Python and it no longer starts afterwards, delete the `.venv` folder; `start.bat` creates it again.
+Your settings (including your Usenet and SABnzbd details), history and spots are in the `data` folder, next to
+`start.bat`. You take that folder with you to the new version, so there is nothing to set up again.
+
+1. Close the black window of the running app.
+2. Under **Releases**, download the new zip and unzip it. You get a new folder, for example `Spotvervanger-7.0`.
+3. Copy the `data` folder from your old folder into the new folder, next to `start.bat`. With the whole history
+   it is over 1 GB, so copying takes a moment.
+4. Double-click `start.bat` in the new folder. An older database is converted automatically at startup (the first
+   time that can take ten to twenty seconds, and the black window then says *Updating the database*).
+
+Once everything works, you can delete the old folder. If you use the source code with your own Python, `start.bat`
+in the new folder creates a new `.venv` by itself the first time (about a minute).
 
 ## Files
 
