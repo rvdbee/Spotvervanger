@@ -65,7 +65,8 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Afbeelding**: klik op een titel en je ziet de afbeelding en de beschrijving.
 - **Reacties op verzoek**: in een geopende spot klik je op *Reacties ophalen*; hij zoekt dan alleen de reacties
   op die ene spot (met waardering). Daarna staan ze bewaard en zie je op de regel 💬 met het aantal.
-  Bij een spot die nog geen maand oud is kun je later op *Opnieuw ophalen* klikken voor nieuwe reacties.
+  Later kun je op *Opnieuw ophalen* klikken voor nieuwe reacties. De app zoekt in de eerste maand na de spot,
+  en bij een oudere spot ook in de laatste 30 dagen, zodat een nieuwe reactie (zoals je eigen) erbij komt.
   Bij Instellingen wist *Opgeslagen reacties wissen* ze allemaal. Smileys uit Spotnet, zoals `[img=klappen]`,
   zie je als emoji, en citaten (ook een citaat in een citaat) als citaat.
 - **Zelf reageren**: onder de reacties van een geopende spot typ je je reactie en je naam, en klik je op

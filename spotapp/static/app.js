@@ -329,8 +329,7 @@ function bbcode(html) {
 function commentsHtml(info, { busy = false, error = "" } = {}) {
   const list = info?.comments || [];
   const fetched = !!info?.fetched_at;
-  const canFetch = !info || !info.complete || info.pending > 0;
-  const btn = canFetch ? `<button class="btn small" data-fetch-cmts ${busy ? "disabled" : ""}>${esc(busy ? t("Bezig met ophalen…") : fetched ? t("Opnieuw ophalen") : t("Reacties ophalen"))}</button>` : "";
+  const btn = `<button class="btn small" data-fetch-cmts ${busy ? "disabled" : ""}>${esc(busy ? t("Bezig met ophalen…") : fetched ? t("Opnieuw ophalen") : t("Reacties ophalen"))}</button>`;
   const when = fetched && !busy ? `<span class="muted small">${esc(t("opgehaald {when}", { when: fmtAge(info.fetched_at) }))}</span>` : "";
   let body = list.map((c, i) => `<div class="cmt">
       <div class="cmt-h"><b>${esc(c.poster || t("Onbekend"))}</b> <span class="muted">${fmtAge(c.stamp)}</span>

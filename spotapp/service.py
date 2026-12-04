@@ -444,7 +444,9 @@ class SpotService:
     def fetch_comments(self, messageid: str) -> dict:
         """Zoekt de reacties op één spot op de server en bewaart ze. Reacties staan in free.usenet en
         verwijzen (References) naar de spot. We zoeken van een dag voor tot COMMENT_DAYS dagen na de
-        spot; een volgende keer alleen verder vanaf waar de vorige keer ophield."""
+        spot. Bij een oudere spot ook de laatste COMMENT_DAYS dagen, voor een nieuwe reactie op een oude
+        spot (zoals je eigen); wat daartussen ligt slaan we over, zodat het snel blijft. Een volgende
+        keer alleen verder vanaf waar de vorige keer ophield."""
         spot = self.db.get_spot(messageid)
         if not spot:
             raise LookupError(N_("Spot niet gevonden"))
@@ -452,21 +454,33 @@ class SpotService:
         scan = self.db.comment_scan(sid)
         rows = self.db.comments_for(sid)
         legacy = {r["artnum"]: r["id"] for r in rows if r["body"] is None}
+        now = time.time()
         window_end = spot["stamp"] + COMMENT_DAYS * 86400
-        closed = window_end < time.time() - 3600  # daarna zoeken we niet meer
+        closed = window_end < now - 3600  # de eerste periode na de spot is voorbij
+        done = bool(scan and scan["done"])
 
         def work(c: NNTP):
             _, first, last = c.group(COMMENT_GROUP)
-            end = min(last, self._bracket(c, first, last, window_end)[1] - 1) if closed else last
-            if scan and scan["done"]:
-                start = end + 1
+            if done:
+                start = scan["upto"] + 1
             else:
                 start = self._bracket(c, first, last, spot["stamp"] - COMMENT_LEAD)[0]
                 if scan:
                     start = max(start, scan["upto"] + 1)
-            nums = self._find_refs(c, start, end, mid) if start <= end else []
+            ranges = []
+            if start <= last:
+                if not closed:
+                    ranges.append((start, last))
+                else:
+                    if not done:  # eerst de periode na de spot
+                        end = min(last, self._bracket(c, first, last, window_end)[1] - 1)
+                        ranges.append((start, end))
+                        start = max(start, end + 1)
+                    recent = self._bracket(c, first, last, now - COMMENT_DAYS * 86400)[0]
+                    ranges.append((max(start, recent), last))
+            nums = [n for a, b in ranges if a <= b for n in self._find_refs(c, a, b, mid)]
             want = sorted(set(nums) | set(legacy))
-            return end, list(zip(want, c.articles(want))) if want else []
+            return last, list(zip(want, c.articles(want))) if want else []
 
         end, arts = self.pool.run(work)
         found, gone = [], [r["id"] for r in rows if _dead(r)]

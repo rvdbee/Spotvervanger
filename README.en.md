@@ -66,7 +66,8 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **Image**: click a title to see the image and the description.
 - **Comments on request**: in an opened spot, click *Fetch comments*; it then looks up the comments on that one
   spot only (with ratings). After that they are saved and the row shows 💬 with the number.
-  For a spot less than a month old you can click *Fetch again* later for new comments.
+  Later you can click *Fetch again* for new comments. The app searches the first month after the spot and, for
+  an older spot, also the last 30 days, so a new comment (such as your own) shows up too.
   In Settings, *Delete saved comments* removes them all. Spotnet smileys, such as `[img=klappen]`, are shown as
   emoji, and quotes (also a quote within a quote) as quotes.
 - **Post comments**: below the comments of an opened spot, type your comment and your name and click *Post*
