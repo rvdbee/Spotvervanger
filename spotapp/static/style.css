@@ -132,6 +132,9 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .cmt-h { font-size: 13px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .cmt-b { margin-top: 3px; white-space: pre-wrap; word-break: break-word; }
 .cmt-q { margin: 2px 0 4px; padding: 3px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.cmt-act { margin-left: auto; display: flex; gap: 2px; }
+.cmt-act .icon-btn { font-size: 12px; cursor: pointer; }
+.cmt-left { margin-left: auto; }
 .rate { color: var(--warn); font-weight: 600; font-size: 12px; }
 /* Zelf reageren, onder de reacties */
 .cmt-post { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }

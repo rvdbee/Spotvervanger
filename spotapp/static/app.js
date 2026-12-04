@@ -312,9 +312,18 @@ function detailHead(s, image) {
 const SMILEYS = { cool: "😎", wink: "😉", klappen: "👏", vlag: "🇳🇱", respekt: "🙏", exactly: "👌", buigen: "🙇",
   smile: "🙂", biggrin: "😁", lol: "😂", sad: "🙁", cry: "😢", tong: "😛", thumbsup: "👍" };
 const smileys = (html) => html.replace(/\[img=(\w+)\]/g, (m, k) => (SMILEYS[k] ? `<span title="${m}">${SMILEYS[k]}</span>` : m));
-// [quote="naam"]...[/quote] als citaat. Werkt op al ontsnapte tekst (" is dan &quot;), dus er komt geen HTML van buiten mee.
-const quotes = (html) => html.replace(/\[quote(?:=&quot;(.*?)&quot;)?\]\n?([\s\S]*?)\n?\[\/quote\]\n?/g,
-  (m, who, text) => `<blockquote class="cmt-q">${who ? `<b>${who}</b>: ` : ""}${text}</blockquote>`);
+// Opmaak in reacties zoals Spotnet Modern: [quote="naam"]...[/quote] (ook een citaat in een citaat), [br] voor
+// een nieuwe regel en [b], [i], [u]. Werkt op al ontsnapte tekst (" is dan &quot;), dus er komt geen HTML van buiten mee.
+const QUOTE = /\[quote(?:=&quot;([^\]]*?)&quot;)?\]\n?((?:(?!\[quote[=\]])[\s\S])*?)\n?\[\/quote\]\n?/g;
+function bbcode(html) {
+  html = html.replace(/\[br\]/gi, "\n");
+  for (let depth = 0; depth < 10; depth++) {  // van binnen naar buiten
+    const next = html.replace(QUOTE, (m, who, text) => `<blockquote class="cmt-q">${who ? `<b>${who}</b>: ` : ""}${text}</blockquote>`);
+    if (next === html) break;
+    html = next;
+  }
+  return html.replace(/\[([biu])\]([\s\S]*?)\[\/\1\]/gi, (m, tag, text) => `<${tag.toLowerCase()}>${text}</${tag.toLowerCase()}>`);
+}
 
 // Reacties worden alleen op verzoek opgehaald (knop), daarna staan ze bewaard.
 function commentsHtml(info, { busy = false, error = "" } = {}) {
@@ -323,10 +332,11 @@ function commentsHtml(info, { busy = false, error = "" } = {}) {
   const canFetch = !info || !info.complete || info.pending > 0;
   const btn = canFetch ? `<button class="btn small" data-fetch-cmts ${busy ? "disabled" : ""}>${esc(busy ? t("Bezig met ophalen…") : fetched ? t("Opnieuw ophalen") : t("Reacties ophalen"))}</button>` : "";
   const when = fetched && !busy ? `<span class="muted small">${esc(t("opgehaald {when}", { when: fmtAge(info.fetched_at) }))}</span>` : "";
-  let body = list.map((c) => `<div class="cmt">
+  let body = list.map((c, i) => `<div class="cmt">
       <div class="cmt-h"><b>${esc(c.poster || t("Onbekend"))}</b> <span class="muted">${fmtAge(c.stamp)}</span>
-        ${c.rating ? `<span class="rate" title="${esc(t("Waardering {n} van 10", { n: c.rating }))}">★ ${c.rating}</span>` : ""}</div>
-      ${c.body ? `<div class="cmt-b">${quotes(smileys(esc(c.body)))}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
+        ${c.rating ? `<span class="rate" title="${esc(t("Waardering {n} van 10", { n: c.rating }))}">★ ${c.rating}</span>` : ""}
+        <span class="cmt-act"><button type="button" class="icon-btn" data-reply="${i}">↩ ${esc(t("Beantwoorden"))}</button><button type="button" class="icon-btn" data-quote="${i}">❝ ${esc(t("Citeren"))}</button></span></div>
+      ${c.body ? `<div class="cmt-b">${bbcode(smileys(esc(c.body)))}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
     </div>`).join("");
   const muted = (text) => `<p class="muted">${esc(text)}</p>`;
   if (busy) body = muted(t("Reacties zoeken op de server…")) + body;
@@ -357,14 +367,45 @@ async function fetchComments() {
 
 // Zelf reageren. Wat je typt blijft per spot bewaard, ook als je de spot sluit en later weer opent.
 const drafts = new Map();
+const COMMENT_MAX = 900;  // tekens, zoals Spotnet Modern; de server controleert het ook
 function postFormHtml(mid) {
-  return `<textarea name="body" rows="3" maxlength="5000" placeholder="${esc(t("Schrijf een reactie…"))}">${esc(drafts.get(mid) || "")}</textarea>
+  return `<textarea name="body" rows="3" maxlength="${COMMENT_MAX}" placeholder="${esc(t("Schrijf een reactie…"))}">${esc(drafts.get(mid) || "")}</textarea>
     <div class="cmt-post-row">
       <input name="name" maxlength="30" autocomplete="nickname" placeholder="${esc(t("Je naam"))}" title="${esc(t("Naam bij je reacties"))}" value="${esc(state.commentName || "")}">
       <button class="btn primary small" type="submit" title="Ctrl+Enter">${esc(t("Plaatsen"))}</button>
       <span class="muted small">${esc(t("Openbaar, en niet meer te verwijderen."))}</span>
+      <span class="muted small cmt-left" data-post-left></span>
     </div>
     <p class="err-text hidden" data-post-err></p>`;
+}
+
+// Hoeveel tekens er nog bij kunnen, zoals de teller in Spotnet Modern.
+function showLeft(form) {
+  const el = $("[data-post-left]", form);
+  if (!el) return;
+  const n = COMMENT_MAX - form.elements.body.value.length;
+  el.textContent = n >= 0 ? t(n === 1 ? "Nog {n} teken" : "Nog {n} tekens", { n })
+    : t(n === -1 ? "{n} teken te veel" : "{n} tekens te veel", { n: -n });
+  el.classList.toggle("err-text", n < 0);
+}
+
+// Beantwoorden en citeren zoals Spotnet Modern: "@naam: " en [quote="naam"]tekst[/quote], met [br] voor een
+// nieuwe regel binnen het citaat. Komt op de plek van de cursor, of achteraan als je nog niet in het vak hebt geklikt.
+function replyTo(index, quote) {
+  const c = state.detail.cmts?.comments?.[index];
+  const form = $("#d-post");
+  if (!c || !form) return;
+  const ta = form.elements.body;
+  const name = (c.poster || "").replace(/["[\]]/g, "").trim();
+  let text = quote ? `[quote${name ? `="${name}"` : ""}]${(c.body || "").replace(/\r?\n/g, "[br]")}[/quote]`
+    : name ? `@${name}: ` : "";
+  const start = ta.dataset.used ? ta.selectionStart : ta.value.length;
+  const end = ta.dataset.used ? ta.selectionEnd : start;
+  if (text && start > 0 && !/\s/.test(ta.value[start - 1])) text = " " + text;
+  ta.setRangeText(text, start, end, "end");
+  ta.focus();
+  ta.dispatchEvent(new Event("input", { bubbles: true }));  // concept bewaren en teller bijwerken
+  ta.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 async function loadCommentName() {
@@ -403,6 +444,7 @@ async function postComment(form) {
   setCommentCount(mid, info.comments.length + info.pending);
   if (seq !== detailSeq) return;  // intussen een andere spot geopend
   form.elements.body.value = "";
+  showLeft(form);
   state.detail.cmts = info;
   $("#d-cmts").innerHTML = commentsHtml(info);
 }
@@ -418,6 +460,7 @@ async function openDetail(mid, { toComments = false } = {}) {
     <section id="d-cmts" class="cmts">${commentsHtml(null)}</section>
     <form id="d-post" class="cmt-post">${postFormHtml(mid)}</form>`;
   $("#drawer").scrollTop = 0;
+  showLeft($("#d-post"));
   loadCommentName();
   const comments = api("/api/comments/" + encodeURIComponent(mid)).catch((err) => err);
   try {
@@ -437,6 +480,8 @@ async function openDetail(mid, { toComments = false } = {}) {
 }
 $("#drawer").addEventListener("click", (e) => {
   if (e.target.matches("[data-fetch-cmts]")) return fetchComments();
+  const act = e.target.closest("[data-reply], [data-quote]");
+  if (act) return replyTo(+(act.dataset.reply ?? act.dataset.quote), act.dataset.quote !== undefined);
   if (e.target.dataset.sendD) sendSpots([e.target.dataset.sendD]);
   if (e.target.dataset.showD) { $("#drawer").classList.add("hidden"); openShowFromSpot(e.target.dataset.showD); }
   if (e.target.dataset.blockD) { $("#drawer").classList.add("hidden"); blockPoster(e.target.dataset.blockD); }
@@ -447,7 +492,13 @@ $("#drawer").addEventListener("submit", (e) => {
   postComment(e.target);
 });
 $("#drawer").addEventListener("input", (e) => {
-  if (e.target.name === "body" && e.target.form?.id === "d-post") drafts.set(state.detail.mid, e.target.value);
+  if (e.target.name === "body" && e.target.form?.id === "d-post") {
+    drafts.set(state.detail.mid, e.target.value);
+    showLeft(e.target.form);
+  }
+});
+$("#drawer").addEventListener("focusin", (e) => {  // vanaf nu komt een citaat op de plek van de cursor
+  if (e.target.name === "body" && e.target.form?.id === "d-post") e.target.dataset.used = "1";
 });
 $("#drawer").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.form?.id === "d-post") {

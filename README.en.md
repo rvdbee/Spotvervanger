@@ -68,10 +68,12 @@ Want to look around first without setting anything up? Double-click **`start-dem
   spot only (with ratings). After that they are saved and the row shows 💬 with the number.
   For a spot less than a month old you can click *Fetch again* later for new comments.
   In Settings, *Delete saved comments* removes them all. Spotnet smileys, such as `[img=klappen]`, are shown as
-  emoji.
+  emoji, and quotes (also a quote within a quote) as quotes.
 - **Post comments**: below the comments of an opened spot, type your comment and your name and click *Post*
   (or Ctrl+Enter). Your comment then appears in the newsgroup just like a comment from Spotnet, and can be read in
-  Spotnet, Spotweb and Spotvervanger. Note: a comment is public and cannot be deleted afterwards. Your comments
+  Spotnet, Spotweb and Spotvervanger. With *Reply* and *Quote* next to a comment you put `@name: ` or the quote
+  in your comment, the same way as Spotnet Modern (`[quote="name"]…[/quote]`, with `[br]` for a new line).
+  A comment is at most 900 characters. Note: a comment is public and cannot be deleted afterwards. Your comments
   are signed with a key of your own, which the app creates the first time and keeps in `data/spots.db`; if you take
   the `data` folder with you to a new version, you stay the same author. With Eweka, posting goes through
   `post.eweka.nl`; the app takes care of that. If another provider has a separate server for posting, fill it in

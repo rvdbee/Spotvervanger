@@ -163,7 +163,7 @@ def comment_rating(messageid: str) -> int:
 
 # --- een reactie plaatsen, precies zoals Spotnet het doet (nagerekend op echte reacties) ---
 COMMENT_DOMAIN = "spot.net"
-COMMENT_MAX = 5000   # tekens
+COMMENT_MAX = 900    # tekens, zoals Spotnet Modern (zie ook COMMENT_MAX in app.js)
 NAME_MAX = 30
 _ALNUM = string.ascii_letters + string.digits
 _NAME_OK = re.compile(r"[A-Za-z0-9 _.\-!?'&+*#$%=~^{}|/]+")
