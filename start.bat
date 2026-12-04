@@ -8,7 +8,7 @@ if exist python\python.exe (
     goto einde
 )
 if not exist .venv (
-    echo Eerste keer: virtuele omgeving aanmaken...
+    echo Eerste keer: virtuele omgeving aanmaken... / First run: creating a virtual environment...
     py -3 -m venv .venv 2>nul || python -m venv .venv
     .venv\Scripts\python -m pip install --upgrade pip >nul
     .venv\Scripts\python -m pip install -r requirements.txt

@@ -941,3 +941,237 @@ def test_sync_at_startup(tmp_path, monkeypatch):
         time.sleep(0.05)
     svc2._stop.set()
     assert calls == [2]
+
+
+def test_server_answers_without_delay(tmp_path):
+    """Elke verbinding met TCP_NODELAY: anders wacht ieder antwoord na het eerste op de browser (~40 ms)."""
+    import http.client
+    import socket
+    import threading
+    from spotapp.__main__ import _bind, make_server
+    app = create_app(db_path=str(tmp_path / "w.db"), data_dir=str(tmp_path), start_scheduler=False)
+    sock = _bind("127.0.0.1", 0)
+    server = make_server(app)
+    th = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    th.start()
+    try:
+        for _ in range(200):
+            if server.started:
+                break
+            time.sleep(0.05)
+        c = http.client.HTTPConnection("127.0.0.1", sock.getsockname()[1], timeout=10)
+        for _ in range(3):  # dezelfde verbinding blijft open
+            c.request("GET", "/api/lang")
+            r = c.getresponse()
+            assert r.status == 200 and json.loads(r.read())["lang"] == "nl"
+        conns = list(server.server_state.connections)
+        assert len(conns) == 1
+        assert conns[0].transport.get_extra_info("socket").getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)
+        c.close()
+    finally:
+        server.should_exit = True
+        th.join(10)
+    assert not th.is_alive()
+
+
+# ---------- Talen ----------
+import ast
+import contextlib
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+from spotapp import i18n
+
+ROOT = Path(__file__).resolve().parent.parent
+# Teksten die in elke taal hetzelfde zijn (merknaam, techniek)
+NEUTRAL = {"Spotvervanger", "Spot", "vervanger", "720p", "1080p", "4K", "2160p (4K)", "×", "SSL", "SABnzbd",
+           "http://localhost:8080"}
+
+
+@contextlib.contextmanager
+def taal(code):
+    token = i18n.use(code)
+    try:
+        yield
+    finally:
+        i18n.reset(token)
+
+
+def _js_strings(src: str) -> list[tuple[str, str]]:
+    """String-literals in JavaScript als (aanhalingsteken, tekst); van templates alleen de vaste delen."""
+    out, i = [], 0
+    while i < len(src):
+        c = src[i]
+        if src.startswith("//", i):
+            i = src.find("\n", i) % (len(src) + 1)
+            continue
+        if c in "\"'`":
+            j, buf = i + 1, []
+            while src[j] != c:
+                if src[j] == "\\":
+                    buf.append(src[j:j + 2])
+                    j += 2
+                elif c == "`" and src.startswith("${", j):
+                    k, depth = j + 2, 1
+                    while depth:
+                        if src[k] in "\"'`":  # string binnen de expressie overslaan
+                            q, k = src[k], k + 1
+                            while src[k] != q:
+                                k += 2 if src[k] == "\\" else 1
+                        depth += {"{": 1, "}": -1}.get(src[k], 0)
+                        k += 1
+                    out += _js_strings(src[j + 2:k - 1])
+                    buf.append("\0")
+                    j = k
+                else:
+                    buf.append(src[j])
+                    j += 1
+            out.append((c, "".join(buf)))
+            i = j + 1
+            continue
+        if c == "/" and re.search(r"[(,=:!&|?]\s*$", src[:i]) and src[i + 1] not in "/*":
+            m = re.match(r"/(?:\\.|\[(?:\\.|[^\]])*\]|[^/\n])+/[a-z]*", src[i:])  # reguliere expressie
+            if m:
+                i += m.end()
+                continue
+        i += 1
+    return out
+
+
+def _t_keys(src: str) -> list[str]:
+    """De teksten in het eerste argument van elke t(...) in app.js (ook beide kanten van a ? "x" : "y")."""
+    keys = []
+    for m in re.finditer(r"(?<![\w.$])t\(", src):
+        i, depth = m.end(), 1
+        while depth:
+            ch = src[i]
+            if ch in "\"'`":
+                q, i = ch, i + 1
+                while src[i] != q:
+                    i += 2 if src[i] == "\\" else 1
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "," and depth == 1:
+                break
+            i += 1
+        for q, text in _js_strings(src[m.end():i if depth else i - 1]):
+            assert q != "`", "sleutel van t() moet een vaste tekst zijn: " + text
+            keys.append(text.replace("\\'", "'").replace('\\"', '"'))
+    return keys
+
+
+def _needed_keys() -> set[str]:
+    keys = set(_t_keys((ROOT / "spotapp/static/app.js").read_text(encoding="utf-8")))
+
+    class Page(HTMLParser):
+        skip = 0
+
+        def handle_starttag(self, tag, attrs):
+            self.skip += tag in ("script", "style")
+            keys.update(v.strip() for a, v in attrs if a in ("placeholder", "title") and v)
+
+        def handle_endtag(self, tag):
+            self.skip -= tag in ("script", "style")
+
+        def handle_data(self, data):
+            if not self.skip and data.strip():
+                keys.add(data.strip())
+
+    Page().feed((ROOT / "spotapp/static/index.html").read_text(encoding="utf-8"))
+    for f in sorted((ROOT / "spotapp").glob("*.py")):
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("tr", "N_") and node.args:
+                a = node.args[0]
+                if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                    keys.add(a.value)
+    keys.update(spotnet.CATEGORY_LABELS.values())
+    for table in (spotnet.GENRE_D, spotnet.GENRE_D_MUSIC, spotnet.GENRE_D_GAMES):
+        keys.update(table.values())
+    keys.add("Compleet")  # serie zonder seizoen (series.ep_label)
+    return keys - NEUTRAL
+
+
+def test_translations_complete():
+    """Elke Nederlandse tekst in de interface en de meldingen heeft een Engelse vertaling. Voor elke taal:
+    dezelfde plaatshouders en HTML-tags, en niets wat niet (meer) gebruikt wordt. Een andere taal dan
+    Engels mag regels overslaan (die blijven Nederlands)."""
+    needed = _needed_keys()
+    shape = lambda s: (sorted(re.findall(r"\{\w+\}", s)), re.findall(r"</?\w+[^>]*>", s))
+    files = sorted((ROOT / "spotapp/static/lang").glob("*.json"))
+    assert "en.json" in [p.name for p in files]
+    for p in files:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        assert {"_name", "_locale", "_thousands", "_date"} <= set(d), p.name
+        assert sorted(k for k in d if not k.startswith("_") and k not in needed) == [], p.name
+        assert [k for k in d if not k.startswith("_") and shape(k) != shape(d[k])] == [], p.name
+        if p.name == "en.json":
+            assert sorted(needed - set(d)) == []
+
+
+def test_i18n_functions():
+    assert i18n.languages() == [{"code": "nl", "name": "Nederlands"}, {"code": "en", "name": "English"}]
+    assert i18n.from_accept("nl-NL,nl;q=0.9,en-US;q=0.8,en;q=0.7") == "nl"
+    assert i18n.from_accept("en-US,en;q=0.9,nl;q=0.8") == "en"
+    assert i18n.from_accept("de-DE,de;q=0.9") == "en"         # taal die we niet hebben: Engels
+    assert i18n.from_accept("de;q=0.9, nl;q=0.5") == "nl"
+    assert i18n.from_accept("nl;q=0, en;q=0.1") == "en" and i18n.from_accept("") is None
+    assert i18n.resolve("nl", "en-US") == "nl" and i18n.resolve("", "en-US") == "en" and i18n.resolve("xx", None) == "nl"
+    assert i18n.tr("{n} spots", n=3) == "3 spots" and i18n.num(1234567) == "1.234.567"
+    with taal("en"):
+        assert i18n.tr("Instellingen") == "Settings" and i18n.tr("Bestaat niet {x}", x=1) == "Bestaat niet 1"
+        assert i18n.tr("{n} reacties gewist", n=5) == "5 comments deleted" and i18n.num(1234567) == "1,234,567"
+        # meldingen uit de kern
+        assert i18n.tr_msg("0 Vul eerst je Usenet-server en inloggegevens in bij Instellingen") \
+            == "First fill in your Usenet server and login details in Settings"
+        assert i18n.tr_msg("481 Inloggen mislukt: Authentication failed") == "481 Login failed: Authentication failed"
+        assert i18n.tr_msg("SABnzbd niet bereikbaar op http://localhost:8080/api: [Errno 111] Connection refused") \
+            == "SABnzbd not reachable at http://localhost:8080/api: [Errno 111] Connection refused"
+        assert i18n.tr_msg("SABnzbd: onbekende fout") == "SABnzbd: unknown error"
+        assert i18n.tr_msg("[Errno 11001] getaddrinfo failed") == "[Errno 11001] getaddrinfo failed"
+        assert i18n.fmt("Geschiedenis ophalen: terug tot {date} · {n} spots erbij · {pct}%",
+                        {"date": 0, "n": 12345, "pct": 45.4}) == "Fetching history: back to ... · 12,345 spots added · 45%"
+    assert i18n.tr_msg("0 Spot niet gevonden") == "Spot niet gevonden"  # Nederlands: alleen de nietszeggende code 0 weg
+    assert i18n.current() == "nl"
+
+
+def test_language_per_request(tmp_path):
+    app = create_app(db_path=str(tmp_path / "l.db"), data_dir=str(tmp_path), start_scheduler=False)
+    c = TestClient(app, base_url="http://127.0.0.1:8765")
+    en = {"accept-language": "en-GB,en;q=0.9"}
+    d = c.get("/api/lang", headers=en).json()
+    assert d["lang"] == "en" and d["locale"] == "en-GB" and d["dict"]["Vernieuwen"] == "Refresh" and d["choice"] == ""
+    d = c.get("/api/lang", headers={"accept-language": "nl-NL,nl;q=0.9"}).json()
+    assert d["lang"] == "nl" and d["dict"] == {} and [x["code"] for x in d["languages"]] == ["nl", "en"]
+    assert c.get("/api/lang").json()["lang"] == "nl"  # geen voorkeur (geen browser): Nederlands
+    assert c.get("/api/series/bestaat-niet", headers=en).json()["detail"] == "Series not found"
+    assert c.get("/api/series/bestaat-niet").json()["detail"] == "Serie niet gevonden"
+    assert c.get("/api/settings", headers={**en, "host": "evil.example:8765"}).text.startswith("Refused:")
+    # De keuze in Instellingen gaat voor de browser
+    assert c.post("/api/settings", json={"language": "nl"}).json()["language"] == "nl"
+    assert c.get("/api/series/bestaat-niet", headers=en).json()["detail"] == "Serie niet gevonden"
+    assert c.get("/api/lang", headers=en).json()["choice"] == "nl"
+    assert c.post("/api/settings", json={"language": "en"}).json()["language"] == "en"
+    assert c.get("/api/lang").json()["lang"] == "en"
+    assert c.post("/api/settings", json={"language": "xx"}).json()["language"] == ""  # onbekend: automatisch
+    assert c.get("/api/lang").json()["lang"] == "nl"
+
+
+def test_sync_message_in_language(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    assert svc.status.message.startswith("Klaar: 2 nieuwe spots")  # de kern blijft Nederlands
+    en = {"accept-language": "en"}
+    assert client.get("/api/status", headers=en).json()["sync"]["message"] == "Done: 2 new spots"
+    assert client.get("/api/status").json()["sync"]["message"] == "Klaar: 2 nieuwe spots"
+    db.save_settings({"nntp_pass": "fout"})
+    svc.server_changed()
+    svc.sync()
+    msg = client.get("/api/status", headers=en).json()["sync"]["message"]
+    assert msg.startswith("Sync failed: ") and "Login failed" in msg, msg
+    # Een fout bij versturen komt vertaald terug
+    db.save_settings({"sab_apikey": ""})
+    assert client.post("/api/send", json={"messageids": ["w1@spot.net"]}, headers=en).json()["detail"] \
+        == "First fill in the SABnzbd API key in Settings"

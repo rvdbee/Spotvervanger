@@ -1,3 +1,5 @@
+**Nederlands** | [English](README.en.md)
+
 # Spotvervanger
 
 Een snelle vervanger voor de Spotnet-client: spots bekijken in je browser en met één klik (of in bulk) naar
@@ -73,6 +75,9 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Nieuwe afzenders verbergen**: een vinkje bij Instellingen → *Afzenders*, standaard uit. Spam komt meestal van
   wegwerpnamen; met het vinkje aan verdwijnen spots van afzenders met minder dan 10 spots of die korter dan een
   maand actief zijn. Zodra iemand dat niet meer is, komen zijn spots vanzelf terug.
+- **Nederlands of Engels**: de app volgt de taal van je browser (een browser in een andere taal krijgt Engels).
+  Bij Instellingen → *Taal / Language* kun je een vaste taal kiezen. Zelf een taal toevoegen kan ook,
+  zie [Een taal toevoegen](#een-taal-toevoegen).
 
 ## Vanaf telefoon of laptop
 
@@ -106,6 +111,16 @@ eigen Python en start hij daarna niet, verwijder dan de map `.venv`; `start.bat`
   Verwijder je dit bestand, dan begint hij opnieuw (instellingen moet je dan ook opnieuw invullen).
 - `data/nzb-cache/`: opgehaalde NZB's.
 - `data/image-cache/`: afbeeldingen van spots die je hebt geopend.
+
+## Een taal toevoegen
+
+De teksten staan in `spotapp/static/lang/`. Een taal toevoegen is één bestand: kopieer `en.json` naar de code van
+de taal, bijvoorbeeld `de.json`, zet bij `_name` de naam van de taal (*Deutsch*) en vertaal de rechterkant van
+elke regel. Links staat de Nederlandse tekst uit de app; die blijft zoals hij is. Laat `{plaatshouders}` en
+HTML-tags als `<b>` staan. `_locale` bepaalt hoe de browser datums en getallen schrijft (bijvoorbeeld `de-DE`),
+`_thousands` en `_date` doen dat voor meldingen van de server. Een regel die ontbreekt blijft Nederlands.
+Start de app opnieuw: de taal staat dan bij Instellingen, en een browser in die taal krijgt hem vanzelf.
+De tests controleren of elke regel nog gebruikt wordt en of de plaatshouders kloppen.
 
 ## Hoe het werkt
 

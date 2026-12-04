@@ -5,6 +5,8 @@ import socket
 import ssl
 import threading
 
+from .i18n import N_
+
 
 class NNTPError(Exception):
     def __init__(self, code: int, msg: str):
@@ -38,7 +40,7 @@ class NNTP:
             if code == 381:
                 code, msg = self._cmd(f"AUTHINFO PASS {self.password}")
             if code != 281:
-                raise NNTPError(code, "Inloggen mislukt: " + msg)
+                raise NNTPError(code, N_("Inloggen mislukt") + ": " + msg)
         return self
 
     def close(self):
@@ -63,12 +65,12 @@ class NNTP:
     def _resp(self) -> tuple[int, str]:
         line = self.f.readline()
         if not line:
-            raise NNTPError(0, "Verbinding verbroken")
+            raise NNTPError(0, N_("Verbinding verbroken"))
         line = line.decode("utf-8", "replace").rstrip("\r\n")
         try:
             return int(line[:3]), line[4:]
         except ValueError:
-            raise NNTPError(0, "Onverwacht antwoord: " + line)
+            raise NNTPError(0, N_("Onverwacht antwoord") + ": " + line)
 
     def _cmd(self, line: str) -> tuple[int, str]:
         self._send(line)
@@ -79,7 +81,7 @@ class NNTP:
         while True:
             line = self.f.readline()
             if not line:
-                raise NNTPError(0, "Verbinding verbroken tijdens lezen")
+                raise NNTPError(0, N_("Verbinding verbroken tijdens lezen"))
             if line in (b".\r\n", b".\n"):
                 break
             if line.startswith(b".."):

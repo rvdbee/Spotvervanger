@@ -5,6 +5,8 @@ import re
 
 import httpx
 
+from .i18n import N_
+
 
 class SabError(Exception):
     pass
@@ -23,20 +25,20 @@ class Sab:
         try:
             r = self.client.get(self.url, params=params)
         except httpx.HTTPError as e:
-            raise SabError(f"SABnzbd niet bereikbaar op {self.url}: {e}") from e
+            raise SabError(N_("SABnzbd niet bereikbaar op {url}").replace("{url}", self.url) + f": {e}") from e
         return self._check(r)
 
     @staticmethod
     def _check(r: httpx.Response) -> dict:
         if r.status_code in (401, 403):
-            raise SabError("SABnzbd weigert de API-key")
+            raise SabError(N_("SABnzbd weigert de API-key"))
         r.raise_for_status()
         try:
             data = r.json()
         except ValueError:
-            raise SabError("Onverwacht antwoord van SABnzbd: " + r.text[:200])
+            raise SabError(N_("Onverwacht antwoord van SABnzbd") + ": " + r.text[:200])
         if isinstance(data, dict) and data.get("status") is False:
-            raise SabError("SABnzbd: " + str(data.get("error", "onbekende fout")))
+            raise SabError("SABnzbd: " + str(data.get("error", N_("onbekende fout"))))
         return data
 
     def version(self) -> str:
@@ -67,7 +69,7 @@ class Sab:
             r = self.client.post(self.url, params=params,
                                  files={"name": (safe + ".nzb", nzb, "application/x-nzb")})
         except httpx.HTTPError as e:
-            raise SabError(f"SABnzbd niet bereikbaar op {self.url}: {e}") from e
+            raise SabError(N_("SABnzbd niet bereikbaar op {url}").replace("{url}", self.url) + f": {e}") from e
         data = self._check(r)
         ids = data.get("nzo_ids") or []
         return ids[0] if ids else ""

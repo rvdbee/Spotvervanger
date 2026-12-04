@@ -1,0 +1,168 @@
+[Nederlands](README.md) | **English**
+
+# Spotvervanger
+
+A fast replacement for the Spotnet client: browse spots in your browser and send them to SABnzbd with one click
+(or in bulk). Series are recognised, so you can send a whole season, or all seasons, in one go.
+The app runs on your own PC and fetches the spots with your own Usenet account; no server or website is needed.
+
+Spotnet is a Dutch system for announcing downloads on Usenet. These announcements are called spots, and most of
+them have Dutch titles and descriptions. The app itself is available in Dutch and English.
+
+![Spotvervanger with sample spots](docs/screenshot-en.png)
+
+## What you need
+
+- A Windows PC. Linux and macOS work too, see [Linux and macOS](#linux-and-macos).
+- A Usenet subscription, for example with Eweka, and [SABnzbd](https://sabnzbd.org/).
+- You don't need to install Python: it is included in the zip.
+
+## Installing and starting (Windows)
+
+1. Under **Releases** (on the right of this page), download the latest `Spotvervanger-...-windows.zip`.
+   Unzip it into a folder of its own, for example `Documents\Spotvervanger`.
+2. Double-click **`start.bat`**. Nothing needs to be installed: Python and the required packages are in the
+   `python` folder. If you see *Windows protected your PC*, click *More info* and then *Run anyway*.
+3. Your browser opens `http://127.0.0.1:8765` (bookmark it; on Windows that is faster than `localhost`).
+4. Click **Settings** and fill in:
+   - **Usenet server**: for example `news.eweka.nl`, port `563`, SSL on, with your username and password.
+     Click *Test connection*.
+   - **SABnzbd**: address `http://localhost:8080` (or whichever port you use) and the API key
+     (SABnzbd → Config → General → API Key). Click *Test SABnzbd*; it also shows your SAB categories.
+     Under *Category for movies/series*, enter the names exactly as they are in SABnzbd.
+5. Click **Refresh**. It first fetches the newest spots and then fills in the whole history in the background
+   (well over 2 million spots, expect 5 to 15 minutes). You can use the app in the meantime; the bar at the top
+   shows how far it has got. If it stops halfway, it carries on where it left off next time.
+   After that it fetches the new spots straight away every time it starts, and every half hour while it runs.
+   Want less history? Set the number of days in Settings.
+
+Rather not use the included Python? Then download just the source code with the green **Code** button →
+**Download ZIP** and install Python 3.10 or newer from [python.org](https://www.python.org/downloads/).
+The first time, `start.bat` then creates an environment with the required packages itself (about a minute).
+
+Want to look around first without setting anything up? Double-click **`start-demo.bat`**
+(made-up sample spots on port 8766; nothing is actually sent to SABnzbd).
+
+## Features
+
+- **One click**: the **⬇ SAB** button on every row sends the NZB straight to SABnzbd. No need to open the spot first.
+- **Bulk**: tick rows (Shift-click selects a range) and click *Send to SABnzbd*.
+- **Variants grouped**: all versions of the same movie or episode are on one row; the version that best matches
+  your preferences (2160p and Dutch subtitles by default) is at the top. Click *other versions* to see them all.
+- **Series by season**: for each series you see which episodes there are (and which are missing).
+  *Season to SAB* sends the best version of every episode, or a season pack if that is at least as good.
+  *All to SABnzbd* does that for S01 up to the latest season.
+- **Smart suggestion**: send one episode and it asks whether you want the rest of the season or all seasons.
+- **No double downloads**: whatever you have sent gets a tick, and is skipped when you send a season.
+- **Filters**: period, minimum quality, Dutch subtitles only, hide what you already have.
+  Searching with `-word` excludes something (e.g. `-cam`). Press `/` to search.
+- **Queue**: the top right shows how much is in SABnzbd and how fast it is going.
+- **New is bold**: spots that arrived since you last had the program open are shown in bold (just like in
+  Spotnet). If you leave the program open, new bold spots are added every half hour, and everything stays bold
+  until you close the program and start it again. On the left you see how many are new per category (`+12`),
+  and *New spots only* shows just those. In *Series by season*, series and episodes with something new are bold too.
+- **Image**: click a title to see the image and the description.
+- **Comments on request**: in an opened spot, click *Fetch comments*; it then looks up the comments on that one
+  spot only (with ratings). After that they are saved and the row shows 💬 with the number.
+  For a spot less than a month old you can click *Fetch again* later for new comments.
+  In Settings, *Delete saved comments* removes them all.
+- **Adult**: by default not shown under *All*, only under the Adult category. In Settings you can also hide adult
+  content completely (the category on the left disappears too, and searching no longer finds it).
+- **Block a poster**: click 🚫 next to the poster's name (or *Block* in an opened spot). All their spots then
+  disappear everywhere: list, search, counters and series, including spots they post later. Clicked by mistake?
+  Choose *Undo* in the message. Settings → *Posters* has the list, with *Remove* to bring someone back.
+  Blocking works by name (upper and lower case don't matter).
+- **Hide new posters**: a tick box in Settings → *Posters*, off by default. Spam usually comes from throwaway
+  names; with the box ticked, spots from posters with fewer than 10 spots, or active for less than a month,
+  disappear. As soon as a poster no longer meets that, their spots come back by themselves.
+- **Dutch or English**: the app follows your browser's language (a browser in another language gets English).
+  In Settings → *Language / Taal* you can choose a fixed language. You can add a language yourself:
+  see [Adding a language](#adding-a-language).
+
+## From your phone or laptop
+
+By default the app can only be reached from your own PC. Start it with `start.bat --host 0.0.0.0` and open
+`http://<your-pc's-ip>:8765` to use it on your phone or laptop as well. The app has no password,
+so only do this on your own home network.
+
+The app only accepts requests via an IP address, `localhost` or the name of your PC, and refuses commands
+that come from another website. That way, a website you visit cannot secretly control the app or read your
+settings. If you open it under a different name (for example behind a reverse proxy), start it with
+`--allow-host that-name`.
+
+## Speed
+
+The app has been tested with 2.2 million spots and 3 million comments: the list and the series overview open in
+about 0.01 seconds, and searching for a word usually takes 0.01 to 0.15 seconds. Fetching runs in a separate
+process, so the interface stays just as fast while spots are coming in. The database grows to over 1 GB.
+Fetching the comments on a spot takes a few samples and one search on the server, usually 1 to 3 seconds.
+
+## Updating to a new version
+
+Close the black window of the running app, download the new zip under **Releases** and unzip it over your old
+folder (replace the files). Then start `start.bat` again. Your settings, history and spots in the `data` folder
+are kept; an older database is converted automatically at startup (the first time that can take ten to twenty
+seconds, and the black window then says *Updating the database*). If you use the source code with your own
+Python and it no longer starts afterwards, delete the `.venv` folder; `start.bat` creates it again.
+
+## Files
+
+- `data/spots.db`: database with spots, settings (including your passwords, stored locally only) and history.
+  If you delete this file, it starts from scratch (you then have to fill in the settings again too).
+- `data/nzb-cache/`: downloaded NZBs.
+- `data/image-cache/`: images of spots you have opened.
+
+## Adding a language
+
+The texts are in `spotapp/static/lang/`. Adding a language takes one file: copy `en.json` to the code of the
+language, for example `de.json`, put the name of the language in `_name` (*Deutsch*) and translate the right-hand
+side of every line. The left-hand side is the Dutch text from the app; leave it as it is. Keep `{placeholders}`
+and HTML tags such as `<b>` as they are. `_locale` sets how the browser writes dates and numbers (for example
+`de-DE`); `_thousands` and `_date` do the same for messages from the server. A line you leave out stays Dutch.
+Restart the app: the language then appears in Settings, and a browser in that language gets it automatically.
+The tests check that every line is still in use and that the placeholders match.
+
+## How it works
+
+Spots are on Usenet in the group `free.pt`; title, category and size are in the headers.
+Only when you send something does the app fetch the full spot, then the NZB from `alt.binaries.ftd`,
+unpack it and pass it on through the SABnzbd API (`mode=addfile`). A spot's image is also in
+`alt.binaries.ftd` and is fetched when you open the spot.
+
+Comments are in `free.usenet` and refer (References) to their spot. When you click *Fetch comments*, the app
+uses a few samples to find the part of that group from one day before to 30 days after the spot, has the server
+search it for messages that refer to the spot (XPAT, or otherwise XHDR/XOVER) and fetches only those.
+The category comes from the spot's codes: type z3 or an adult genre (d23-d26, d72-d89) is adult,
+otherwise z0 is a movie, z1 a series and z2 a book.
+"New" follows the order in which spots arrived on the server (article number), so a spot that arrives a little
+late is still shown in bold.
+
+## Linux and macOS
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m spotapp          # or: .venv/bin/python -m spotapp --demo --port 8766
+```
+
+## Tests
+
+`.venv\Scripts\python -m pip install pytest` and then `.venv\Scripts\python -m pytest`
+(on Linux and macOS `.venv/bin/python`).
+
+## Releasing a new version
+
+Increase the number in `VERSION` and put the change on `main`. GitHub Actions
+([windows-zip.yml](.github/workflows/windows-zip.yml)) then runs the tests, builds the zip with the embeddable
+Python from python.org and the packages included, tries it out on Windows and puts it under Releases.
+
+## Responsibility
+
+Spotvervanger does not host or distribute anything itself. It only reads spots that are already on Usenet and
+passes NZBs on to your own SABnzbd. You are responsible for what you download: only download what you are
+legally allowed to download. Spotvervanger is an independent hobby project and is not affiliated with Spotnet
+or Spotweb.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

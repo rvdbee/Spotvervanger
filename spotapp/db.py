@@ -20,6 +20,7 @@ import time
 import zlib
 from pathlib import Path
 
+from .i18n import tr
 from .releases import parse_release, normalize_key
 from .spotnet import SpotHeader, CATEGORIES, categorize
 
@@ -196,6 +197,7 @@ DEFAULT_SETTINGS = {
     "hide_erotiek": True,       # erotiek niet onder "Alles", wel onder Erotiek
     "hide_erotiek_all": False,  # erotiek helemaal niet tonen
     "hide_new_posters": False,  # spots van nieuwe afzenders verbergen (geblokkeerde staan in tabel 'blocked')
+    "language": "",             # taal van de interface: "" = die van de browser, of "nl", "en", ...
 }
 
 SECRET_KEYS = {"nntp_pass", "sab_apikey"}
@@ -250,7 +252,7 @@ class DB:
         has_spots = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='spots'").fetchone()
         old_rows: list = []
         if has_spots and version < SCHEMA_VERSION:
-            log.info("Database bijwerken naar de nieuwe versie (eenmalig, dat kan even duren)...")
+            log.info(tr("Database bijwerken naar de nieuwe versie (eenmalig, dat kan even duren)..."))
         c.execute("BEGIN IMMEDIATE")
         try:
             if has_spots and version == 3:

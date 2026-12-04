@@ -12,6 +12,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from .db import DB, spot_id
+from .i18n import N_, fmt, tr
 from .nntp import NNTP, NNTPError
 from .releases import Prefs
 from .sab import Sab, SabError
@@ -100,16 +101,22 @@ class NNTPPool:
 
 
 class SyncStatus:
+    """Voortgang van het ophalen. De melding wordt bewaard als Nederlands sjabloon met waarden
+    (msg), zodat de interface hem in de eigen taal kan tonen; message is de Nederlandse tekst."""
     def __init__(self, on_change=None):
         self.running = False
-        self.message = "Nog niet gesynchroniseerd"
+        self.msg = (N_("Nog niet gesynchroniseerd"), {})
+        self.message = self.msg[0]
         self.last_run = 0
         self.added = 0
         self.error = ""
         self.on_change = on_change
         self._last_push = 0.0
 
-    def update(self, force: bool = False, **kw):
+    def update(self, force: bool = False, msg: tuple[str, dict] | None = None, **kw):
+        if msg is not None:
+            self.msg = (msg[0], dict(msg[1]))
+            self.message = fmt(*self.msg)
         for k, v in kw.items():
             setattr(self, k, v)
         now = time.monotonic()
@@ -121,7 +128,7 @@ class SyncStatus:
                 log.debug("status opslaan mislukt", exc_info=True)
 
     def to_dict(self):
-        return dict(running=self.running, message=self.message, last_run=self.last_run,
+        return dict(running=self.running, message=self.message, msg=list(self.msg), last_run=self.last_run,
                     added=self.added, error=self.error)
 
 
@@ -166,13 +173,13 @@ class SpotService:
             return self._nntp_factory()
         s = self.db.settings()
         if not s["nntp_host"] or not s["nntp_user"]:
-            raise NNTPError(0, "Vul eerst je Usenet-server en inloggegevens in bij Instellingen")
+            raise NNTPError(0, N_("Vul eerst je Usenet-server en inloggegevens in bij Instellingen"))
         return NNTP(s["nntp_host"], int(s["nntp_port"]), bool(s["nntp_ssl"]), s["nntp_user"], s["nntp_pass"])
 
     def sab(self) -> Sab:
         s = self.db.settings()
         if not s["sab_apikey"]:
-            raise SabError("Vul eerst de SABnzbd API-key in bij Instellingen")
+            raise SabError(N_("Vul eerst de SABnzbd API-key in bij Instellingen"))
         return Sab(s["sab_url"], s["sab_apikey"], transport=self._sab_transport)
 
     def prefs(self) -> Prefs:
@@ -188,7 +195,7 @@ class SpotService:
         if not self._sync_lock.acquire(blocking=False):
             return 0
         st = self.status
-        st.update(force=True, running=True, error="", added=0, message="Verbinden met Usenet-server...")
+        st.update(force=True, running=True, error="", added=0, msg=(N_("Verbinden met Usenet-server..."), {}))
         try:
             s = self.db.settings()
             days = int(s.get("history_days") or 0)
@@ -220,9 +227,8 @@ class SpotService:
                     self.db.set_last(LOW_KEY, low)
                     self.db.set_last(LOW_STAMP_KEY, low_stamp)
                     pct = 100 * (last - low) / max(1, last - first)
-                    st.update(message=(f"Geschiedenis ophalen: terug tot "
-                                       f"{time.strftime('%d-%m-%Y', time.localtime(low_stamp)) if low_stamp else '...'}"
-                                       f" · {st.added:,} spots erbij · {pct:.0f}%").replace(",", "."))
+                    st.update(msg=(N_("Geschiedenis ophalen: terug tot {date} · {n} spots erbij · {pct}%"),
+                                   {"date": low_stamp, "n": st.added, "pct": float(pct)}))
                     rounds += 1
                     if rounds % 25 == 0:  # tussendoor nieuwe spots meenemen
                         _, _, last2 = n.group(SPOT_GROUP)
@@ -235,12 +241,12 @@ class SpotService:
                     self.db.set_last(LOW_KEY, low)
                     self.db.set_last(LOW_STAMP_KEY, low_stamp)
             self._refresh_hidden()
-            done = "Gestopt" if self._stop.is_set() else "Klaar"
-            st.update(message=f"{done}: {st.added:,} nieuwe spots".replace(",", "."))
+            done = N_("Gestopt: {n} nieuwe spots") if self._stop.is_set() else N_("Klaar: {n} nieuwe spots")
+            st.update(msg=(done, {"n": st.added}))
             return st.added
         except Exception as e:  # noqa: BLE001
             log.exception("sync mislukt")
-            st.update(error=str(e), message="Synchroniseren mislukt: " + str(e))
+            st.update(error=str(e), msg=(N_("Synchroniseren mislukt: {err}"), {"err": str(e)}))
             return st.added
         finally:
             st.update(force=True, running=False, last_run=int(time.time()))
@@ -257,7 +263,7 @@ class SpotService:
         start = done_upto + 1
         while start <= last:
             end = min(start + chunk - 1, last)
-            self.status.update(message=f"Nieuwe spots ophalen ({end - done_upto:,} van {last - done_upto:,})".replace(",", "."))
+            self.status.update(msg=(N_("Nieuwe spots ophalen ({n} van {total})"), {"n": end - done_upto, "total": last - done_upto}))
             self.status.added += self._fetch_range(n, start, end)
             self.db.set_last(SPOT_GROUP, end)
             start = end + 1
@@ -296,16 +302,23 @@ class SpotService:
         return True
 
     def sync_status(self) -> dict:
+        """Voortgang voor de interface, met de melding in de taal van het verzoek."""
         if self.status.running:  # synchroon in dit proces (tests)
-            return self.status.to_dict()
-        d = self.db.runtime_get("sync") or self.status.to_dict()
-        alive = bool(self._proc and self._proc.is_alive())
-        stored_running = bool(d.get("running"))
-        if alive and not stored_running:  # proces net gestart, nog geen eigen status
-            d.update(message="Bezig met starten...", error="", added=0)
-        elif not alive and stored_running:  # proces gestopt zonder af te ronden
-            d["message"] = "Onderbroken: " + str(d.get("message", ""))
-        d["running"] = alive
+            d = self.status.to_dict()
+        else:
+            d = self.db.runtime_get("sync") or self.status.to_dict()
+            alive = bool(self._proc and self._proc.is_alive())
+            stored_running = bool(d.get("running"))
+            if alive and not stored_running:  # proces net gestart, nog geen eigen status
+                d.update(msg=[N_("Bezig met starten..."), {}], error="", added=0)
+            elif not alive and stored_running:  # proces gestopt zonder af te ronden
+                d["interrupted"] = True
+            d["running"] = alive
+        msg = d.pop("msg", None)
+        if isinstance(msg, (list, tuple)) and len(msg) == 2:  # (oudere versies bewaarden alleen de tekst)
+            d["message"] = fmt(msg[0], msg[1])
+        if d.pop("interrupted", False):
+            d["message"] = tr("Onderbroken: {msg}", msg=d.get("message", ""))
         return d
 
     def start_scheduler(self):
@@ -342,7 +355,7 @@ class SpotService:
         headers = n.head(messageid) if n is not None else self.pool.run(lambda c: c.head(messageid))
         xml = spotnet.extract_xml_from_headers(headers)
         if not xml:
-            raise NNTPError(0, "Spot bevat geen Spotnet-XML")
+            raise NNTPError(0, N_("Spot bevat geen Spotnet-XML"))
         full = spotnet.parse_spot_xml(xml)
         with self._full_lock:
             self._full_cache[messageid] = full
@@ -394,7 +407,7 @@ class SpotService:
         """De bewaarde reacties van een spot (zonder de server te vragen)."""
         spot = self.db.get_spot(messageid)
         if not spot:
-            raise LookupError("Spot niet gevonden")
+            raise LookupError(N_("Spot niet gevonden"))
         rows = self.db.comments_for(spot["id"])
         scan = self.db.comment_scan(spot["id"])
         return {
@@ -411,7 +424,7 @@ class SpotService:
         spot; een volgende keer alleen verder vanaf waar de vorige keer ophield."""
         spot = self.db.get_spot(messageid)
         if not spot:
-            raise LookupError("Spot niet gevonden")
+            raise LookupError(N_("Spot niet gevonden"))
         sid, mid = spot["id"], strip_angle(messageid)
         scan = self.db.comment_scan(sid)
         rows = self.db.comments_for(sid)
@@ -568,10 +581,10 @@ class SpotService:
         def fetch(c: NNTP) -> bytes:
             full = self.spot_full(messageid, c)
             if not full.nzb_segments:
-                raise NNTPError(0, "Spot verwijst niet naar een NZB")
+                raise NNTPError(0, N_("Spot verwijst niet naar een NZB"))
             parts = c.bodies(full.nzb_segments)
             if any(p is None for p in parts):
-                raise NNTPError(430, "NZB is niet (meer) beschikbaar op de server")
+                raise NNTPError(430, N_("NZB is niet (meer) beschikbaar op de server"))
             return b"".join(b"".join(p) for p in parts)
 
         data = fetch(n) if n is not None else self.pool.run(fetch)
@@ -588,7 +601,7 @@ class SpotService:
         for mid in messageids:
             spot = self.db.get_spot(mid)
             if not spot:
-                results.append({"messageid": mid, "ok": False, "error": "Spot niet gevonden"})
+                results.append({"messageid": mid, "ok": False, "error": N_("Spot niet gevonden")})
                 continue
             if mid.endswith("@demo.spot"):
                 self.db.mark_downloaded(spot, "demo")

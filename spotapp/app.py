@@ -18,7 +18,9 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from . import i18n
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS
+from .i18n import tr, tr_msg
 from .nntp import NNTPError
 from .releases import quality_label
 from .sab import SabError
@@ -64,12 +66,12 @@ def request_problem(host: str, origin: str | None, method: str,
     """Reden om een verzoek te weigeren, of None als het in orde is."""
     if not host_allowed(host, extra):
         name = _hostname(host)
-        name = name if re.fullmatch(r"[a-z0-9.-]{1,100}", name) else "naam"
-        return ("Geweigerd: Spotvervanger werkt alleen via 127.0.0.1, localhost of de naam van deze pc. "
-                f"Wil je hem via '{name}' openen, start dan met --allow-host {name}")
+        name = name if re.fullmatch(r"[a-z0-9.-]{1,100}", name) else tr("naam")
+        return tr("Geweigerd: Spotvervanger werkt alleen via 127.0.0.1, localhost of de naam van deze pc. "
+                  "Wil je hem via '{name}' openen, start dan met --allow-host {name}", name=name)
     if method.upper() in _UNSAFE_METHODS and origin is not None \
             and urlsplit(origin).netloc.lower() != host.strip().lower():
-        return "Geweigerd: dit verzoek kwam van een andere website."
+        return tr("Geweigerd: dit verzoek kwam van een andere website.")
     return None
 
 
@@ -151,6 +153,18 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             return PlainTextResponse(problem, status_code=403)
         return await call_next(request)
 
+    # Taal van elk verzoek: de keuze in Instellingen, anders die van de browser (zie i18n.py).
+    # Deze middleware staat buiten 'guard', zodat ook een weigering vertaald wordt.
+    lang_choice = {"v": str(db.settings().get("language") or "")}
+
+    @app.middleware("http")
+    async def language(request: Request, call_next):
+        token = i18n.use(i18n.resolve(lang_choice["v"], request.headers.get("accept-language")))
+        try:
+            return await call_next(request)
+        finally:
+            i18n.reset(token)
+
     # Nieuw (dikgedrukt) = alles wat erbij kwam sinds je de vorige keer keek. Dat blijft zo zolang
     # het programma draait, ook als er elk half uur nieuwe bij komen; pas bij opnieuw opstarten
     # schuift het op. 'last_seen' is het hoogste artikelnummer dat de geopende interface heeft gezien.
@@ -206,12 +220,20 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def busy(e: sqlite3.OperationalError) -> Exception:
         """Database even bezet (het ophalen schrijft net): 503. Andere databasefouten niet verbergen."""
         if "locked" in str(e) or "busy" in str(e):
-            return HTTPException(503, f"Database is even bezet, probeer het zo nog eens ({e})")
+            return HTTPException(503, tr("Database is even bezet, probeer het zo nog eens ({err})", err=e))
         return e
 
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/lang")
+    def lang():
+        """Taal van de interface met de vertalingen erbij (leeg voor Nederlands)."""
+        code = i18n.current()
+        t = i18n.table(code)
+        return {"lang": code, "choice": lang_choice["v"], "languages": i18n.languages(),
+                "locale": t.get("_locale", "nl-NL"), "dict": t}
 
     @app.get("/api/status")
     def status():
@@ -268,7 +290,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         prefs = svc.prefs()
         sp = db.spots_for_show(namekey)
         if not sp:
-            raise HTTPException(404, "Serie niet gevonden")
+            raise HTTPException(404, tr("Serie niet gevonden"))
         show = build_show(sp, prefs, db.downloaded_episodes(namekey))
         for s in show["seasons"]:
             for e in s["episodes"]:
@@ -297,7 +319,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             res = svc.send(mids)
         except (SabError, NNTPError) as e:
-            raise HTTPException(400, str(e))
+            raise HTTPException(400, tr_msg(e))
+        for r in res["results"]:
+            if r.get("error"):
+                r["error"] = tr_msg(r["error"])
         sent = [r["messageid"] for r in res["results"] if r["ok"]]
         res["suggestion"] = _suggest(sent) if sent else None
         return res
@@ -305,7 +330,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.post("/api/send")
     def send(req: SendReq):
         if not req.messageids:
-            raise HTTPException(400, "Niets geselecteerd")
+            raise HTTPException(400, tr("Niets geselecteerd"))
         return _send(req.messageids)
 
     @app.post("/api/send/season")
@@ -313,7 +338,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         prefs = svc.prefs()
         sp = db.spots_for_show(req.namekey)
         if not sp:
-            raise HTTPException(404, "Serie niet gevonden")
+            raise HTTPException(404, tr("Serie niet gevonden"))
         show = build_show(sp, prefs, db.downloaded_episodes(req.namekey))
         downloaded = db.downloaded_ids()
         if req.season is None:
@@ -321,11 +346,11 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         else:
             s = next((x for x in show["seasons"] if x["season"] == req.season), None)
             if not s:
-                raise HTTPException(404, "Seizoen niet gevonden")
+                raise HTTPException(404, tr("Seizoen niet gevonden"))
             plan = s["plan"]
         plan = [m for m in plan if m not in downloaded]
         if not plan:
-            return {"sent": 0, "failed": 0, "results": [], "message": "Alles is al eerder verstuurd"}
+            return {"sent": 0, "failed": 0, "results": [], "message": tr("Alles is al eerder verstuurd")}
         res = _send(plan)
         res["suggestion"] = None
         return res
@@ -333,7 +358,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.post("/api/sync")
     def sync():
         if not db.settings().get("nntp_user"):
-            raise HTTPException(400, "Vul eerst je Usenet-server en inloggegevens in bij Instellingen")
+            raise HTTPException(400, tr("Vul eerst je Usenet-server en inloggegevens in bij Instellingen"))
         svc.start_sync()
         return svc.sync_status()
 
@@ -341,7 +366,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def spot_detail(messageid: str):
         s = db.get_spot(messageid)
         if not s:
-            raise HTTPException(404, "Spot niet gevonden")
+            raise HTTPException(404, tr("Spot niet gevonden"))
         out = slim(s, svc.prefs())
         try:
             full = svc.spot_full(messageid)
@@ -349,7 +374,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             image = f"/api/image/{quote(messageid, safe='')}" if full.image_segments else web(full.image_url)
             out.update(description=full.description, website=web(full.website), image=image)
         except Exception as e:  # noqa: BLE001
-            out["description_error"] = str(e)
+            out["description_error"] = tr_msg(e)
         return out
 
     @app.get("/api/image/{messageid:path}")
@@ -358,9 +383,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             img = svc.get_image(messageid)
         except Exception as e:  # noqa: BLE001
             log.warning("Afbeelding ophalen mislukt (%s): %s", messageid, e)
-            raise HTTPException(502, "Afbeelding kon niet worden opgehaald")
+            raise HTTPException(502, tr("Afbeelding kon niet worden opgehaald"))
         if not img:
-            raise HTTPException(404, "Geen afbeelding")
+            raise HTTPException(404, tr("Geen afbeelding"))
         data, ctype = img
         return Response(data, media_type=ctype, headers={"Cache-Control": "max-age=604800"})
 
@@ -370,7 +395,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             return svc.stored_comments(messageid)
         except LookupError as e:
-            raise HTTPException(404, str(e))
+            raise HTTPException(404, tr_msg(e))
 
     @app.post("/api/comments/{messageid:path}")
     def fetch_comments(messageid: str):
@@ -378,10 +403,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             return svc.fetch_comments(messageid)
         except LookupError as e:
-            raise HTTPException(404, str(e))
+            raise HTTPException(404, tr_msg(e))
         except Exception as e:  # noqa: BLE001
             log.warning("Reacties ophalen mislukt (%s): %s", messageid, e)
-            raise HTTPException(502, f"Reacties konden niet worden opgehaald: {e}")
+            raise HTTPException(502, tr("Reacties konden niet worden opgehaald: {err}", err=tr_msg(e)))
 
     @app.post("/api/purge/comments")
     def purge_comments():
@@ -399,7 +424,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def block(req: PosterReq):
         name = req.name.strip()
         if not name:
-            raise HTTPException(400, "Geen afzender opgegeven")
+            raise HTTPException(400, tr("Geen afzender opgegeven"))
         try:
             hidden = db.block_poster(name)
         except sqlite3.OperationalError as e:
@@ -420,11 +445,11 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def nzb(messageid: str):
         s = db.get_spot(messageid)
         if not s:
-            raise HTTPException(404, "Spot niet gevonden")
+            raise HTTPException(404, tr("Spot niet gevonden"))
         try:
             data = svc.get_nzb(messageid)
         except Exception as e:  # noqa: BLE001
-            raise HTTPException(400, str(e))
+            raise HTTPException(400, tr_msg(e))
         safe = "".join(c for c in s["title"] if c.isalnum() or c in " .-_")[:150]
         return Response(data, media_type="application/x-nzb",
                         headers={"Content-Disposition": f'attachment; filename="{safe}.nzb"'})
@@ -437,7 +462,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.post("/api/settings")
     def set_settings(values: dict):
         clean = {k: v for k, v in values.items() if k in DEFAULT_SETTINGS and not (k in SECRET_KEYS and v == MASK)}
+        if "language" in clean and not i18n.known(str(clean["language"] or "")):
+            clean["language"] = ""  # automatisch (taal van de browser)
         db.save_settings(clean)
+        lang_choice["v"] = str(db.settings().get("language") or "")
         svc.server_changed()  # mogelijk andere server of inlog
         try:  # 'nieuwe afzenders verbergen' meteen toepassen (of terugdraaien)
             if db.refresh_new_posters():
@@ -452,16 +480,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             sab = svc.sab()
             return {"ok": True, "version": sab.version(), "categories": sab.categories()}
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": tr_msg(e)}
 
     @app.get("/api/test/nntp")
     def test_nntp():
         try:
             with svc.nntp() as n:
                 count, first, last = n.group(SPOT_GROUP)
-            return {"ok": True, "message": f"Verbonden. {SPOT_GROUP} bevat {count:,} berichten".replace(",", ".")}
+            return {"ok": True, "message": tr("Verbonden. {group} bevat {n} berichten", group=SPOT_GROUP, n=i18n.num(count))}
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": tr_msg(e)}
 
     @app.get("/api/queue")
     def queue():

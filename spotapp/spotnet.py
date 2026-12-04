@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from email.header import decode_header, make_header
 from email.utils import parsedate_to_datetime
 
+from .i18n import N_
+
 SPOT_GROUP = "free.pt"
 NZB_GROUP = "alt.binaries.ftd"
 COMMENT_GROUP = "free.usenet"
@@ -96,7 +98,7 @@ def unspecial_zip(data: bytes) -> bytes:
             return zlib.decompress(raw, wbits)
         except zlib.error:
             continue
-    raise ValueError("NZB kon niet worden uitgepakt")
+    raise ValueError(N_("NZB kon niet worden uitgepakt"))
 
 
 def unspecial_bytes(data: bytes) -> bytes:
@@ -133,7 +135,7 @@ def decode_image(raw: bytes) -> tuple[bytes, str]:
         t = image_type(c)
         if t:
             return c, t
-    raise ValueError("Afbeelding heeft een onbekend formaat")
+    raise ValueError(N_("Afbeelding heeft een onbekend formaat"))
 
 
 def parse_date(value: str) -> int:
