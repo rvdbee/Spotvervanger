@@ -200,6 +200,7 @@ DEFAULT_SETTINGS = {
     "hide_new_posters": False,  # spots van nieuwe afzenders verbergen (geblokkeerde staan in tabel 'blocked')
     "language": "",             # taal van de interface: "" = die van de browser, of "nl", "en", ...
     "comment_name": "",         # naam bij je eigen reacties
+    "nntp_post_host": "",       # server om reacties te plaatsen; "" = automatisch (zie service.post_host)
 }
 
 SECRET_KEYS = {"nntp_pass", "sab_apikey"}

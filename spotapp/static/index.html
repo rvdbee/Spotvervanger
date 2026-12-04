@@ -95,6 +95,8 @@
         <label>Taal van de app <select name="language"><option value="">Automatisch (taal van je browser)</option></select></label>
       </fieldset>
       <fieldset><legend>Usenet-server (voor spots)</legend>
+        <label>Provider <select id="nntp-provider"></select></label>
+        <p class="hint">Staat je provider er niet bij? Kies Anders… en vul de server zelf in.</p>
         <label>Server <input name="nntp_host"></label>
         <div class="row2"><label>Poort <input name="nntp_port" type="number"></label>
         <label class="chk"><input name="nntp_ssl" type="checkbox"> SSL</label></div>
@@ -140,6 +142,8 @@
       <fieldset><legend>Reacties</legend>
         <p class="hint">Reacties worden alleen opgehaald als je bij een spot op "Reacties ophalen" klikt.</p>
         <button type="button" class="btn small" id="purge-cmts">Opgeslagen reacties wissen</button> <span id="purge-res" class="muted"></span>
+        <label>Server om reacties te plaatsen <input name="nntp_post_host" placeholder="automatisch"></label>
+        <p class="hint">Leeg laten: bij Eweka is dat post.eweka.nl, bij andere providers dezelfde server als hierboven. Poort en inlog zijn dezelfde.</p>
       </fieldset>
       <div class="modal-actions"><button class="btn primary" type="submit">Opslaan</button></div>
     </form>

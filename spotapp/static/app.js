@@ -36,6 +36,7 @@ async function loadLanguage() {
   if (Object.keys(L.dict).length) translatePage(document.body);
   const sel = $("#settings-form").elements.language;
   for (const x of L.languages) sel.add(new Option(x.name, x.code));
+  fillProviders();
 }
 
 const state = {
@@ -308,9 +309,12 @@ function detailHead(s, image) {
 }
 
 // Spotnet-smileys in reacties ([img=cool]) als emoji tonen; een onbekende blijft gewoon tekst.
-const SMILEYS = { cool: "😎", wink: "😉", klappen: "👏", vlag: "🇳🇱", respekt: "🙏", exactly: "👌", smile: "🙂",
-  biggrin: "😁", lol: "😂", sad: "🙁", cry: "😢", tong: "😛", thumbsup: "👍" };
+const SMILEYS = { cool: "😎", wink: "😉", klappen: "👏", vlag: "🇳🇱", respekt: "🙏", exactly: "👌", buigen: "🙇",
+  smile: "🙂", biggrin: "😁", lol: "😂", sad: "🙁", cry: "😢", tong: "😛", thumbsup: "👍" };
 const smileys = (html) => html.replace(/\[img=(\w+)\]/g, (m, k) => (SMILEYS[k] ? `<span title="${m}">${SMILEYS[k]}</span>` : m));
+// [quote="naam"]...[/quote] als citaat. Werkt op al ontsnapte tekst (" is dan &quot;), dus er komt geen HTML van buiten mee.
+const quotes = (html) => html.replace(/\[quote(?:=&quot;(.*?)&quot;)?\]\n?([\s\S]*?)\n?\[\/quote\]\n?/g,
+  (m, who, text) => `<blockquote class="cmt-q">${who ? `<b>${who}</b>: ` : ""}${text}</blockquote>`);
 
 // Reacties worden alleen op verzoek opgehaald (knop), daarna staan ze bewaard.
 function commentsHtml(info, { busy = false, error = "" } = {}) {
@@ -322,7 +326,7 @@ function commentsHtml(info, { busy = false, error = "" } = {}) {
   let body = list.map((c) => `<div class="cmt">
       <div class="cmt-h"><b>${esc(c.poster || t("Onbekend"))}</b> <span class="muted">${fmtAge(c.stamp)}</span>
         ${c.rating ? `<span class="rate" title="${esc(t("Waardering {n} van 10", { n: c.rating }))}">★ ${c.rating}</span>` : ""}</div>
-      ${c.body ? `<div class="cmt-b">${smileys(esc(c.body))}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
+      ${c.body ? `<div class="cmt-b">${quotes(smileys(esc(c.body)))}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
     </div>`).join("");
   const muted = (text) => `<p class="muted">${esc(text)}</p>`;
   if (busy) body = muted(t("Reacties zoeken op de server…")) + body;
@@ -748,6 +752,31 @@ async function loadQueue() {
 }
 
 // ---------- Instellingen ----------
+// Bekende providers: kies er een en server, poort (563) en SSL staan goed. De server om te plaatsen regelt
+// de app zelf (Eweka: post.eweka.nl). Anders… = zelf invullen.
+const PROVIDERS = [["Eweka", "news.eweka.nl"], ["Newshosting", "news.newshosting.com"], ["XS News", "reader.xsnews.nl"],
+  ["Tweaknews", "news.tweaknews.eu"], ["Usenet.Farm", "news.usenet.farm"], ["Sunny Usenet", "news.sunnyusenet.com"],
+  ["Frugal Usenet", "news.frugalusenet.com"], ["NewsDemon", "news.newsdemon.com"], ["UsenetServer", "news.usenetserver.com"],
+  ["Easynews", "secure.news.easynews.com"], ["Giganews", "news.giganews.com"], ["UsenetExpress", "news.usenetexpress.com"],
+  ["Newsgroup Ninja", "news.newsgroup.ninja"]];
+function fillProviders() {
+  const sel = $("#nntp-provider");
+  for (const [name] of PROVIDERS) sel.add(new Option(name, name));
+  sel.add(new Option(t("Anders…"), ""));
+}
+function syncProvider() {  // de keuzelijst volgt wat er bij Server staat
+  const host = $("#settings-form").elements.nntp_host.value.trim().toLowerCase();
+  $("#nntp-provider").value = PROVIDERS.find(([, h]) => h === host)?.[0] || "";
+}
+$("#nntp-provider").addEventListener("change", (e) => {
+  const f = $("#settings-form"), p = PROVIDERS.find(([n]) => n === e.target.value);
+  if (!p) return f.elements.nntp_host.focus();
+  f.elements.nntp_host.value = p[1];
+  f.elements.nntp_port.value = 563;
+  f.elements.nntp_ssl.checked = true;
+});
+$("#settings-form").elements.nntp_host.addEventListener("input", syncProvider);
+
 async function openSettings() {
   const s = await api("/api/settings");
   const f = $("#settings-form");
@@ -757,6 +786,7 @@ async function openSettings() {
     else el.value = s[el.name];
   }
   f.elements.language.value = L.choice || "";
+  syncProvider();
   syncEroticBoxes();
   $("#purge-res").textContent = "";
   $("#block-name").value = "";

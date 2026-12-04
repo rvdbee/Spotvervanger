@@ -25,7 +25,9 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
    `python` folder. If you see *Windows protected your PC*, click *More info* and then *Run anyway*.
 3. Your browser opens `http://127.0.0.1:8765` (bookmark it; on Windows that is faster than `localhost`).
 4. Click **Settings** and fill in:
-   - **Usenet server**: for example `news.eweka.nl`, port `563`, SSL on, with your username and password.
+   - **Usenet server**: choose your provider from the list, for example Eweka, and fill in your username and
+     password. If your provider is not in the list, choose *Other…* and fill in the server yourself (usually port
+     `563` with SSL on).
      Click *Test connection*.
    - **SABnzbd**: address `http://localhost:8080` (or whichever port you use) and the API key
      (SABnzbd → Config → General → API Key). Click *Test SABnzbd*; it also shows your SAB categories.
@@ -71,7 +73,9 @@ Want to look around first without setting anything up? Double-click **`start-dem
   (or Ctrl+Enter). Your comment then appears in the newsgroup just like a comment from Spotnet, and can be read in
   Spotnet, Spotweb and Spotvervanger. Note: a comment is public and cannot be deleted afterwards. Your comments
   are signed with a key of your own, which the app creates the first time and keeps in `data/spots.db`; if you take
-  the `data` folder with you to a new version, you stay the same author.
+  the `data` folder with you to a new version, you stay the same author. With Eweka, posting goes through
+  `post.eweka.nl`; the app takes care of that. If another provider has a separate server for posting, fill it in
+  under Settings → *Comments*.
 - **Adult**: by default not shown under *All*, only under the Adult category. In Settings you can also hide adult
   content completely (the category on the left disappears too, and searching no longer finds it).
 - **Block a poster**: click 🚫 next to the poster's name (or *Block* in an opened spot). All their spots then

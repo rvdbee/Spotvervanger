@@ -39,6 +39,17 @@ def _app_version() -> str:
 NEWSREADER = ("Spotvervanger " + _app_version()).strip()  # in de kop X-Newsreader van eigen reacties
 
 
+def post_host(settings: dict) -> str:
+    """De server om reacties te plaatsen. Leeg bij Instellingen: bij Eweka post.eweka.nl (news.eweka.nl weigert
+    plaatsen met '440 Posting Not Allowed'; Spotnet stelt het net zo in), anders dezelfde server als voor het
+    lezen. Poort en inlog zijn dezelfde."""
+    host = str(settings.get("nntp_post_host") or "").strip()
+    if host:
+        return host
+    main = str(settings.get("nntp_host") or "").strip()
+    return "post.eweka.nl" if main.lower().rstrip(".").endswith(".eweka.nl") else main
+
+
 def _connection_problem(e: Exception) -> bool:
     return isinstance(e, OSError) or (isinstance(e, NNTPError) and e.code in (0, 400, 503))
 
@@ -179,13 +190,14 @@ class SpotService:
         self.image_dir = self.cache_dir.parent / "image-cache"
 
     # --- verbindingen ---
-    def nntp(self) -> NNTP:
+    def nntp(self, host: str | None = None) -> NNTP:
+        """Verbinding met de Usenet-server uit Instellingen (of met `host`, met dezelfde poort en inlog)."""
         if self._nntp_factory:
             return self._nntp_factory()
         s = self.db.settings()
         if not s["nntp_host"] or not s["nntp_user"]:
             raise NNTPError(0, N_("Vul eerst je Usenet-server en inloggegevens in bij Instellingen"))
-        return NNTP(s["nntp_host"], int(s["nntp_port"]), bool(s["nntp_ssl"]), s["nntp_user"], s["nntp_pass"])
+        return NNTP(host or s["nntp_host"], int(s["nntp_port"]), bool(s["nntp_ssl"]), s["nntp_user"], s["nntp_pass"])
 
     def sab(self) -> Sab:
         s = self.db.settings()
@@ -497,8 +509,14 @@ class SpotService:
         demo = mid.endswith("@demo.spot")
         if not demo:
             # Een eigen verbinding, zonder automatisch opnieuw proberen: zo kan een reactie nooit dubbel komen
-            with self.nntp() as c:
-                c.post(article)
+            try:
+                with self.nntp(post_host(self.db.settings())) as c:
+                    c.post(article)
+            except NNTPError as e:
+                if e.code == 440:  # deze server laat niet plaatsen
+                    raise NNTPError(440, N_("De server staat plaatsen niet toe. Vul bij Instellingen onder Reacties "
+                                            "de server voor plaatsen in") + ": " + e.msg) from e
+                raise
             log.info("Reactie geplaatst op %s: %s", mid, cmid)
         try:
             self.db.save_settings({"comment_name": name})
