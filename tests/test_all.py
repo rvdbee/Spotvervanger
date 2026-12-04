@@ -741,7 +741,7 @@ def test_post_comment_refused(env3):
     assert post(messageid="bestaat-niet@spot.net").status_code == 404
     srv.post_reply = b"440 posting not allowed"
     r = post()
-    assert r.status_code == 502 and "440 posting not allowed" in r.json()["detail"]
+    assert r.status_code == 502 and "440 " in r.json()["detail"] and r.json()["detail"].endswith(": posting not allowed")
     r = client.post("/api/post-comment", headers={"Accept-Language": "en"},
                     json={"messageid": "w1@spot.net", "body": "Prima!", "name": ""})
     assert r.json()["detail"] == "Fill in your name; it is shown with your comment"
@@ -751,6 +751,34 @@ def test_post_comment_refused(env3):
     r = client.post("/api/post-comment", headers={"Origin": "https://evil.example"},
                     json={"messageid": "w1@spot.net", "body": "Prima!", "name": "R"})
     assert r.status_code == 403 and srv.posted == []
+
+
+@pytest.mark.parametrize("host,post,expected", [
+    ("news.eweka.nl", "", "post.eweka.nl"),           # Eweka laat niet plaatsen via news.eweka.nl (440)
+    ("News.Eweka.NL", "", "post.eweka.nl"),
+    ("news.newshosting.com", "", "news.newshosting.com"),
+    ("news.eweka.nl", " eigen.server.nl ", "eigen.server.nl"),  # zelf ingevuld gaat voor
+])
+def test_post_host(host, post, expected):
+    from spotapp.service import post_host
+    assert post_host({"nntp_host": host, "nntp_post_host": post}) == expected
+
+
+def test_post_comment_uses_post_server(env3, monkeypatch):
+    client, svc, db, srv = env3
+    svc.sync()
+    hosts, real = [], svc.nntp
+    monkeypatch.setattr(svc, "nntp", lambda host=None: hosts.append(host) or real(host))
+    db.save_settings({"nntp_post_host": "127.0.0.1"})
+    assert client.post("/api/post-comment", json={"messageid": "w1@spot.net", "body": "Top", "name": "R"}).status_code == 200
+    assert hosts == ["127.0.0.1"]
+    # Weigert de server het plaatsen, dan zegt de melding waar je de server voor plaatsen invult
+    srv.post_reply = b"440 Posting Not Allowed"
+    for lang, hint in (("nl", "Vul bij Instellingen onder Reacties de server voor plaatsen in: Posting Not Allowed"),
+                       ("en", "Fill in the server for posting in Settings under Comments: Posting Not Allowed")):
+        r = client.post("/api/post-comment", headers={"Accept-Language": lang},
+                        json={"messageid": "w1@spot.net", "body": "Top", "name": "R"})
+        assert r.status_code == 502 and r.json()["detail"].endswith(hint) and "440" in r.json()["detail"]
 
 
 def test_post_comment_demo(tmp_path):

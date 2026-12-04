@@ -378,5 +378,12 @@
  "Je reactie is te kort": "Your comment is too short",
  "Je reactie is te lang: hooguit {n} tekens": "Your comment is too long: at most {n} characters",
  "Reactie plaatsen mislukt: {err}": "Posting the comment failed: {err}",
- "Geen antwoord van de server na het versturen. Kijk over een paar minuten met Reacties ophalen of je reactie toch geplaatst is": "No answer from the server after sending. In a few minutes, use Fetch comments to check whether your comment was posted after all"
+ "Geen antwoord van de server na het versturen. Kijk over een paar minuten met Reacties ophalen of je reactie toch geplaatst is": "No answer from the server after sending. In a few minutes, use Fetch comments to check whether your comment was posted after all",
+ "Provider": "Provider",
+ "Anders…": "Other…",
+ "Staat je provider er niet bij? Kies Anders… en vul de server zelf in.": "Provider not in the list? Choose Other… and fill in the server yourself.",
+ "Server om reacties te plaatsen": "Server for posting comments",
+ "automatisch": "automatic",
+ "Leeg laten: bij Eweka is dat post.eweka.nl, bij andere providers dezelfde server als hierboven. Poort en inlog zijn dezelfde.": "Leave empty: for Eweka that is post.eweka.nl, for other providers the same server as above. Port and login are the same.",
+ "De server staat plaatsen niet toe. Vul bij Instellingen onder Reacties de server voor plaatsen in": "The server does not allow posting. Fill in the server for posting in Settings under Comments"
 }

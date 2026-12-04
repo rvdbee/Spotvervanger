@@ -23,7 +23,8 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
    *Toch uitvoeren*.
 3. Je browser opent `http://127.0.0.1:8765` (zet die in je favorieten; dat is op Windows sneller dan `localhost`).
 4. Klik op **Instellingen** en vul in:
-   - **Usenet-server**: bijvoorbeeld `news.eweka.nl`, poort `563`, SSL aan, met je gebruikersnaam en wachtwoord.
+   - **Usenet-server**: kies je provider in de lijst, bijvoorbeeld Eweka, en vul je gebruikersnaam en wachtwoord in.
+     Staat je provider er niet bij, kies dan *Anders…* en vul de server zelf in (meestal poort `563` met SSL aan).
      Klik op *Test verbinding*.
    - **SABnzbd**: adres `http://localhost:8080` (of de poort die jij gebruikt) en de API-key
      (SABnzbd → Config → General → API Key). Klik op *Test SABnzbd*; je ziet dan ook je SAB-categorieën.
@@ -72,6 +73,8 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   in Spotnet, Spotweb en Spotvervanger te lezen. Let op: een reactie is openbaar en kan niet meer worden
   verwijderd. Je reacties worden ondertekend met een eigen sleutel, die de app de eerste keer maakt en in
   `data/spots.db` bewaart; neem je de map `data` mee naar een nieuwe versie, dan blijf je dezelfde schrijver.
+  Bij Eweka gaat plaatsen via `post.eweka.nl`; dat regelt de app zelf. Heeft een andere provider daar een aparte
+  server voor, vul die dan in bij Instellingen onder *Reacties*.
 - **Erotiek**: standaard niet onder *Alles*, alleen onder de categorie Erotiek. Bij Instellingen kun je erotiek
   ook helemaal verbergen (dan verdwijnt ook de categorie links, en zoeken vindt het niet meer).
 - **Afzender blokkeren**: klik op 🚫 bij de naam van de afzender (of op *Blokkeren* in een geopende spot). Al zijn
