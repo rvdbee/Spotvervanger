@@ -28,6 +28,7 @@ SCHEMA_VERSION = 5
 log = logging.getLogger("spotapp")
 ID_BITS = 20
 ID_MASK = (1 << ID_BITS) - 1
+POSTED_ARTNUM = 1 << 62  # eigen reactie die we nog niet op de server zagen (staat dan onderaan)
 # Redenen om een spot te verbergen (bits in spots.hidden)
 HIDE_BLOCKED = 1   # afzender geblokkeerd
 HIDE_NEW = 2       # nieuwe afzender (alleen met de optie 'hide_new_posters')
@@ -198,6 +199,7 @@ DEFAULT_SETTINGS = {
     "hide_erotiek_all": False,  # erotiek helemaal niet tonen
     "hide_new_posters": False,  # spots van nieuwe afzenders verbergen (geblokkeerde staan in tabel 'blocked')
     "language": "",             # taal van de interface: "" = die van de browser, of "nl", "en", ...
+    "comment_name": "",         # naam bij je eigen reacties
 }
 
 SECRET_KEYS = {"nntp_pass", "sab_apikey"}
@@ -767,6 +769,13 @@ class DB:
                 [(spot_id, cid, num, rating, poster, body) for cid, num, rating, poster, body in found])
             c.execute("INSERT OR REPLACE INTO comment_scans(spot_id, upto, done, at) VALUES (?,?,?,?)",
                       (spot_id, int(upto), int(bool(done)), int(time.time())))
+
+    def add_posted_comment(self, spot_id: int, comment_id: int, poster: str, body: str):
+        """Een zojuist geplaatste eigen reactie, meteen te zien. Zodra 'Reacties ophalen' hem op de server
+        vindt, krijgt hij daar zijn echte artikelnummer (zelfde id)."""
+        with self.conn() as c:
+            c.execute("INSERT OR IGNORE INTO comments(spot_id, id, artnum, rating, poster, body) VALUES (?,?,?,?,?,?)",
+                      (spot_id, comment_id, POSTED_ARTNUM, 0, poster, body))
 
     def purge_comments(self) -> int:
         """Alle bewaarde reacties wissen (ook de verwijzingen die versie 3 bij het ophalen verzamelde)."""

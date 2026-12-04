@@ -123,6 +123,12 @@ class PosterReq(BaseModel):
     name: str
 
 
+class CommentReq(BaseModel):
+    messageid: str
+    body: str
+    name: str
+
+
 def create_app(db_path: str | None = None, data_dir: str | None = None, service: SpotService | None = None,
                start_scheduler: bool = True, demo: bool = False) -> FastAPI:
     data = Path(data_dir or os.environ.get("SPOTAPP_DATA", Path.cwd() / "data"))
@@ -407,6 +413,21 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except Exception as e:  # noqa: BLE001
             log.warning("Reacties ophalen mislukt (%s): %s", messageid, e)
             raise HTTPException(502, tr("Reacties konden niet worden opgehaald: {err}", err=tr_msg(e)))
+
+    @app.post("/api/post-comment")
+    def post_comment(req: CommentReq):
+        """Een reactie plaatsen (openbaar, en niet meer te verwijderen)."""
+        try:
+            return svc.post_comment(req.messageid, req.body, req.name)
+        except LookupError as e:
+            raise HTTPException(404, tr_msg(e))
+        except ValueError as e:  # naam of tekst klopt niet
+            raise HTTPException(400, tr_msg(e))
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Reactie plaatsen mislukt (%s): %s", req.messageid, e)
+            raise HTTPException(502, tr("Reactie plaatsen mislukt: {err}", err=tr_msg(e)))
 
     @app.post("/api/purge/comments")
     def purge_comments():

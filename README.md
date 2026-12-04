@@ -65,7 +65,13 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Reacties op verzoek**: in een geopende spot klik je op *Reacties ophalen*; hij zoekt dan alleen de reacties
   op die ene spot (met waardering). Daarna staan ze bewaard en zie je op de regel 💬 met het aantal.
   Bij een spot die nog geen maand oud is kun je later op *Opnieuw ophalen* klikken voor nieuwe reacties.
-  Bij Instellingen wist *Opgeslagen reacties wissen* ze allemaal.
+  Bij Instellingen wist *Opgeslagen reacties wissen* ze allemaal. Smileys uit Spotnet, zoals `[img=klappen]`,
+  zie je als emoji.
+- **Zelf reageren**: onder de reacties van een geopende spot typ je je reactie en je naam, en klik je op
+  *Plaatsen* (of Ctrl+Enter). Je reactie staat dan net als een reactie uit Spotnet in de nieuwsgroep, en is
+  in Spotnet, Spotweb en Spotvervanger te lezen. Let op: een reactie is openbaar en kan niet meer worden
+  verwijderd. Je reacties worden ondertekend met een eigen sleutel, die de app de eerste keer maakt en in
+  `data/spots.db` bewaart; neem je de map `data` mee naar een nieuwe versie, dan blijf je dezelfde schrijver.
 - **Erotiek**: standaard niet onder *Alles*, alleen onder de categorie Erotiek. Bij Instellingen kun je erotiek
   ook helemaal verbergen (dan verdwijnt ook de categorie links, en zoeken vindt het niet meer).
 - **Afzender blokkeren**: klik op 🚫 bij de naam van de afzender (of op *Blokkeren* in een geopende spot). Al zijn
@@ -114,7 +120,8 @@ in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
 
 ## Bestanden
 
-- `data/spots.db`: database met spots, instellingen (ook je wachtwoorden, alleen lokaal) en geschiedenis.
+- `data/spots.db`: database met spots, instellingen (ook je wachtwoorden, alleen lokaal), geschiedenis en de sleutel
+  waarmee je reacties worden ondertekend.
   Verwijder je dit bestand, dan begint hij opnieuw (instellingen moet je dan ook opnieuw invullen).
 - `data/nzb-cache/`: opgehaalde NZB's.
 - `data/image-cache/`: afbeeldingen van spots die je hebt geopend.
@@ -139,6 +146,9 @@ in `alt.binaries.ftd` en wordt opgehaald als je de spot opent.
 Reacties staan in `free.usenet` en verwijzen (References) naar hun spot. Klik je op *Reacties ophalen*, dan zoekt
 de app met een paar steekproeven het stuk van die groep op van een dag voor tot 30 dagen na de spot, laat de server
 daarin zoeken naar berichten die naar de spot verwijzen (XPAT, of anders XHDR/XOVER) en haalt alleen die op.
+Een eigen reactie gaat naar `free.usenet`, opgemaakt zoals Spotnet het doet: ondertekend met een eigen
+RSA-sleutel (384 bits, zoals Spotnet) over het message-id, met een 'hashcash' in het message-id tegen spam
+(de SHA-1 ervan begint met 0000) en de tekst in ISO-8859-1.
 De categorie komt uit de codes van de spot: type z3 of een erotisch genre (d23-d26, d72-d89) is erotiek,
 verder z0 film, z1 serie, z2 boek.
 "Nieuw" gaat op volgorde van binnenkomst op de server (artikelnummer), zodat ook een spot die wat later

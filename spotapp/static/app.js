@@ -307,6 +307,11 @@ function detailHead(s, image) {
     </div></div>`;
 }
 
+// Spotnet-smileys in reacties ([img=cool]) als emoji tonen; een onbekende blijft gewoon tekst.
+const SMILEYS = { cool: "😎", wink: "😉", klappen: "👏", vlag: "🇳🇱", respekt: "🙏", exactly: "👌", smile: "🙂",
+  biggrin: "😁", lol: "😂", sad: "🙁", cry: "😢", tong: "😛", thumbsup: "👍" };
+const smileys = (html) => html.replace(/\[img=(\w+)\]/g, (m, k) => (SMILEYS[k] ? `<span title="${m}">${SMILEYS[k]}</span>` : m));
+
 // Reacties worden alleen op verzoek opgehaald (knop), daarna staan ze bewaard.
 function commentsHtml(info, { busy = false, error = "" } = {}) {
   const list = info?.comments || [];
@@ -317,7 +322,7 @@ function commentsHtml(info, { busy = false, error = "" } = {}) {
   let body = list.map((c) => `<div class="cmt">
       <div class="cmt-h"><b>${esc(c.poster || t("Onbekend"))}</b> <span class="muted">${fmtAge(c.stamp)}</span>
         ${c.rating ? `<span class="rate" title="${esc(t("Waardering {n} van 10", { n: c.rating }))}">★ ${c.rating}</span>` : ""}</div>
-      ${c.body ? `<div class="cmt-b">${esc(c.body)}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
+      ${c.body ? `<div class="cmt-b">${smileys(esc(c.body))}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
     </div>`).join("");
   const muted = (text) => `<p class="muted">${esc(text)}</p>`;
   if (busy) body = muted(t("Reacties zoeken op de server…")) + body;
@@ -346,6 +351,58 @@ async function fetchComments() {
   $("#d-cmts").innerHTML = commentsHtml(state.detail.cmts, { error });
 }
 
+// Zelf reageren. Wat je typt blijft per spot bewaard, ook als je de spot sluit en later weer opent.
+const drafts = new Map();
+function postFormHtml(mid) {
+  return `<textarea name="body" rows="3" maxlength="5000" placeholder="${esc(t("Schrijf een reactie…"))}">${esc(drafts.get(mid) || "")}</textarea>
+    <div class="cmt-post-row">
+      <input name="name" maxlength="30" autocomplete="nickname" placeholder="${esc(t("Je naam"))}" title="${esc(t("Naam bij je reacties"))}" value="${esc(state.commentName || "")}">
+      <button class="btn primary small" type="submit" title="Ctrl+Enter">${esc(t("Plaatsen"))}</button>
+      <span class="muted small">${esc(t("Openbaar, en niet meer te verwijderen."))}</span>
+    </div>
+    <p class="err-text hidden" data-post-err></p>`;
+}
+
+async function loadCommentName() {
+  if (state.commentName !== undefined) return;
+  state.commentName = "";
+  try { state.commentName = (await api("/api/settings")).comment_name || ""; } catch { /* dan leeg */ }
+  const f = $("#d-post");
+  if (f && !f.elements.name.value) f.elements.name.value = state.commentName;
+}
+
+async function postComment(form) {
+  const { mid, seq } = state.detail;
+  const btn = $("button[type=submit]", form), err = $("[data-post-err]", form);
+  const name = form.elements.name.value.trim();
+  err.classList.add("hidden");
+  if (!name) {
+    form.elements.name.focus();
+    err.textContent = t("Vul je naam in, die staat bij je reactie");
+    return err.classList.remove("hidden");
+  }
+  btn.disabled = true;
+  btn.textContent = t("Plaatsen…");
+  let info;
+  try {
+    info = await api("/api/post-comment", { method: "POST", body: { messageid: mid, body: form.elements.body.value, name } });
+  } catch (e) {
+    err.textContent = e.message;
+    err.classList.remove("hidden");
+  }
+  btn.disabled = false;
+  btn.textContent = t("Plaatsen");
+  if (!info) return;
+  drafts.delete(mid);
+  state.commentName = name;
+  toast(esc(info.demo ? t("Demo: je reactie is niet echt geplaatst") : t("Je reactie is geplaatst")), "ok");
+  setCommentCount(mid, info.comments.length + info.pending);
+  if (seq !== detailSeq) return;  // intussen een andere spot geopend
+  form.elements.body.value = "";
+  state.detail.cmts = info;
+  $("#d-cmts").innerHTML = commentsHtml(info);
+}
+
 let detailSeq = 0;
 async function openDetail(mid, { toComments = false } = {}) {
   const seq = ++detailSeq;
@@ -354,8 +411,10 @@ async function openDetail(mid, { toComments = false } = {}) {
   $("#drawer").classList.remove("hidden");
   $("#drawer-body").innerHTML = `<div id="d-head">${s ? detailHead(s, null) : ""}</div>
     <div id="d-desc"><p class="muted">${esc(t("Beschrijving laden…"))}</p></div>
-    <section id="d-cmts" class="cmts">${commentsHtml(null)}</section>`;
+    <section id="d-cmts" class="cmts">${commentsHtml(null)}</section>
+    <form id="d-post" class="cmt-post">${postFormHtml(mid)}</form>`;
   $("#drawer").scrollTop = 0;
+  loadCommentName();
   const comments = api("/api/comments/" + encodeURIComponent(mid)).catch((err) => err);
   try {
     const d = await api("/api/spot/" + encodeURIComponent(mid));
@@ -377,6 +436,20 @@ $("#drawer").addEventListener("click", (e) => {
   if (e.target.dataset.sendD) sendSpots([e.target.dataset.sendD]);
   if (e.target.dataset.showD) { $("#drawer").classList.add("hidden"); openShowFromSpot(e.target.dataset.showD); }
   if (e.target.dataset.blockD) { $("#drawer").classList.add("hidden"); blockPoster(e.target.dataset.blockD); }
+});
+$("#drawer").addEventListener("submit", (e) => {
+  if (e.target.id !== "d-post") return;
+  e.preventDefault();
+  postComment(e.target);
+});
+$("#drawer").addEventListener("input", (e) => {
+  if (e.target.name === "body" && e.target.form?.id === "d-post") drafts.set(state.detail.mid, e.target.value);
+});
+$("#drawer").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.form?.id === "d-post") {
+    e.preventDefault();
+    e.target.form.requestSubmit();
+  }
 });
 
 // ---------- Afzenders blokkeren ----------
