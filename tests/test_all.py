@@ -797,11 +797,12 @@ def test_post_comment_demo(tmp_path):
 
 
 def test_comments_in_a_big_group(tmp_path):
-    """Zoeken in een grote groep: met een handvol steekproeven naar de juiste periode, en
-    alleen reacties tot 30 dagen na de spot. Daarna is die spot klaar: niets meer te zoeken."""
+    """Zoeken in een grote groep: met een handvol steekproeven naar de juiste periode. Bij een oude spot
+    de eerste 30 dagen na de spot en de laatste 30 dagen (voor een nieuwe reactie, zoals je eigen); wat
+    daartussen ligt slaan we over. Opnieuw ophalen bekijkt alleen wat er sindsdien bij kwam."""
     now = int(time.time())
     fmt = lambda t: time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(t))
-    spot_t = now - 60 * 86400
+    spot_t = now - 100 * 86400
     ov = [{"num": 7, "subject": "Oud.2026.1080p", "from": "Bart <k@17a09d07z00.1.1.1.0.S>", "date": fmt(spot_t), "mid": "old@spot.net"}]
     comments, heads, bodies = [], {}, {}
     n = 100_000
@@ -811,13 +812,17 @@ def test_comments_in_a_big_group(tmp_path):
             t -= 400 * 86400
         comments.append({"num": n + i, "subject": "Re", "from": "X <x@y>", "date": fmt(t), "mid": f"r{i}@spot.net",
                          "refs": "<other@spot.net>"})
-    hits = {}
-    for days, k in [(-0.5, 3000), (2, 6000), (29, 8900), (45, 10400)]:  # reacties op 'old' op deze dagen na de spot
-        k = next(j for j in range(12_000) if spotnet.parse_date(comments[j]["date"]) >= spot_t + days * 86400 and j % 97)
+
+    def comment_on_old(k, text):
         comments[k]["refs"] = "<old@spot.net>"
         mid = comments[k]["mid"]
         heads[mid] = [f"Message-ID: <{mid}>", f"Date: {comments[k]['date']}", "From: Lezer <l@x>", "References: <old@spot.net>"]
-        bodies[mid] = f"na {days} dagen".encode()
+        bodies[mid] = text.encode()
+
+    hits = {}
+    for days in (-0.5, 2, 29, 50, 85):  # reacties op 'old' op deze dagen na de spot (die is 100 dagen oud)
+        k = next(j for j in range(12_000) if spotnet.parse_date(comments[j]["date"]) >= spot_t + days * 86400 and j % 97)
+        comment_on_old(k, f"na {days} dagen")
         hits[days] = comments[k]["num"]
     srv = FakeNNTPServer("free.pt", ov, heads, bodies, groups={"free.usenet": comments})
     svc, db = _svc(tmp_path, srv)
@@ -825,17 +830,28 @@ def test_comments_in_a_big_group(tmp_path):
     t0 = time.time()
     info = svc.fetch_comments("old@spot.net")
     took = time.time() - t0
-    assert [c["body"] for c in info["comments"]] == ["na -0.5 dagen", "na 2 dagen", "na 29 dagen"]  # 45 dagen: te laat
+    # 50 dagen na de spot valt tussen de eerste maand en de laatste 30 dagen: overgeslagen
+    assert [c["body"] for c in info["comments"]] == ["na -0.5 dagen", "na 2 dagen", "na 29 dagen", "na 85 dagen"]
     assert info["complete"]
     probes = [x for x in srv.commands if x.startswith("XOVER")]
-    assert len(probes) <= 30, probes
-    xpat = [x for x in srv.commands if x.startswith("XPAT")]
-    lo, hi = (int(v) for v in xpat[-1].split()[2].split("-"))
-    assert lo <= hits[-0.5] and hits[29] <= hi and hi - lo < 3100 + 2 * 2000, xpat  # ongeveer 31 dagen van de 120
+    assert len(probes) <= 45, probes
+    xpat = [[int(v) for v in x.split()[2].split("-")] for x in srv.commands if x.startswith("XPAT")]
+    (lo1, hi1), (lo2, hi2) = xpat[-2:]
+    assert lo1 <= hits[-0.5] and hits[29] <= hi1 and hi1 - lo1 < 3100 + 2 * 2000, xpat  # ongeveer 31 dagen
+    assert lo2 <= hits[85] and hi2 == n + 11_999 and hi2 - lo2 < 3000 + 2 * 2000, xpat  # de laatste 30 dagen
+    assert hi1 < hits[50] < lo2
     assert took < 5
     srv.commands.clear()
     assert svc.fetch_comments("old@spot.net")["comments"] == info["comments"]
-    assert not [x for x in srv.commands if x.startswith(("XPAT", "XHDR", "XOVER", "ARTICLE"))]  # al klaar
+    assert not [x for x in srv.commands if x.startswith(("XPAT", "XHDR", "XOVER", "ARTICLE"))]  # niets nieuws
+    # Een nieuwe reactie op de oude spot (zoals je eigen) komt er bij Opnieuw ophalen gewoon bij
+    comments.append({"num": n + 12_000, "subject": "Re", "from": "X <x@y>", "date": fmt(now), "mid": "eigen@spot.net",
+                     "refs": "<other@spot.net>"})
+    comment_on_old(12_000, "mijn reactie")
+    srv.commands.clear()
+    info = svc.fetch_comments("old@spot.net")
+    assert [c["body"] for c in info["comments"]][-1] == "mijn reactie" and len(info["comments"]) == 5
+    assert [x for x in srv.commands if x.startswith("XPAT")] == [f"XPAT References {n + 12_000}-{n + 12_000} *old@spot.net*"]
     srv.close()
 
 
