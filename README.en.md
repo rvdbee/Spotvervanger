@@ -22,7 +22,7 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
 1. Under **Releases** (on the right of this page), download the latest `Spotvervanger-...-windows.zip` and unzip
    it, for example into `Documents`. You then get a folder `Spotvervanger-...` with `start.bat` in it.
 2. Double-click **`start.bat`**. Nothing needs to be installed: Python and the required packages are in the
-   `python` folder. If you see *Windows protected your PC*, click *More info* and then *Run anyway*.
+   `app` folder. If you see *Windows protected your PC*, click *More info* and then *Run anyway*.
 3. Your browser opens `http://127.0.0.1:8765` (bookmark it; on Windows that is faster than `localhost`).
 4. Click **Settings** and fill in:
    - **Usenet server**: choose your provider from the list, for example Eweka, and fill in your username and
@@ -112,11 +112,29 @@ Fetching the comments on a spot takes a few samples and one search on the server
 
 ## Updating to a new version
 
-Your settings (including your Usenet and SABnzbd details), history and spots are in the `data` folder, next to
-`start.bat`. You take that folder with you to the new version, so there is nothing to set up again.
+From version 9.0 on, Spotvervanger updates itself. When a new version is available, the top right of the app says
+so, where it normally shows the version number. Click it and then **Update now**: the app downloads the new
+version from GitHub, checks the file (SHA-256), tries it out and restarts itself. The page then reloads by itself.
+Your settings and spots stay as they are. Updating only works on the PC itself, not from a phone or laptop.
+
+- Does the new version not work well? Click the version number and then **Back to ...**: the previous version is
+  kept. If a new version does not start at all, the app goes back to the previous one by itself.
+- Checking happens at startup and then every day. The app then asks GitHub for the list of versions; your
+  settings and data are not sent along. You can switch it off in **Settings → Updates**. That is also where you
+  switch on **beta versions**: you get those earlier, but they are less tested. If you already use a beta version,
+  you also get the next beta.
+- Every version is in its own folder under `app`, with its own Python; `app\current.txt` says which version
+  `start.bat` starts. A change in your own `start.bat` is kept when updating.
+- If a new version converts the database, the app first makes a backup in `data\backup`.
+
+### From a version older than 9.0
+
+An older version cannot update itself yet, so you do this once by hand. Your settings (including your Usenet and
+SABnzbd details), history and spots are in the `data` folder, next to `start.bat`. You take that folder with you to
+the new version, so there is nothing to set up again.
 
 1. Close the black window of the running app.
-2. Under **Releases**, download the new zip and unzip it. You get a new folder, for example `Spotvervanger-7.0`.
+2. Under **Releases**, download the new zip and unzip it. You get a new folder, for example `Spotvervanger-9.0`.
 3. Copy the `data` folder from your old folder into the new folder, next to `start.bat`. With the whole history
    it is over 1 GB, so copying takes a moment.
 4. Double-click `start.bat` in the new folder. An older database is converted automatically at startup (the first
@@ -178,7 +196,10 @@ python3 -m venv .venv
 
 Increase the number in `VERSION` and put the change on `main`. GitHub Actions
 ([windows-zip.yml](.github/workflows/windows-zip.yml)) then runs the tests, builds the zip with the embeddable
-Python from python.org and the packages included, tries it out on Windows and puts it under Releases.
+Python from python.org and the packages included, tries it out on Windows (including updating from a previous
+version and going back) and puts it under Releases. A number with a letter, such as `9.0b1`, becomes a beta version
+(*Pre-release*): only people who switch on beta versions get it, and on GitHub the previous regular version stays
+*Latest*.
 
 ## Responsibility
 

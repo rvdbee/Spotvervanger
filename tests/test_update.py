@@ -1,0 +1,301 @@
+"""Bijwerken vanuit de app (spotapp/update.py). De echte test met start.bat en de meegeleverde Python
+draait op Windows in GitHub Actions (tests/windows_update.py)."""
+import hashlib
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from spotapp import update
+from spotapp.app import create_app
+from spotapp.db import DB, SCHEMA_VERSION
+from spotapp.update import Layout, UpdateError, Updater, parse_version
+
+ROOT = Path(__file__).resolve().parent.parent
+os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")
+
+
+def test_versions_in_order():
+    order = ["8.3", "9.0a1", "9.0b1", "9.0b2", "9.0rc1", "9.0", "9.0.1", "9.1", "9.10", "10.0"]
+    parsed = [parse_version(v) for v in order]
+    assert parsed == sorted(parsed) and len(set(parsed)) == len(order)
+    assert parse_version("9") == parse_version("9.0") == parse_version("v9.0.0")
+    assert [parse_version(v) for v in ("", "9.0-beta", "abc", "9.0b", None)] == [None] * 5
+    assert update.is_beta("9.0b1") and update.is_beta("9.0rc2") and not update.is_beta("9.0")
+
+
+def _release(tag, prerelease=False, draft=False, asset=True, digest=True):
+    ver = tag.lstrip("v")
+    name = f"Spotvervanger-{ver}-windows.zip"
+    return {"tag_name": tag, "prerelease": prerelease, "draft": draft, "published_at": "2026-12-04T15:00:00Z",
+            "html_url": f"https://github.com/rvdbee/Spotvervanger/releases/tag/{tag}",
+            "assets": [{"name": name, "size": 1234, "digest": "sha256:" + "ab" * 32 if digest else None,
+                        "browser_download_url": f"https://github.com/rvdbee/Spotvervanger/releases/download/{tag}/{name}"}]
+            if asset else []}
+
+
+def test_choose_newest_release():
+    rels = [_release("v9.1", draft=True), _release("v9.0b2", prerelease=True), _release("v9.0b1", prerelease=True),
+            _release("v8.3"), _release("v8.2"), _release("v9.2", asset=False), {"tag_name": "rommel"}, "x"]
+    assert update.choose(rels, "8.3", beta=False) is None             # alleen bèta's zijn nieuwer
+    best = update.choose(rels, "8.3", beta=True)
+    assert best["version"] == "9.0b2" and best["beta"] and best["sha256"] == "ab" * 32 and best["size"] == 1234
+    assert update.choose(rels, "9.0b2", beta=True) is None            # al de nieuwste
+    assert update.choose(rels + [_release("v9.0")], "9.0b2", beta=False)["version"] == "9.0"
+    assert update.choose(rels, "8.2", beta=False)["version"] == "8.3"
+    assert update.choose([_release("v9.0", digest=False)], "8.3", beta=False)["sha256"] == ""
+    assert update.choose(rels, "onbekend", beta=True) is None
+
+
+def _zip(version: str, extra: dict | None = None) -> bytes:
+    top, app = f"Spotvervanger-{version}/", f"Spotvervanger-{version}/app/{version}/"
+    files = {app + "python/python.exe": b"MZ", app + "spotapp/__main__.py": b"print('hoi')\n",
+             app + "VERSION": version.encode(), top + "start.bat": b"@echo off\r\n", top + "README.md": b"# Nieuw\n"}
+    files.update(extra or {})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_extract_only_the_program_folder(tmp_path):
+    zpath = tmp_path / "s.zip"
+    zpath.write_bytes(_zip("9.0b1"))
+    root = update.extract(zpath, "9.0b1", tmp_path / "app" / "9.0b1")
+    assert (tmp_path / "app/9.0b1/spotapp/__main__.py").read_bytes() == b"print('hoi')\n"
+    assert (tmp_path / "app/9.0b1/VERSION").read_text() == "9.0b1"
+    assert root == {"README.md": b"# Nieuw\n"}  # start.bat niet: die blijft zoals hij is
+    with pytest.raises(UpdateError):  # verkeerde versie in de zip
+        update.extract(zpath, "9.0b2", tmp_path / "x")
+    for bad in ("../../buiten.txt", "a/../../buiten.txt", "/abs.txt", "c:/windows.txt", "a\\..\\b.txt"):
+        zpath.write_bytes(_zip("9.0b1", {f"Spotvervanger-9.0b1/app/9.0b1/{bad}": b"!"}))
+        with pytest.raises(UpdateError, match="Ongeldig pad"):
+            update.extract(zpath, "9.0b1", tmp_path / f"t{abs(hash(bad))}")
+    assert not (tmp_path / "buiten.txt").exists() and not (tmp_path.parent / "buiten.txt").exists()
+
+
+def _install(tmp_path, version="8.9"):
+    """Een installatie zoals uit de zip: app/<versie>/python/python.exe en app/current.txt."""
+    app = tmp_path / "Spotvervanger" / "app"
+    (app / version / "python").mkdir(parents=True)
+    (app / version / "python" / "python.exe").write_bytes(b"MZ")
+    (app / "current.txt").write_text(version)
+    (app.parent / "README.md").write_text("# Oud\n")
+    return Layout(app, version)
+
+
+def test_layout_detection(tmp_path):
+    lay = _install(tmp_path)
+    found = update.layout(lay.app / "8.9")
+    assert found == lay and found.root == tmp_path / "Spotvervanger"
+    assert update.layout(ROOT) is None  # broncode
+    (lay.app / "current.txt").unlink()
+    assert update.layout(lay.app / "8.9") is None
+
+
+def test_install_switch_and_cleanup(tmp_path, monkeypatch):
+    lay = _install(tmp_path)
+    db = DB(tmp_path / "s.db")
+    data = _zip("9.0b1")
+    cand = {"version": "9.0b1", "download": "https://github.com/rvdbee/Spotvervanger/releases/download/v9.0b1/x.zip",
+            "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "beta": True, "url": "", "published": ""}
+    monkeypatch.setattr(update, "download", lambda c, dest, progress: dest.write_bytes(data))
+    tested = []
+    monkeypatch.setattr(update, "selftest", lambda folder, v: tested.append((folder.name, v)))
+    upd = Updater(db, lay, "8.9")
+    restarts = []
+    upd.restart = lambda: restarts.append(1)
+    upd.latest = cand
+    upd._install(cand)
+    assert upd.error is None and upd.phase == "restart" and restarts == [1] and tested == [("9.0b1", "9.0b1")]
+    assert (lay.app / "9.0b1/spotapp/__main__.py").exists() and not (lay.app / update.WORK).exists()
+    assert [lay.read(n) for n in ("current.txt", "previous.txt", "pending.txt")] == ["9.0b1", "8.9", "9.0b1"]
+    assert (lay.root / "README.md").read_text() == "# Nieuw\n"
+
+    # De oude versie meldt (te laat) dat hij goed gestart is: dat mag niets meer opruimen
+    update.started(lay)
+    assert lay.read("pending.txt") == "9.0b1" and (lay.app / "9.0b1").exists()
+
+    # De nieuwe versie start goed: niet meer 'pending', en alleen de huidige en vorige versie blijven
+    new = Layout(lay.app, "9.0b1")
+    (lay.app / "8.0" / "python").mkdir(parents=True)
+    (lay.app / "8.0.weg").mkdir()
+    (lay.app / "geen-versie").mkdir()
+    update.started(new)
+    assert not (lay.app / "pending.txt").exists()
+    assert sorted(p.name for p in lay.app.iterdir() if p.is_dir()) == ["8.9", "9.0b1", "geen-versie"]
+
+    # Terug naar de vorige versie (knop in de app)
+    upd2 = Updater(db, new, "9.0b1")
+    upd2.restart = lambda: restarts.append(2)
+    assert upd2.info(local=True)["previous"] == "8.9" and upd2.info(local=False)["previous"] == ""
+    with pytest.raises(UpdateError):
+        upd2.rollback(local=False)
+    upd2.rollback(local=True)
+    assert restarts == [1, 2] and [lay.read(n) for n in ("current.txt", "previous.txt")] == ["8.9", "9.0b1"]
+    assert Updater(db, lay, "8.9").previous() == ""  # 9.0b1 is nieuwer: dat is geen 'terug'
+
+
+def test_failed_download_leaves_everything(tmp_path, monkeypatch):
+    lay = _install(tmp_path)
+    upd = Updater(DB(tmp_path / "s.db"), lay, "8.9")
+    cand = {"version": "9.0b1", "download": "x", "size": 1, "sha256": "0" * 64, "beta": True, "url": "", "published": ""}
+
+    def broken(c, dest, progress):
+        dest.write_bytes(b"half")
+        raise UpdateError(update.N_("De download is onvolledig"))
+    monkeypatch.setattr(update, "download", broken)
+    upd.latest = cand
+    upd._install(cand)
+    assert upd.phase == "" and "onvolledig" in upd.info(local=True)["error"]
+    assert lay.read("current.txt") == "8.9" and sorted(p.name for p in lay.app.iterdir()) == ["8.9", "current.txt"]
+
+    # Proefstart mislukt: de uitgepakte map gaat weer weg
+    data = _zip("9.0b1")
+    monkeypatch.setattr(update, "download", lambda c, dest, progress: dest.write_bytes(data))
+
+    def bad_test(folder, version):
+        raise UpdateError(update.N_("Proefstart van de nieuwe versie mislukt: {err}"), err="ImportError: x")
+    monkeypatch.setattr(update, "selftest", bad_test)
+    upd._install(cand)
+    assert "ImportError" in upd.info(local=True)["error"] and lay.read("current.txt") == "8.9"
+    assert sorted(p.name for p in lay.app.iterdir()) == ["8.9", "current.txt"]
+
+
+def test_new_version_that_does_not_start_goes_back(tmp_path):
+    lay = _install(tmp_path)
+    (lay.app / "9.0b1" / "python").mkdir(parents=True)
+    (lay.app / "9.0b1" / "python" / "python.exe").write_bytes(b"MZ")
+    update.switch(lay, "9.0b1")
+    new = Layout(lay.app, "9.0b1")
+    assert update.revert(new, "RuntimeError: kapot")
+    assert lay.read("current.txt") == "8.9" and not lay.read("pending.txt") and not lay.read("previous.txt")
+    old = Updater(DB(tmp_path / "s.db"), lay, "8.9")  # de vorige versie start en meldt het
+    assert old.info(local=True)["failed"] == {"version": "9.0b1", "error": "RuntimeError: kapot"}
+    assert not (lay.app / "update-failed.txt").exists()
+    assert not update.revert(lay, "nog eens")  # geen vorige versie meer: dan blijft het zo
+
+
+class _Routes:
+    def __init__(self, routes):
+        self.routes = routes
+
+    def __call__(self, request):
+        body = self.routes.get(str(request.url))
+        return httpx.Response(404) if body is None else httpx.Response(200, content=body)
+
+
+def test_download_is_checked(tmp_path, monkeypatch):
+    data = b"zipinhoud" * 1000
+    url = "https://github.com/rvdbee/Spotvervanger/releases/download/v9.0/Spotvervanger-9.0-windows.zip"
+    monkeypatch.setattr(update, "_client", lambda timeout: httpx.Client(transport=httpx.MockTransport(_Routes({url: data}))))
+    good = {"download": url, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    seen = []
+    update.download(good, tmp_path / "a.zip", lambda done, total: seen.append(done))
+    assert (tmp_path / "a.zip").read_bytes() == data and seen[-1] == len(data)
+    for change, msg in (({"sha256": "0" * 64}, "klopt niet"), ({"sha256": ""}, "controlegetal"),
+                        ({"size": len(data) + 1}, "onvolledig"), ({"size": len(data) - 1}, "groter"),
+                        ({"download": "https://example.com/x.zip"}, "niet vertrouwd"),
+                        ({"download": url.replace("rvdbee", "iemand")}, "niet vertrouwd")):
+        with pytest.raises(UpdateError, match=msg):
+            update.download({**good, **change}, tmp_path / "b.zip")
+
+
+def test_check_via_github(tmp_path, monkeypatch):
+    rels = [_release("v9.0b1", prerelease=True), _release("v8.3")]
+    api = f"https://api.github.com/repos/{update.REPO}/releases?per_page=30"
+    monkeypatch.setattr(update, "_client", lambda timeout: httpx.Client(
+        transport=httpx.MockTransport(_Routes({api: json.dumps(rels).encode()}))))
+    db = DB(tmp_path / "s.db")
+    upd = Updater(db, None, "8.3")
+    assert upd.check() is None and upd.info(local=True)["latest"] is None
+    db.save_settings({"update_beta": True})
+    assert upd.check()["version"] == "9.0b1"
+    info = upd.info(local=True)
+    assert info["latest"]["version"] == "9.0b1" and info["error"] == "" and info["checked"] > 0
+    assert not info["can_install"] and "Windows-zip" in info["reason"]  # broncode: alleen een melding
+    assert Updater(db, None, "9.0b1").beta() and not Updater(DB(tmp_path / "t.db"), None, "9.0").beta()
+    monkeypatch.setattr(update, "_client", lambda timeout: httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(403))))
+    upd.check()
+    info = upd.info(local=True)
+    assert "GitHub weigert" in info["error"] and info["latest"]["version"] == "9.0b1"  # vorige uitkomst blijft
+
+
+def test_update_api(tmp_path, monkeypatch):
+    lay = _install(tmp_path)
+    app = create_app(db_path=str(tmp_path / "a.db"), data_dir=str(tmp_path), start_scheduler=False, layout=lay)
+    upd = app.state.updater
+    upd.version = "8.9"
+    upd.latest = {"version": "9.0b1", "beta": True, "url": "https://github.com/x", "published": "", "size": 5,
+                  "download": "", "sha256": ""}
+    started = []
+    monkeypatch.setattr(upd, "_install", lambda cand: started.append(cand["version"]))
+    phone = TestClient(app)  # via het netwerk (telefoon, laptop)
+    assert phone.get("/api/status").json()["update"] == {"version": "8.9", "available": "9.0b1", "phase": "", "progress": 0}
+    info = phone.get("/api/update").json()
+    assert not info["can_install"] and "127.0.0.1" in info["reason"]
+    assert phone.post("/api/update/install").status_code == 409 and started == []
+    pc = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))
+    assert pc.get("/api/update").json()["can_install"]
+    assert pc.post("/api/update/install", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert pc.post("/api/update/install").status_code == 200 and started == ["9.0b1"]
+    assert pc.post("/api/update/install").status_code == 409  # al bezig
+    assert pc.post("/api/update/rollback").status_code == 409
+    en = pc.get("/api/update", headers={"Accept-Language": "en"}).json()
+    assert en["phase"] == "download"
+    s = pc.get("/api/settings").json()
+    assert s["update_check"] is True and s["update_beta"] is False
+
+
+def test_selftest_of_this_version():
+    r = subprocess.run([sys.executable, "-m", "spotapp", "--selftest"], cwd=ROOT, capture_output=True, text=True,
+                       timeout=120)
+    version = (ROOT / "VERSION").read_text().strip()
+    assert r.returncode == 0 and f"Spotvervanger {version} OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_database_backup_before_migration(tmp_path):
+    path = tmp_path / "s.db"
+    db = DB(path)
+    db.save_settings({"nntp_user": "x"})
+    db.conn().execute("INSERT INTO spots(id, messageid, title, stamp) VALUES (1, 'a@b', 'Iets', 1700000000)")
+    db.conn().commit()
+    db.conn().execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
+    db.conn().close()
+    DB(path)
+    backup = tmp_path / "backup" / f"spots-schema{SCHEMA_VERSION - 1}.db"
+    assert sorted(p.name for p in backup.parent.iterdir()) == [backup.name]
+    c = sqlite3.connect(backup)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION - 1
+    assert c.execute("SELECT value FROM settings WHERE key = 'nntp_user'").fetchone()[0] == '"x"'
+    c.close()
+
+
+def test_database_of_a_newer_version_keeps_its_number(tmp_path):
+    """Terug naar een oudere versie: die laat het (hogere) schemanummer staan, anders zou de nieuwere
+    versie bij de volgende keer zijn migratie opnieuw doen."""
+    path = tmp_path / "s.db"
+    db = DB(path)
+    db.conn().execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    db.conn().close()
+    db = DB(path)
+    assert db.conn().execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION + 1
+    assert not (tmp_path / "backup").exists()
+
+
+def test_start_bat_restarts_on_code_75():
+    raw = (ROOT / "start.bat").read_bytes()
+    assert raw.decode("ascii") and b"\n" not in raw.replace(b"\r\n", b"")  # alleen CRLF en ASCII (cmd.exe)
+    text = raw.decode()
+    assert update.RESTART_CODE == 75 and "if errorlevel 75 if not errorlevel 76 goto opnieuw" in text
+    assert "set /p SPOTAPP_V=<app\\current.txt" in text and ':opnieuw' in text

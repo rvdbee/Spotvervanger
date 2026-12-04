@@ -1,8 +1,24 @@
 @echo off
 REM Spotvervanger starten.
-REM Met de map "python" erbij (de zip onder Releases) hoeft er niets geinstalleerd te worden.
-REM Anders maakt hij de eerste keer een eigen omgeving (.venv) met de benodigde pakketten.
+REM In de zip onder Releases staat het programma met Python in app\<versie>; app\current.txt zegt welke.
+REM Bijwerken vanuit de app zet current.txt om en stopt met code 75: dan start hier de nieuwe versie.
+REM Zonder map app (broncode van GitHub) maakt hij de eerste keer een eigen omgeving (.venv).
+setlocal
 cd /d "%~dp0"
+:opnieuw
+if not exist app\current.txt goto zonder_app
+set "SPOTAPP_V="
+set /p SPOTAPP_V=<app\current.txt
+if not exist "app\%SPOTAPP_V%\python\python.exe" goto kwijt
+"app\%SPOTAPP_V%\python\python.exe" -m spotapp %*
+if errorlevel 75 if not errorlevel 76 goto opnieuw
+goto einde
+
+:kwijt
+echo De map app\%SPOTAPP_V% ontbreekt (zie app\current.txt). / Folder app\%SPOTAPP_V% is missing (see app\current.txt).
+goto einde
+
+:zonder_app
 if exist python\python.exe (
     python\python.exe -m spotapp %*
     goto einde

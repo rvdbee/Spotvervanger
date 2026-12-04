@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spotvervanger</title>
-<link rel="stylesheet" href="/static/style.css?v=9">
+<link rel="stylesheet" href="/static/style.css?v=10">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
 </head>
 <body class="i18n-wait">
@@ -17,6 +17,7 @@
     <div id="queue" class="queue" title="SABnzbd-wachtrij"></div>
     <button id="btn-sync" class="btn">Vernieuwen</button>
     <button id="btn-settings" class="btn ghost" title="Instellingen">Instellingen</button>
+    <button id="btn-version" class="ver" title="Versie en updates"></button>
   </div>
 </header>
 <div id="syncbar" class="syncbar hidden"></div>
@@ -145,12 +146,25 @@
         <label>Server om reacties te plaatsen <input name="nntp_post_host" placeholder="automatisch"></label>
         <p class="hint">Leeg laten: bij Eweka is dat post.eweka.nl, bij andere providers dezelfde server als hierboven. Poort en inlog zijn dezelfde.</p>
       </fieldset>
+      <fieldset><legend>Updates</legend>
+        <label class="chk"><input name="update_check" type="checkbox"> Automatisch controleren op nieuwe versies (bij het opstarten en elke dag)</label>
+        <label class="chk"><input name="update_beta" type="checkbox"> Ook bètaversies aanbieden (nieuwe functies eerder proberen)</label>
+        <button type="button" class="btn small" data-open-update>Versie en updates…</button>
+      </fieldset>
       <div class="modal-actions"><button class="btn primary" type="submit">Opslaan</button></div>
     </form>
   </div>
 </div>
 
+<div id="update" class="modal hidden">
+  <div class="modal-card narrow">
+    <button class="close" data-close="update">×</button>
+    <h2>Versie en updates</h2>
+    <div id="update-body"></div>
+  </div>
+</div>
+
 <div id="toasts" class="toasts"></div>
-<script src="/static/app.js?v=9"></script>
+<script src="/static/app.js?v=10"></script>
 </body>
 </html>

@@ -5,15 +5,30 @@ import os
 import socket
 import sys
 import threading
+import time
 import webbrowser
 
 import uvicorn
 
-from . import i18n
+from . import i18n, update
 from .i18n import tr
 
+log = logging.getLogger("spotapp")
 
-def _bind(host: str, port: int) -> socket.socket | None:
+
+def _bind(host: str, port: int, wait: float = 0) -> socket.socket | None:
+    """Luisteren op host:port. Met 'wait' (na een herstart) nog even blijven proberen als de poort bezet is."""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            return _bind_once(host, port)
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.5)
+
+
+def _bind_once(host: str, port: int) -> socket.socket | None:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     try:
         s = socket.socket(family, socket.SOCK_STREAM)
@@ -47,16 +62,26 @@ def main():
     ap.add_argument("--allow-host", action="append", default=[], metavar=tr("NAAM"),
                     help=tr("extra naam waarmee je de app opent, bijv. via een reverse proxy "
                             "(127.0.0.1, localhost en de naam van deze pc mogen altijd)"))
+    ap.add_argument("--selftest", action="store_true", help=tr("alleen nagaan of deze versie kan starten (bij bijwerken)"))
     args = ap.parse_args()
+    if args.selftest:
+        sys.exit(update.selftest_main())
     if args.data:
         os.environ["SPOTAPP_DATA"] = args.data
     if args.allow_host:
         os.environ["SPOTAPP_ALLOW_HOSTS"] = ",".join(args.allow_host)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
+    # Uit de Windows-zip (app\<versie>): na bijwerken of terugvallen start start.bat ons opnieuw
+    lay = None if args.demo else update.layout()
+    restarted = bool(lay and lay.read("restart.txt"))
+    if restarted:
+        lay.remove("restart.txt")
+    trying = bool(lay and lay.read("pending.txt").lower() == lay.version.lower())  # net bijgewerkt
+
     url = f"http://127.0.0.1:{args.port}"
     try:
-        main_sock = _bind(args.host, args.port)
+        main_sock = _bind(args.host, args.port, wait=30 if restarted else 0)
     except OSError:
         print(tr("Poort {port} is al in gebruik: Spotvervanger draait waarschijnlijk al. Ik open {url}",
                  port=args.port, url=url))
@@ -74,17 +99,46 @@ def main():
         except OSError:
             pass
 
-    from .app import create_app
-    app = create_app(demo=args.demo)
-    choice = app.state.db.settings().get("language")
-    if i18n.known(choice):  # gekozen in Instellingen
-        i18n.use(choice)
-    if args.demo:
-        print(tr("Demo: {n} voorbeeldspots toegevoegd", n=app.state.demo_added))
-    print(tr("Spotvervanger draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)", url=url))
-    if not args.no_browser:
-        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
-    make_server(app).run(sockets=sockets)
+    try:
+        from .app import create_app
+        app = create_app(demo=args.demo, layout=lay)
+        choice = app.state.db.settings().get("language")
+        if i18n.known(choice):  # gekozen in Instellingen
+            i18n.use(choice)
+        if args.demo:
+            print(tr("Demo: {n} voorbeeldspots toegevoegd", n=app.state.demo_added))
+        print(tr("Spotvervanger {v} draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)",
+                 v=update.app_version(), url=url))
+        if not args.no_browser and not restarted:  # na bijwerken laadt de open pagina zichzelf opnieuw
+            threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+        server = make_server(app)
+        app.state.updater.restart = lambda: _stop_for_restart(app, server)
+        if lay:
+            threading.Thread(target=_mark_started, args=(server, app.state.updater), daemon=True).start()
+        server.run(sockets=sockets)
+    except Exception as e:
+        if trying and update.revert(lay, f"{type(e).__name__}: {e}"):
+            log.exception(tr("Versie {v} start niet goed, terug naar de vorige versie", v=lay.version))
+            sys.exit(update.RESTART_CODE)
+        raise
+    if getattr(app.state, "exit_code", 0):
+        sys.exit(app.state.exit_code)
+
+
+def _stop_for_restart(app, server):
+    """Na bijwerken of terugvallen: netjes stoppen (ook het ophaalproces), start.bat start ons opnieuw."""
+    app.state.exit_code = update.RESTART_CODE
+    server.should_exit = True
+
+
+def _mark_started(server, updater):
+    for _ in range(1200):
+        if server.started:
+            updater.mark_started()
+            return
+        if server.should_exit:
+            return
+        time.sleep(0.25)
 
 
 def _nodelay(protocol_class):
