@@ -603,6 +603,164 @@ def test_purge_comments(env3):
     assert client.post("/api/purge/comments").json() == {"deleted": 3}
 
 
+# ---------- reacties plaatsen (versie 8) ----------
+from spotapp import signing
+
+# Een echte reactie uit free.usenet (Spotnet 3.0.0.7, 4 december 2026), zonder de naam van de schrijver
+REAL_COMMENT = {
+    "message-id": "<2zTB68JFY2IiA8MawkMvl.0.BsAloBmhXSAProSaw.3XIv@spot.net>",
+    "x-user-signature": "TsEyMnDdaDsm9Yi3apFTP1wsUfbBQY7tOze-sxaY-pDqETnMzjjKFWL0KLr-pYEhLrJ",
+    "x-user-key": "<RSAKeyValue><Modulus>rs7HAoOCqsflxiODyvFJ2mXfK/d53bDRbp6IZ31paYw5xYD+uF0P1/SM62WHqaNN"
+                  "</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>",
+}
+
+
+def _article(raw: bytes) -> tuple[list[tuple[str, str]], list[bytes]]:
+    head, _, body = raw.partition(b"\r\n\r\n")
+    return [tuple(x.strip() for x in h.split(":", 1)) for h in head.decode("ascii").split("\r\n")], body.split(b"\r\n")
+
+
+def test_signing_like_spotnet():
+    # Ondertekend zoals Spotnet: deze echte reactie klopt, en met één teken anders niet meer
+    assert spotnet.verify_comment(REAL_COMMENT)
+    assert not spotnet.verify_comment({**REAL_COMMENT, "message-id": REAL_COMMENT["message-id"].replace("3XIv", "3XIw")})
+    key = signing.generate_key()
+    assert key["n"].bit_length() == 384 and key["e"] == 65537
+    assert signing.key_from_json(json.loads(json.dumps(signing.key_to_json(key)))) == key
+    sig = signing.sign(key, b"<a.0.b.c@spot.net>")
+    assert len(sig) == 48 and signing.verify(key["n"], key["e"], b"<a.0.b.c@spot.net>", sig)
+    assert not signing.verify(key["n"], key["e"], b"<a.0.b.d@spot.net>", sig)
+    assert signing.parse_pubkey_xml(signing.pubkey_xml(key)) == (key["n"], key["e"])
+    assert signing.unspecial_b64(signing.special_b64(sig)) == sig
+    try:  # dezelfde uitkomst als een gewone RSA-bibliotheek, als die er is
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+    except ImportError:
+        return
+    rsa.RSAPublicNumbers(key["e"], key["n"]).public_key().verify(sig, b"<a.0.b.c@spot.net>", padding.PKCS1v15(), hashes.SHA1())
+
+
+def test_comment_messageid_hashcash():
+    import hashlib
+    for rating in (0, 7):
+        mid = spotnet.comment_messageid("<2zTB68JFY2IiA8MawkMvl@spot.net>", rating)
+        local, domain = mid.split("@")
+        parts = local.split(".")
+        assert domain == "spot.net" and parts[:2] == ["2zTB68JFY2IiA8MawkMvl", str(rating)]
+        assert [len(p) for p in parts[2:]] == [17, 4] and all(p.isalnum() for p in parts)
+        assert hashlib.sha1(f"<{mid}>".encode()).hexdigest().startswith("0000")
+        assert spotnet.comment_rating(mid) == rating
+
+
+def test_build_comment_like_spotnet():
+    key = signing.generate_key()
+    text = spotnet.clean_comment("  Mooi! 😎 Café “top” – €5 ✓\r\n\r\n.punt vooraan  \n")
+    assert text == 'Mooi! [img=cool] Café "top" - EUR5 ?\n\n.punt vooraan'
+    mid, raw = spotnet.build_comment("w1@spot.net", "Whalefall.2026.2160p", "Richard", text, key, "Spotvervanger 8.0", 1796389449)
+    headers, body = _article(raw)
+    # Zelfde koppen in dezelfde volgorde als Spotnet 3.0
+    assert [k for k, v in headers] == ["From", "Subject", "Newsgroups", "Message-ID", "References", "X-User-Signature",
+                                       "X-User-Key", "X-Newsreader", "X-No-Archive", "Content-Type",
+                                       "Content-Transfer-Encoding", "Date"]
+    h = dict(headers)
+    assert h["Subject"] == "Re: Whalefall.2026.2160p" and h["Newsgroups"] == "free.usenet"
+    assert h["Message-ID"] == f"<{mid}>" and mid.startswith("w1.0.") and h["References"] == "<w1@spot.net>"
+    assert h["Content-Type"] == "text/plain; charset=ISO-8859-1" and h["Date"] == "Fri, 04 Dec 2026 13:04:09 GMT"
+    modulus = signing.special_b64(key["n"].to_bytes(48, "big"))
+    assert h["From"] == f"Richard <{modulus}.{h['X-User-Signature']}@spot.net>"
+    assert spotnet.verify_comment({k.lower(): v for k, v in headers})
+    assert spotnet.poster_name(h["From"]) == "Richard"
+    assert body == ['Mooi! [img=cool] Caf\xe9 "top" - EUR5 ?'.encode("latin-1"), b"", b".punt vooraan", b""]
+    # Een titel met bijzondere tekens wordt netjes gecodeerd; lange regels worden afgebroken
+    long_line = " ".join(["woord"] * 200)
+    _, raw = spotnet.build_comment("w1@spot.net", "Amélie (2001)", "R", long_line, key, "S", 0)
+    headers, body = _article(raw)
+    assert spotnet.decode_mime(dict(headers)["Subject"]) == "Re: Amélie (2001)"
+    assert len(body) == 3 and max(map(len, body)) <= 900 and b" ".join(body[:2]).decode() == long_line
+
+
+@pytest.mark.parametrize("name,ok", [("Richard", True), (" Rich  van  B ", True), ("", False), ("Renée", False),
+                                     ("a<b>", False), ("x" * 31, False)])
+def test_comment_name(name, ok):
+    if ok:
+        assert spotnet.clean_name(name) == " ".join(name.split())
+    else:
+        with pytest.raises(ValueError):
+            spotnet.clean_name(name)
+
+
+def test_post_comment(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    srv.commands.clear()
+    r = client.post("/api/post-comment", json={"messageid": "w1@spot.net", "body": "Mooie film, bedankt!", "name": "Richard"})
+    assert r.status_code == 200, r.text
+    info = r.json()
+    assert info["comments"][-1]["poster"] == "Richard" and info["comments"][-1]["body"] == "Mooie film, bedankt!"
+    assert not info["demo"] and info["posted"].startswith("w1.0.")
+    assert "POST" in srv.commands and any(c.startswith("AUTHINFO USER") for c in srv.commands)
+    assert client.get("/api/settings").json()["comment_name"] == "Richard"
+    headers, body = _article(b"\r\n".join(srv.posted[0]))
+    h = dict(headers)
+    assert h["Newsgroups"] == "free.usenet" and h["References"] == "<w1@spot.net>"
+    assert h["X-Newsreader"].startswith("Spotvervanger ") and h["Message-ID"] == f"<{info['posted']}>"
+    assert spotnet.verify_comment({k.lower(): v for k, v in headers})
+    # De sleutel wordt bewaard (niet bij de instellingen) en daarna steeds gebruikt
+    stored = db.runtime_get("comment_key")
+    assert stored and "comment_key" not in client.get("/api/settings").json()
+    client.post("/api/post-comment", json={"messageid": "w1@spot.net", "body": ".begint met een punt\nen nog een regel",
+                                           "name": "Richard"})
+    assert dict(_article(b"\r\n".join(srv.posted[1]))[0])["X-User-Key"] == h["X-User-Key"]
+    # Ophalen vindt ze op de server, zonder dubbele; de tekst komt ongeschonden terug
+    info = client.post("/api/comments/w1@spot.net").json()
+    assert [c["poster"] for c in info["comments"]] == ["Henk", "Piet", "Kees", "Richard", "Richard"]
+    assert info["comments"][-1]["body"] == ".begint met een punt\nen nog een regel"
+    assert db.comment_count(db.get_spot("w1@spot.net")["id"]) == 5
+    assert client.get("/api/spots?q=whalefall").json()["groups"][0]["variants"][0]["comments"] == 5
+
+
+def test_post_comment_server_changes_date(env3):
+    """Bewaart de server een andere datum dan wij meestuurden, dan blijft er toch één reactie over."""
+    client, svc, db, srv = env3
+    svc.sync()
+    mid = client.post("/api/post-comment", json={"messageid": "s1@spot.net", "body": "Werkt prima", "name": "R"}).json()["posted"]
+    later = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(time.time() + 300))
+    srv.heads[mid] = [x if not x.startswith("Date:") else "Date: " + later for x in srv.heads[mid]]
+    info = client.post("/api/comments/s1@spot.net").json()
+    assert [c["body"] for c in info["comments"]] == ["Aflevering 1 werkt", "Werkt prima"]
+
+
+def test_post_comment_refused(env3):
+    client, svc, db, srv = env3
+    svc.sync()
+    post = lambda **kw: client.post("/api/post-comment", json={"messageid": "w1@spot.net", "body": "Prima!", "name": "R", **kw})
+    assert post(name="").status_code == 400
+    assert post(body=" x ").status_code == 400
+    r = post(body="x" * 5001)
+    assert r.status_code == 400 and "5000" in r.json()["detail"]
+    assert post(messageid="bestaat-niet@spot.net").status_code == 404
+    srv.post_reply = b"440 posting not allowed"
+    r = post()
+    assert r.status_code == 502 and "440 posting not allowed" in r.json()["detail"]
+    r = client.post("/api/post-comment", headers={"Accept-Language": "en"},
+                    json={"messageid": "w1@spot.net", "body": "Prima!", "name": ""})
+    assert r.json()["detail"] == "Fill in your name; it is shown with your comment"
+    assert srv.posted == [] and db.comment_count(db.get_spot("w1@spot.net")["id"]) == 0
+    assert client.get("/api/settings").json()["comment_name"] == ""
+    # Een andere website mag niet namens jou reageren
+    r = client.post("/api/post-comment", headers={"Origin": "https://evil.example"},
+                    json={"messageid": "w1@spot.net", "body": "Prima!", "name": "R"})
+    assert r.status_code == 403 and srv.posted == []
+
+
+def test_post_comment_demo(tmp_path):
+    app = create_app(db_path=str(tmp_path / "d.db"), data_dir=str(tmp_path), start_scheduler=False, demo=True)
+    client = TestClient(app)
+    mid = client.get("/api/spots").json()["groups"][0]["variants"][0]["messageid"]
+    r = client.post("/api/post-comment", json={"messageid": mid, "body": "Uitproberen", "name": "Demo"})
+    assert r.status_code == 200 and r.json()["demo"] and r.json()["comments"][-1]["body"] == "Uitproberen"
+
+
 def test_comments_in_a_big_group(tmp_path):
     """Zoeken in een grote groep: met een handvol steekproeven naar de juiste periode, en
     alleen reacties tot 30 dagen na de spot. Daarna is die spot klaar: niets meer te zoeken."""

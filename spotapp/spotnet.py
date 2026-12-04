@@ -5,16 +5,24 @@ Spots staan als berichten in `free.pt`. De categorie, subcategorieën en grootte
 zitten gecodeerd in het e-mailadres van de From-header; de volledige spot staat
 als XML in de X-XML headers van het bericht. De NZB zelf is gedeflate en met
 een eenvoudige escape gecodeerd geplaatst in `alt.binaries.ftd`.
+Reacties staan in `free.usenet` en worden ondertekend met de RSA-sleutel van de schrijver
+(zie build_comment).
 """
 from __future__ import annotations
 
+import hashlib
+import itertools
 import re
+import secrets
+import string
+import textwrap
 import zlib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from email.header import decode_header, make_header
-from email.utils import parsedate_to_datetime
+from email.header import Header, decode_header, make_header
+from email.utils import formatdate, parsedate_to_datetime
 
+from . import signing
 from .i18n import N_
 
 SPOT_GROUP = "free.pt"
@@ -151,6 +159,108 @@ def comment_rating(messageid: str) -> int:
     if len(parts) == 5 and parts[1].isdigit() and 1 <= int(parts[1]) <= 10:
         return int(parts[1])
     return 0
+
+
+# --- een reactie plaatsen, precies zoals Spotnet het doet (nagerekend op echte reacties) ---
+COMMENT_DOMAIN = "spot.net"
+COMMENT_MAX = 5000   # tekens
+NAME_MAX = 30
+_ALNUM = string.ascii_letters + string.digits
+_NAME_OK = re.compile(r"[A-Za-z0-9 _.\-!?'&+*#$%=~^{}|/]+")
+# Spotnet schrijft reacties in ISO-8859-1. Wat daar niet in past, wordt iets gewoons; een paar smileys
+# worden de code waarmee Spotnet zijn eigen smiley toont.
+_PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"', "\u201d": '"',
+                        "\u201e": '"', "\u201f": '"', "\u2010": "-", "\u2011": "-", "\u2013": "-", "\u2014": "-",
+                        "\u2212": "-", "\u2026": "...", "\u20ac": "EUR", "\u2022": "*", "\u200b": "", "\ufe0f": "",
+                        "\U0001f60e": "[img=cool]", "\U0001f609": "[img=wink]", "\U0001f44f": "[img=klappen]"})
+
+
+def clean_name(name: str) -> str:
+    """De naam bij een reactie. Alleen eenvoudige tekens, zodat elk programma hem goed toont."""
+    name = " ".join((name or "").split())
+    if not name:
+        raise ValueError(N_("Vul je naam in, die staat bij je reactie"))
+    if len(name) > NAME_MAX or not _NAME_OK.fullmatch(name):
+        raise ValueError(N_("Gebruik in je naam alleen letters zonder accenten, cijfers, spaties en "
+                            "eenvoudige leestekens (hooguit 30 tekens)"))
+    return name
+
+
+def clean_comment(text: str) -> str:
+    """De tekst zoals hij geplaatst wordt: alleen tekens die in ISO-8859-1 bestaan (andere worden een '?'),
+    gewone regels, zonder witruimte aan begin en eind."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").translate(_PLAIN)
+    text = "".join(ch for ch in text if ch in "\n\t" or (ch >= " " and not "\x7f" <= ch < "\xa0"))
+    text = text.encode("latin-1", "replace").decode("latin-1")
+    text = "\n".join(line.rstrip() for line in text.split("\n")).strip()
+    if len(text) < 2:
+        raise ValueError(N_("Je reactie is te kort"))
+    if len(text) > COMMENT_MAX:
+        raise ValueError(N_("Je reactie is te lang: hooguit {n} tekens").format(n=COMMENT_MAX))
+    return text
+
+
+def comment_messageid(spot_mid: str, rating: int = 0) -> str:
+    """Message-id van een nieuwe reactie: SPOT.WAARDERING.WILLEKEURIG.UNIEK@spot.net. Het begin is dat van
+    de spot, en UNIEK wordt gezocht tot de SHA-1 van het geheel (met punthaken) met 0000 begint
+    ('hashcash', tegen spam). Dat kost gemiddeld 65.536 pogingen: een fractie van een seconde."""
+    local = strip_angle(spot_mid).split("@", 1)[0]
+    tail = f"@{COMMENT_DOMAIN}>".encode()
+    alnum = _ALNUM.encode()
+    while True:
+        head = f"<{local}.{int(rating)}.{''.join(secrets.choice(_ALNUM) for _ in range(17))}."
+        base = hashlib.sha1(head.encode())
+        for combo in itertools.product(alnum, repeat=4):
+            h = base.copy()
+            h.update(bytes(combo) + tail)
+            if h.digest()[:2] == b"\0\0":
+                return head[1:] + bytes(combo).decode() + tail[:-1].decode()
+
+
+def _subject(title: str) -> str:
+    subject = " ".join(("Re: " + (title or "")).split())[:400]
+    return subject if subject.isascii() else Header(subject, "utf-8").encode(linesep="\r\n")
+
+
+def build_comment(spot_mid: str, title: str, name: str, text: str, key: dict, newsreader: str,
+                  now: float | None = None) -> tuple[str, bytes]:
+    """(message-id, bericht) van een reactie op een spot, opgemaakt en ondertekend zoals Spotnet:
+    de handtekening gaat over het message-id, en het adres in From bestaat uit de publieke sleutel
+    en de handtekening. name en text komen uit clean_name en clean_comment."""
+    spot_mid = strip_angle(spot_mid)
+    mid = comment_messageid(spot_mid)
+    sig = signing.special_b64(signing.sign(key, f"<{mid}>".encode("ascii")))
+    modulus = signing.special_b64(key["n"].to_bytes((key["n"].bit_length() + 7) // 8, "big"))
+    headers = [
+        ("From", f"{name} <{modulus}.{sig}@{COMMENT_DOMAIN}>"),
+        ("Subject", _subject(title)),
+        ("Newsgroups", COMMENT_GROUP),
+        ("Message-ID", f"<{mid}>"),
+        ("References", f"<{spot_mid}>"),
+        ("X-User-Signature", sig),
+        ("X-User-Key", signing.pubkey_xml(key)),
+        ("X-Newsreader", newsreader),
+        ("X-No-Archive", "Yes"),
+        ("Content-Type", "text/plain; charset=ISO-8859-1"),
+        ("Content-Transfer-Encoding", "8bit"),
+        ("Date", formatdate(now, usegmt=True)),
+    ]
+    lines = []
+    for line in text.split("\n"):  # regels van meer dan 998 tekens mogen niet op Usenet
+        lines += textwrap.wrap(line, 900, break_on_hyphens=False) if len(line) > 900 else [line]
+    head = "".join(f"{k}: {v}\r\n" for k, v in headers).encode("ascii")
+    return mid, head + b"\r\n" + "\r\n".join(lines + [""]).encode("latin-1")
+
+
+def verify_comment(headers: dict[str, str]) -> bool:
+    """Klopt de handtekening van een reactie? headers: kopnamen in kleine letters."""
+    key = signing.parse_pubkey_xml(headers.get("x-user-key", ""))
+    try:
+        sig = signing.unspecial_b64(headers.get("x-user-signature", ""))
+    except ValueError:
+        return False
+    mid = strip_angle(headers.get("message-id", ""))
+    return bool(key and mid) and signing.verify(key[0], key[1], f"<{mid}>".encode("ascii", "replace"), sig)
 
 
 def references_of(value: str) -> list[str]:

@@ -154,6 +154,25 @@ class NNTP:
                 raise NNTPError(code, msg)
             return self._multiline()
 
+    def post(self, article: bytes) -> str:
+        """Plaatst een bericht: koppen, een lege regel en de tekst. Regels die met een punt beginnen
+        krijgen er een extra punt voor (dot-stuffing). Geeft het antwoord van de server terug."""
+        lines = article.replace(b"\r\n", b"\n").split(b"\n")
+        data = b"".join((b"." + line if line.startswith(b".") else line) + b"\r\n" for line in lines) + b".\r\n"
+        with self.lock:
+            code, msg = self._cmd("POST")
+            if code != 340:
+                raise NNTPError(code, msg)
+            self.sock.sendall(data)
+            try:
+                code, msg = self._resp()
+            except (OSError, NNTPError) as e:  # het bericht is verstuurd, maar is het aangekomen?
+                raise NNTPError(0, N_("Geen antwoord van de server na het versturen. Kijk over een paar minuten "
+                                      "met Reacties ophalen of je reactie toch geplaatst is") + f" ({e})")
+            if code != 240:
+                raise NNTPError(code, msg)
+            return msg
+
     def _pipelined(self, verb: str, ok_code: int, refs: list[str | int], batch: int = 40) -> list[list[bytes] | None]:
         """Stuurt meerdere commando's tegelijk (pipelining) en leest daarna de antwoorden.
         Scheelt bij elk bericht een volledige heen-en-terugreis naar de server.

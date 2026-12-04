@@ -11,12 +11,12 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from .db import DB, spot_id
+from .db import DB, ID_MASK, POSTED_ARTNUM, spot_id
 from .i18n import N_, fmt, tr
 from .nntp import NNTP, NNTPError
 from .releases import Prefs
 from .sab import Sab, SabError
-from . import spotnet
+from . import signing, spotnet
 from .spotnet import SPOT_GROUP, COMMENT_GROUP, parse_xover_header, genre_of, strip_angle
 
 log = logging.getLogger("spotapp")
@@ -27,6 +27,16 @@ LOW_STAMP_KEY = SPOT_GROUP + ":lowstamp"
 COMMENT_DAYS = 30
 COMMENT_LEAD = 86400
 IMAGE_EXTS = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp"}
+
+
+def _app_version() -> str:
+    try:
+        return (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+NEWSREADER = ("Spotvervanger " + _app_version()).strip()  # in de kop X-Newsreader van eigen reacties
 
 
 def _connection_problem(e: Exception) -> bool:
@@ -165,6 +175,7 @@ class SpotService:
         self._ref_mode: str | None = None          # hoe de server naar verwijzingen laat zoeken
         self._full_cache: OrderedDict[str, spotnet.SpotFull] = OrderedDict()
         self._full_lock = threading.Lock()
+        self._key_lock = threading.Lock()
         self.image_dir = self.cache_dir.parent / "image-cache"
 
     # --- verbindingen ---
@@ -457,8 +468,44 @@ class SpotService:
             found.append((spot_id(spotnet.parse_date(headers.get("date", "")), cmid), num,
                           spotnet.comment_rating(cmid), spotnet.poster_name(headers.get("from", "")),
                           spotnet.decode_text(art[1])))
+        # Een eigen reactie die de server met een andere datum bewaarde: de gevonden versie telt
+        posted = {r["id"] & ID_MASK: r["id"] for r in rows if r["artnum"] == POSTED_ARTNUM}
+        gone += [posted[f[0] & ID_MASK] for f in found if posted.get(f[0] & ID_MASK, f[0]) != f[0]]
         self.db.save_comments(sid, found, gone, upto=end, done=closed)
         return self.stored_comments(messageid)
+
+    # --- een reactie plaatsen ---
+    def comment_key(self) -> dict:
+        """De eigen RSA-sleutel voor reacties. De eerste keer wordt hij gemaakt en in de database bewaard
+        (niet bij de instellingen, zodat hij nooit in de interface komt)."""
+        with self._key_lock:
+            key = signing.key_from_json(self.db.runtime_get("comment_key"))
+            if key is None:
+                key = signing.generate_key()
+                self.db.runtime_set("comment_key", signing.key_to_json(key))
+            return key
+
+    def post_comment(self, messageid: str, text: str, name: str) -> dict:
+        """Plaatst een reactie op een spot in free.usenet, opgemaakt en ondertekend zoals Spotnet, en
+        bewaart hem meteen bij de reacties van die spot."""
+        spot = self.db.get_spot(messageid)
+        if not spot:
+            raise LookupError(N_("Spot niet gevonden"))
+        name, text = spotnet.clean_name(name), spotnet.clean_comment(text)
+        mid, now = strip_angle(messageid), int(time.time())
+        cmid, article = spotnet.build_comment(mid, spot["title"], name, text, self.comment_key(), NEWSREADER, now)
+        demo = mid.endswith("@demo.spot")
+        if not demo:
+            # Een eigen verbinding, zonder automatisch opnieuw proberen: zo kan een reactie nooit dubbel komen
+            with self.nntp() as c:
+                c.post(article)
+            log.info("Reactie geplaatst op %s: %s", mid, cmid)
+        try:
+            self.db.save_settings({"comment_name": name})
+            self.db.add_posted_comment(spot["id"], spot_id(now, cmid), name, text)
+        except sqlite3.OperationalError as e:  # geplaatst is geplaatst; bij Reacties ophalen komt hij alsnog
+            log.warning("Reactie geplaatst, maar nog niet bewaard: %s", e)
+        return {**self.stored_comments(messageid), "posted": cmid, "demo": demo}
 
     def _probe(self, c: NNTP, num: int, last: int) -> tuple[int, int] | None:
         """(nummer, datum) van het eerste bericht vanaf num. Als datum de middelste van een klein blok,

@@ -14,6 +14,9 @@ class FakeNNTPServer:
         self.commands: list[str] = []
         self.disabled: set[str] = set()   # commando's die deze server 'niet kent' (bijv. {"XPAT"})
         self.empty: set[str] = set()      # commando's die wel 'werken' maar nooit iets opleveren
+        self.posted: list[list[bytes]] = []  # geplaatste berichten, regel voor regel (zonder dot-stuffing)
+        self.post_reply: bytes | None = None  # antwoord op POST, bijv. b"440 posting not allowed"
+        self.body_lines: dict[str, list[bytes]] = {}  # tekst van geplaatste berichten
         self.connections = 0
         self._handlers: list = []
         outer = self
@@ -93,7 +96,7 @@ class FakeNNTPServer:
                             self.send(b"430 no such article")
                             continue
                         data = outer.bodies.get(mid, b"")
-                        body = [data[i:i + 900] for i in range(0, len(data), 900)]
+                        body = outer.body_lines.get(mid) or [data[i:i + 900] for i in range(0, len(data), 900)]
                         head = [l.encode() for l in outer.heads.get(mid, [])]
                         if verb == "HEAD":
                             self.send(b"221 head")
@@ -104,6 +107,22 @@ class FakeNNTPServer:
                         else:
                             self.send(b"220 article")
                             self.multi(head + [b""] + body)
+                    elif up == "POST":
+                        if outer.post_reply:
+                            self.send(outer.post_reply)
+                            continue
+                        self.send(b"340 send article")
+                        lines = []
+                        while True:
+                            raw = self.rfile.readline()
+                            if not raw:
+                                return
+                            raw = raw.rstrip(b"\r\n")
+                            if raw == b".":
+                                break
+                            lines.append(raw[1:] if raw.startswith(b"..") else raw)
+                        outer.posted.append(lines)
+                        self.send(outer.store_post(lines))
                     elif up.startswith("QUIT"):
                         self.send(b"205 bye")
                         return
@@ -117,6 +136,26 @@ class FakeNNTPServer:
         self.server = Srv(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def store_post(self, lines: list[bytes]) -> bytes:
+        """Zet een geplaatst bericht in de groep(en) uit Newsgroups, zoals een echte server."""
+        if b"" not in lines:
+            return b"441 no body"
+        split = lines.index(b"")
+        head = [x.decode("latin-1") for x in lines[:split]]
+        hd = {k.strip().lower(): v.strip() for k, v in (h.split(":", 1) for h in head if ":" in h)}
+        mid = hd.get("message-id", "").strip("<>")
+        if not mid or mid in self.heads:
+            return b"441 435 duplicate article"
+        self.heads[mid], self.body_lines[mid] = head, lines[split + 1:]
+        self.bodies[mid] = b"\r\n".join(lines[split + 1:])
+        for name in hd.get("newsgroups", "").split(","):
+            ov = self.groups.get(name.strip())
+            if ov is not None:
+                ov.append({"num": max([o["num"] for o in ov] or [0]) + 1, "subject": hd.get("subject", ""),
+                           "from": hd.get("from", ""), "date": hd.get("date", ""), "mid": mid,
+                           "refs": hd.get("references", "")})
+        return b"240 article posted ok"
 
     def drop_connections(self):
         """Verbreek alle open verbindingen (zoals een server die inactieve verbindingen sluit)."""

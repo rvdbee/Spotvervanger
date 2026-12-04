@@ -65,7 +65,13 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **Comments on request**: in an opened spot, click *Fetch comments*; it then looks up the comments on that one
   spot only (with ratings). After that they are saved and the row shows 💬 with the number.
   For a spot less than a month old you can click *Fetch again* later for new comments.
-  In Settings, *Delete saved comments* removes them all.
+  In Settings, *Delete saved comments* removes them all. Spotnet smileys, such as `[img=klappen]`, are shown as
+  emoji.
+- **Post comments**: below the comments of an opened spot, type your comment and your name and click *Post*
+  (or Ctrl+Enter). Your comment then appears in the newsgroup just like a comment from Spotnet, and can be read in
+  Spotnet, Spotweb and Spotvervanger. Note: a comment is public and cannot be deleted afterwards. Your comments
+  are signed with a key of your own, which the app creates the first time and keeps in `data/spots.db`; if you take
+  the `data` folder with you to a new version, you stay the same author.
 - **Adult**: by default not shown under *All*, only under the Adult category. In Settings you can also hide adult
   content completely (the category on the left disappears too, and searching no longer finds it).
 - **Block a poster**: click 🚫 next to the poster's name (or *Block* in an opened spot). All their spots then
@@ -114,7 +120,8 @@ in the new folder creates a new `.venv` by itself the first time (about a minute
 
 ## Files
 
-- `data/spots.db`: database with spots, settings (including your passwords, stored locally only) and history.
+- `data/spots.db`: database with spots, settings (including your passwords, stored locally only), history and the
+  key your comments are signed with.
   If you delete this file, it starts from scratch (you then have to fill in the settings again too).
 - `data/nzb-cache/`: downloaded NZBs.
 - `data/image-cache/`: images of spots you have opened.
@@ -139,6 +146,9 @@ unpack it and pass it on through the SABnzbd API (`mode=addfile`). A spot's imag
 Comments are in `free.usenet` and refer (References) to their spot. When you click *Fetch comments*, the app
 uses a few samples to find the part of that group from one day before to 30 days after the spot, has the server
 search it for messages that refer to the spot (XPAT, or otherwise XHDR/XOVER) and fetches only those.
+A comment of your own goes to `free.usenet`, formatted the way Spotnet does it: signed over the message-id with an
+RSA key of your own (384 bits, like Spotnet), with a 'hashcash' in the message-id against spam (its SHA-1 starts
+with 0000), and the text in ISO-8859-1.
 The category comes from the spot's codes: type z3 or an adult genre (d23-d26, d72-d89) is adult,
 otherwise z0 is a movie, z1 a series and z2 a book.
 "New" follows the order in which spots arrived on the server (article number), so a spot that arrives a little

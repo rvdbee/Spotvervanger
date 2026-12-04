@@ -364,5 +364,19 @@
  "Bordspel": "Board game",
  "Kaarten": "Cards",
  "Educatie": "Educational",
- "Database bijwerken naar de nieuwe versie (eenmalig, dat kan even duren)...": "Updating the database to the new version (one time only, this may take a while)..."
+ "Database bijwerken naar de nieuwe versie (eenmalig, dat kan even duren)...": "Updating the database to the new version (one time only, this may take a while)...",
+ "Schrijf een reactie…": "Write a comment…",
+ "Je naam": "Your name",
+ "Naam bij je reacties": "Name shown with your comments",
+ "Plaatsen": "Post",
+ "Plaatsen…": "Posting…",
+ "Openbaar, en niet meer te verwijderen.": "Public, and cannot be deleted afterwards.",
+ "Je reactie is geplaatst": "Your comment has been posted",
+ "Demo: je reactie is niet echt geplaatst": "Demo: your comment was not actually posted",
+ "Vul je naam in, die staat bij je reactie": "Fill in your name; it is shown with your comment",
+ "Gebruik in je naam alleen letters zonder accenten, cijfers, spaties en eenvoudige leestekens (hooguit 30 tekens)": "Use only letters without accents, digits, spaces and simple punctuation in your name (at most 30 characters)",
+ "Je reactie is te kort": "Your comment is too short",
+ "Je reactie is te lang: hooguit {n} tekens": "Your comment is too long: at most {n} characters",
+ "Reactie plaatsen mislukt: {err}": "Posting the comment failed: {err}",
+ "Geen antwoord van de server na het versturen. Kijk over een paar minuten met Reacties ophalen of je reactie toch geplaatst is": "No answer from the server after sending. In a few minutes, use Fetch comments to check whether your comment was posted after all"
 }
