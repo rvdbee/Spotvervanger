@@ -447,5 +447,7 @@
  "Werkt deze versie niet goed? Dan kun je terug naar {v}.": "Does this version not work well? Then you can go back to {v}.",
  "Terug naar {v}": "Back to {v}",
  "Controleren…": "Checking…",
- "Meer weten": "More info"
+ "Meer weten": "More info",
+ "uitgebracht {when}": "released {when}",
+ "Bijgewerkt naar {v}.": "Updated to {v}."
 }

@@ -345,6 +345,7 @@ class Updater:
         self.phase = ""                     # "", "download", "test", "restart"
         self.progress = 0
         self.failed: dict | None = None     # een mislukte poging, gemeld door de versie die niet startte
+        self.updated_from = ""              # net bijgewerkt vanaf deze versie (zie __main__.py)
         self.restart = None                 # stopt de server met RESTART_CODE (zie __main__.py)
         self._stop = threading.Event()
         self._busy = threading.Lock()       # installeren en opruimen niet tegelijk
@@ -438,6 +439,7 @@ class Updater:
             "previous": self.previous() if blocked is None else "",
             "failed": self.failed and {"version": str(self.failed.get("version", "")),
                                        "error": str(self.failed.get("error", ""))},
+            "updated_from": self.updated_from,
         }
 
     def brief(self) -> dict:

@@ -946,8 +946,10 @@ function renderUpdate() {
     if (i.phase === "restart") out.push(`<p class="hint">${esc(t("De pagina laadt vanzelf opnieuw zodra de nieuwe versie draait."))}</p>`);
   } else if (i.latest) {
     const n = i.latest, url = safeUrl(n.url);
+    const when = Date.parse(n.published || "");
     out.push(`<p><b>${esc(t("Nieuwe versie beschikbaar: {v}", { v: n.version }))}</b>${n.beta ? ` <span class="badge">${esc(t("bèta"))}</span>` : ""}<br>`
-      + `<span class="muted">${esc(t("Downloadgrootte: {size}", { size: fmtSize(n.size) }))}</span></p>`);
+      + `<span class="muted">${esc(t("Downloadgrootte: {size}", { size: fmtSize(n.size) }))}`
+      + `${when ? " · " + esc(t("uitgebracht {when}", { when: fmtAge(when / 1000) })) : ""}</span></p>`);
     const btns = [];
     if (url) btns.push(`<a class="btn small" href="${esc(url)}" target="_blank" rel="noopener">${esc(t("Release notes bekijken"))}</a>`);
     if (i.can_install) btns.push(`<button type="button" class="btn small primary" data-update-install>${esc(t("Nu bijwerken"))}</button>`);
@@ -1026,13 +1028,17 @@ async function runUpdate(path, b) {
   setInterval(() => loadStatus()
     .then(() => { if (upd.down) location.reload(); })  // de server was even weg (opnieuw gestart)
     .catch((err) => { if (err instanceof TypeError) upd.down = true; }), 3000);
-  api("/api/update").then((i) => {  // vorige poging om bij te werken mislukt?
-    let shown = "";
-    try { shown = sessionStorage.getItem("spotapp-update-failed") || ""; } catch { /* leeg */ }
-    if (!i.failed || !i.failed.version || shown === i.failed.version) return;
-    try { sessionStorage.setItem("spotapp-update-failed", i.failed.version); } catch { /* leeg */ }
-    toast(esc(t("Bijwerken naar {v} is mislukt, je gebruikt weer {cur}.", { v: i.failed.version, cur: i.version }))
-      + ` <a href="#" data-open-update>${esc(t("Meer weten"))}</a>`, "err", 15000);
+  api("/api/update").then((i) => {  // net bijgewerkt, of is het mislukt? (één keer per sessie melden)
+    const once = (key) => {
+      try { if (sessionStorage.getItem(key)) return false; sessionStorage.setItem(key, "1"); } catch { /* leeg */ }
+      return true;
+    };
+    if (i.failed && i.failed.version && once("spotapp-update-failed-" + i.failed.version)) {
+      toast(esc(t("Bijwerken naar {v} is mislukt, je gebruikt weer {cur}.", { v: i.failed.version, cur: i.version }))
+        + ` <a href="#" data-open-update>${esc(t("Meer weten"))}</a>`, "err", 15000);
+    } else if (i.updated_from && once("spotapp-updated-" + i.version)) {
+      toast(esc(t("Bijgewerkt naar {v}.", { v: i.version })), "ok", 8000);
+    }
   }).catch(() => {});
   setInterval(loadQueue, 10000);
 })();
