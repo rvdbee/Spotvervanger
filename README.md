@@ -16,8 +16,8 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
 
 ## Installeren en starten (Windows)
 
-1. Download onder **Releases** (rechts op deze pagina) de nieuwste `Spotvervanger-...-windows.zip`.
-   Pak de zip uit in een eigen map, bijvoorbeeld `Documenten\Spotvervanger`.
+1. Download onder **Releases** (rechts op deze pagina) de nieuwste `Spotvervanger-...-windows.zip` en pak hem uit,
+   bijvoorbeeld in `Documenten`. Je krijgt dan een map `Spotvervanger-...` met daarin `start.bat`.
 2. Dubbelklik op **`start.bat`**. Er hoeft niets geïnstalleerd te worden: Python en de benodigde pakketten
    zitten in de map `python`. Zie je *Windows heeft uw pc beschermd*, klik dan op *Meer informatie* en
    *Toch uitvoeren*.
@@ -99,11 +99,18 @@ Reacties ophalen bij een spot kost een paar steekproeven en één zoekopdracht o
 
 ## Bijwerken naar een nieuwe versie
 
-Sluit het zwarte venster van de draaiende app, download de nieuwe zip onder **Releases** en pak hem uit over je
-oude map (bestanden vervangen). Start daarna `start.bat` opnieuw. Je instellingen, geschiedenis en spots in de map `data`
-blijven bewaard; een oudere database wordt bij het opstarten vanzelf omgezet (dat kan de eerste keer tien tot
-twintig seconden duren, in het zwarte venster staat dan *Database bijwerken*). Gebruik je de broncode met je
-eigen Python en start hij daarna niet, verwijder dan de map `.venv`; `start.bat` maakt die opnieuw aan.
+Je instellingen (ook je Usenet- en SABnzbd-gegevens), geschiedenis en spots staan in de map `data`, naast
+`start.bat`. Die neem je mee naar de nieuwe versie, dus opnieuw instellen is niet nodig.
+
+1. Sluit het zwarte venster van de draaiende app.
+2. Download onder **Releases** de nieuwe zip en pak hem uit. Je krijgt een nieuwe map, bijvoorbeeld `Spotvervanger-7.0`.
+3. Kopieer de map `data` uit je oude map naar de nieuwe map, naast `start.bat`. Met de hele geschiedenis is die
+   ruim 1 GB; het kopiëren duurt dan even.
+4. Dubbelklik op `start.bat` in de nieuwe map. Een oudere database wordt bij het opstarten vanzelf omgezet (dat kan
+   de eerste keer tien tot twintig seconden duren, in het zwarte venster staat dan *Database bijwerken*).
+
+Werkt alles, dan kun je de oude map weggooien. Gebruik je de broncode met je eigen Python, dan maakt `start.bat`
+in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
 
 ## Bestanden
 
