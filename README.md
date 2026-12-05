@@ -88,6 +88,12 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Nieuwe afzenders verbergen**: een vinkje bij Instellingen → *Afzenders*, standaard uit. Spam komt meestal van
   wegwerpnamen; met het vinkje aan verdwijnen spots van afzenders met minder dan 10 spots of die korter dan een
   maand actief zijn. Zodra iemand dat niet meer is, komen zijn spots vanzelf terug.
+- **Ingetrokken spots**: vervangt een spotter zijn spot, of haalt een moderator van Spotnet spam weg, dan plaatst
+  die een intrekbericht (een bericht dat met *DISPOSE* begint). De app verbergt dan de oude spot en toont het
+  intrekbericht zelf niet, net als Spotweb en de nieuwere Spotnet-clients. Alleen als de handtekening klopt: van de
+  moderator, of van de spotter zelf (dezelfde sleutel als de spot, binnen 5 dagen); zo kan niet iedereen spots laten
+  verdwijnen. Het aantal staat bij Instellingen → *Afzenders*. Kom je van een versie van voor 9.0, dan ruimt de app
+  de intrekberichten die al in je database staan één keer op de achtergrond op.
 - **Nederlands of Engels**: de app volgt de taal van je browser (een browser in een andere taal krijgt Engels).
   Bij Instellingen → *Taal / Language* kun je een vaste taal kiezen. Zelf een taal toevoegen kan ook,
   zie [Een taal toevoegen](#een-taal-toevoegen).

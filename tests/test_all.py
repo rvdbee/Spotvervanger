@@ -923,7 +923,7 @@ def test_migrate_v2_to_v5(tmp_path):
     assert db.count() == 3 and db.settings()["nntp_user"] == "testgebruiker" and db.downloaded_ids() == {"m1@x"}
     assert [b["name"] for b in db.blocked_list()] == ["Iemand Anders", "spamkoning"]
     assert "blocked_posters" not in db.settings() and db.get_spot("spam@x")["hidden"] == 1
-    assert db.blocked_list()[1]["spots"] == 1 and db.hidden_counts() == {"total": 1, "blocked": 1, "new": 0}
+    assert db.blocked_list()[1]["spots"] == 1 and db.hidden_counts() == {"total": 1, "blocked": 1, "new": 0, "withdrawn": 0}
     sid = db.get_spot("m2@x")["id"]
     assert db.comment_count(sid) == 0
     db.save_comments(sid, [(1700000100 << 20, 501, 7, "Henk", "Goed")], [], upto=501, done=False)
@@ -1054,7 +1054,7 @@ def test_block_poster(tmp_path):
     assert [e["episode"] for e in show["seasons"][0]["episodes"]] == [1, 2]
     lst = client.get("/api/blocked").json()
     assert [(b["name"], b["spots"]) for b in lst["items"]] == [("spammer", 3)]
-    assert lst["hidden"] == {"total": 3, "blocked": 3, "new": 0}
+    assert lst["hidden"] == {"total": 3, "blocked": 3, "new": 0, "withdrawn": 0}
     # Nieuwe spots van een geblokkeerde afzender komen verborgen binnen
     db.add_spots([_poster_spot("s4@x", "Gewoon.S01E04.1080p", "Spammer", 0, 7, z=1)], genre_of)
     assert db.get_spot("s4@x")["hidden"] == 1 and status()["total"] == 3
@@ -1096,21 +1096,21 @@ def test_hide_new_posters(tmp_path):
     st = client.get("/api/status").json()
     assert st["total"] == 12 and st["hidden"] == 15
     assert {v["poster"] for g in client.get("/api/spots").json()["groups"] for v in g["variants"]} == {"Vaste"}
-    assert db.hidden_counts() == {"total": 15, "blocked": 0, "new": 15}
+    assert db.hidden_counts() == {"total": 15, "blocked": 0, "new": 15, "withdrawn": 0}
     # Nieuwe spots: een onbekende afzender komt verborgen binnen, een vaste niet
     db.add_spots([_poster_spot("x@x", "Vers.Film.2026.1080p", "Vers", 0, 300),
                   _poster_spot("v99@x", "Vaste.Film.99.2026.1080p", "Vaste", 0, 301)], genre_of)
     assert db.get_spot("x@x")["hidden"] == 2 and db.get_spot("v99@x")["hidden"] == 0
     # Blokkeren en 'nieuw' samen: pas zichtbaar als beide redenen weg zijn
     db.block_poster("Weinig")
-    assert db.hidden_counts() == {"total": 16, "blocked": 3, "new": 16}
+    assert db.hidden_counts() == {"total": 16, "blocked": 3, "new": 16, "withdrawn": 0}
     # 'Weinig' plaatst er genoeg bij: na het ophalen (refresh) niet meer nieuw, wel nog geblokkeerd
     db.add_spots([_poster_spot(f"w{i}@x", f"Weinig.Film.{i}.2020.1080p", "Weinig", 140 - i, 200 + i) for i in range(3, 12)],
                  genre_of)
     db.refresh_new_posters()
-    assert db.hidden_counts() == {"total": 25, "blocked": 12, "new": 13}
+    assert db.hidden_counts() == {"total": 25, "blocked": 12, "new": 13, "withdrawn": 0}
     db.unblock_poster("Weinig")
-    assert db.hidden_counts() == {"total": 13, "blocked": 0, "new": 13}
+    assert db.hidden_counts() == {"total": 13, "blocked": 0, "new": 13, "withdrawn": 0}
     # Optie weer uit: alles terug
     assert client.post("/api/settings", json={**settings, "hide_new_posters": False}).status_code == 200
     assert client.get("/api/status").json()["total"] == 38 and db.hidden_counts()["total"] == 0

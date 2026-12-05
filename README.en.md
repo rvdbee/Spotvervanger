@@ -88,6 +88,12 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **Hide new posters**: a tick box in Settings → *Posters*, off by default. Spam usually comes from throwaway
   names; with the box ticked, spots from posters with fewer than 10 spots, or active for less than a month,
   disappear. As soon as a poster no longer meets that, their spots come back by themselves.
+- **Withdrawn spots**: when a spotter replaces their spot, or a Spotnet moderator removes spam, they post a
+  withdrawal (a message starting with *DISPOSE*). The app then hides the old spot and doesn't show the withdrawal
+  itself, just like Spotweb and the newer Spotnet clients. Only when the signature checks out: the moderator's, or
+  the spotter's own (the same key as the spot, within 5 days), so not just anyone can make spots disappear. The
+  number is shown in Settings → *Posters*. Coming from a version before 9.0? Then the app cleans up the
+  withdrawals already in your database once, in the background.
 - **Dutch or English**: the app follows your browser's language (a browser in another language gets English).
   In Settings → *Language / Taal* you can choose a fixed language. You can add a language yourself:
   see [Adding a language](#adding-a-language).

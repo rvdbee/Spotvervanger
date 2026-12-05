@@ -11,17 +11,19 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from .db import DB, ID_MASK, POSTED_ARTNUM, spot_id
+from .db import DB, HIDE_WITHDRAWN, ID_MASK, POSTED_ARTNUM, spot_id
 from .i18n import N_, fmt, tr
 from .nntp import NNTP, NNTPError
 from .releases import Prefs
 from .sab import Sab, SabError
 from . import signing, spotnet
-from .spotnet import SPOT_GROUP, COMMENT_GROUP, parse_xover_header, genre_of, strip_angle
+from .spotnet import (SPOT_GROUP, COMMENT_GROUP, MODERATOR, Withdrawal, genre_of, owner_of,
+                      parse_withdrawal, parse_xover_header, strip_angle, withdraw_target, within_window)
 
 log = logging.getLogger("spotapp")
 LOW_KEY = SPOT_GROUP + ":low"
 LOW_STAMP_KEY = SPOT_GROUP + ":lowstamp"
+SWEEP_KEY = "withdraw_sweep"  # eenmalig opruimen van intrekberichten die als spot zijn opgeslagen
 # Reacties worden alleen op verzoek opgehaald, per spot: we zoeken in free.usenet naar berichten
 # die naar de spot verwijzen, van een dag voor tot zoveel dagen na het plaatsen van de spot.
 COMMENT_DAYS = 30
@@ -233,6 +235,13 @@ class SpotService:
                     self.db.set_last(LOW_STAMP_KEY, 0)
                 else:
                     self._forward(n, done_upto, last, chunk)
+                try:
+                    self._sweep_withdrawals(n)
+                except (NNTPError, OSError):
+                    raise  # verbinding weg: de volgende keer verder waar hij was
+                except Exception:  # noqa: BLE001 - een fout hierin mag het ophalen van spots nooit tegenhouden
+                    log.exception("Opruimen van intrekberichten mislukt")
+                    self.db.runtime_set(SWEEP_KEY, {"done": True, "failed": True})
                 low = self.db.get_last(LOW_KEY)
                 low_stamp = self.db.get_last(LOW_STAMP_KEY)
                 if not low:  # database van een oudere versie
@@ -242,7 +251,7 @@ class SpotService:
                 while low > first and (not cutoff or not low_stamp or low_stamp > cutoff) and not self._stop.is_set():
                     start = max(first, low - chunk)
                     hdrs = n.xover(start, low - 1)
-                    added, oldest = self._store(hdrs)
+                    added, oldest = self._store(hdrs, n)
                     st.added += added
                     low = start
                     if oldest and (not low_stamp or oldest < low_stamp):
@@ -292,23 +301,112 @@ class SpotService:
             start = end + 1
 
     def _fetch_range(self, n: NNTP, start: int, end: int) -> int:
-        added, _ = self._store(n.xover(start, end))
+        added, _ = self._store(n.xover(start, end), n)
         return added
 
-    def _store(self, hdrs: list[dict]) -> tuple[int, int]:
+    def _store(self, hdrs: list[dict], n: NNTP | None = None) -> tuple[int, int]:
         spots = []
+        withdrawals: list[Withdrawal] = []
         oldest = 0
         for h in hdrs:
+            subject, from_ = h.get("subject_raw", h["subject"]), h.get("from_raw", h["from"])
+            w = parse_withdrawal(subject, from_, h["date"], h["messageid"])
+            if w is not None:  # intrekbericht: nooit een spot
+                if w.spotter:
+                    withdrawals.append(w)
+                continue
             sp = parse_xover_header(h["subject"], h["from"], h["date"], h["messageid"], h["num"])
             if sp is None:
                 continue
+            sp.owner = owner_of(from_)
             spots.append(sp)
             if sp.stamp and (not oldest or sp.stamp < oldest):
                 oldest = sp.stamp
+        # Eerst de intrekkingen bewaren: een spot uit deze zelfde partij is dan meteen verborgen
+        self.db.add_withdrawals(withdrawals)
         added = 0
         for i in range(0, len(spots), 2500):  # korte schrijfacties: de interface hoeft nooit lang te wachten
             added += self.db.add_spots(spots[i:i + 2500], genre_of)
+        if withdrawals:
+            self._withdraw(n, withdrawals)
         return added, oldest
+
+    # --- intrekkingen (DISPOSE, zie spotnet.parse_withdrawal) ---
+    def _withdraw(self, n: NNTP | None, ws: list[Withdrawal]) -> int:
+        """Verbergt de spots die al in de database stonden en geldig zijn ingetrokken: door de moderator,
+        of door de spotter zelf (zelfde sleutel als de spot, binnen 5 dagen). Wie de spot plaatste, staat
+        in de From-header van de spot; die vragen we aan de server. Geeft het aantal verborgen spots."""
+        targets = self.db.spots_by_messageid([w.target for w in ws])
+        hide: set[str] = set()
+        check: dict[str, list[Withdrawal]] = {}
+        for w in ws:
+            t = targets.get(w.target)
+            if t is None or t["hidden"] & HIDE_WITHDRAWN:
+                continue
+            if w.spotter == MODERATOR:
+                hide.add(w.target)
+            elif within_window(w, t["stamp"]):
+                check.setdefault(w.target, []).append(w)
+        if check:
+            owners = self._owners(n, {mid: targets[mid]["artnum"] for mid in check if mid not in hide})
+            hide |= {mid for mid, lst in check.items() if any(w.spotter == owners.get(mid) for w in lst)}
+        return self.db.hide_withdrawn(sorted(hide))
+
+    def _reread(self, n: NNTP | None, wanted: dict[str, int]) -> dict[str, dict]:
+        """Headers van berichten in free.pt opnieuw ophalen: {message-id: {subject_raw, from_raw, date}}.
+        Eerst op artikelnummer (XOVER, compact); wat daar niet (meer) klopt, op message-id (HEAD)."""
+        out: dict[str, dict] = {}
+        if n is None or not wanted:
+            return out
+        by_num = [(mid, num) for mid, num in wanted.items() if 0 < num < POSTED_ARTNUM]
+        for (mid, _), h in zip(by_num, n.xover_each([num for _, num in by_num])):
+            if h and strip_angle(h["messageid"]) == mid:
+                out[mid] = h
+        rest = [mid for mid in wanted if mid not in out]
+        for mid, head in zip(rest, n.heads_raw(rest) if rest else []):
+            if head:
+                out[mid] = {"subject_raw": head.get("subject", ""), "from_raw": head.get("from", ""),
+                            "date": head.get("date", ""), "messageid": head.get("message-id", f"<{mid}>")}
+        return out
+
+    def _owners(self, n: NNTP | None, wanted: dict[str, int]) -> dict[str, str]:
+        """Spotter-id van de sleutel waarmee deze spots geplaatst zijn ("" als die onbekend is)."""
+        return {mid: owner_of(h["from_raw"]) for mid, h in self._reread(n, wanted).items()}
+
+    def _sweep_withdrawals(self, n: NNTP, batch: int = 500) -> None:
+        """Eenmalig: versies voor 9.0 sloegen intrekberichten op als spot (titel "DISPOSE ..."). Die gaan
+        eruit, en wat er geldig in staat, wordt alsnog uitgevoerd. In porties; hervat waar hij bleef."""
+        state = self.db.runtime_get(SWEEP_KEY) or {}
+        if state.get("done"):
+            return
+        after = int(state.get("after") or 0)
+        removed, hidden = int(state.get("removed") or 0), int(state.get("hidden") or 0)
+        lo, hi = self.db.id_range()
+        while not self._stop.is_set():
+            rows = self.db.withdraw_candidates(after, batch)
+            if not rows:
+                if removed:
+                    self.db.rebuild_posters()
+                    log.info(tr("Ingetrokken spots opgeruimd: {removed} intrekberichten weg, {hidden} spots verborgen",
+                                removed=removed, hidden=hidden))
+                self.db.runtime_set(SWEEP_KEY, {"done": True, "removed": removed, "hidden": hidden})
+                return
+            after = rows[-1]["id"]
+            rows = [r for r in rows if withdraw_target(r["title"])]  # niet: een spot die "Remove ..." heet
+            heads = self._reread(n, {r["messageid"]: r["artnum"] for r in rows})
+            ws = []
+            for r in rows:
+                h = heads.get(r["messageid"])
+                w = parse_withdrawal(h["subject_raw"], h["from_raw"], h["date"], h["messageid"]) if h else None
+                if w is not None and w.spotter:
+                    ws.append(w)
+            self.db.add_withdrawals(ws)
+            removed += self.db.delete_spots([r["id"] for r in rows])
+            if ws:
+                hidden += self._withdraw(n, ws)
+            self.db.runtime_set(SWEEP_KEY, {"after": after, "removed": removed, "hidden": hidden})
+            pct = 100 * (after - lo) / max(1, hi - lo)
+            self.status.update(msg=(N_("Ingetrokken spots opruimen (eenmalig): {pct}%"), {"pct": float(pct)}))
 
     # --- synchroniseren in een apart proces ---
     def sync_running(self) -> bool:

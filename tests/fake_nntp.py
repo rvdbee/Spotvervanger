@@ -80,10 +80,11 @@ class FakeNNTPServer:
                                     lines.append(f"{o['num']} {v}".encode())
                         self.multi(lines)
                     elif up.startswith("XOVER"):
-                        a, b = (int(x) for x in cmd.split()[1].split("-"))
+                        rng = cmd.split()[1]
+                        a, b = (int(x) for x in rng.split("-")) if "-" in rng else (int(rng), int(rng))
                         self.send(b"224 overview follows")
                         self.multi([f"{o['num']}\t{o['subject']}\t{o['from']}\t{o['date']}\t<{o['mid']}>\t"
-                                    f"{o.get('refs', '')}\t1000\t10".encode()
+                                    f"{o.get('refs', '')}\t1000\t10".encode("latin-1" if o.get("latin1") else "utf-8")
                                     for o in outer.groups[current] if a <= o["num"] <= b])
                     elif up.startswith(("HEAD", "BODY", "ARTICLE")):
                         verb = up.split()[0]
