@@ -597,8 +597,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except sqlite3.OperationalError as e:
             raise busy(e)
         out = get_settings()
-        if forgotten:
-            log.info("Server gewijzigd: %s gewist", ", ".join(forgotten))
+        if forgotten:  # in het logboek alleen wat er gewist is, nooit een waarde
+            log.info("Server gewijzigd: opgeslagen %s gewist", " en ".join(
+                what for k, what in (("nntp_pass", "Usenet-wachtwoord"), ("sab_apikey", "SABnzbd API-key"))
+                if k in forgotten))
             out["forgotten"] = forgotten
             out["notice"] = " ".join(tr(m) for k, m in (
                 ("nntp_pass", N_("Je Usenet-wachtwoord is gewist, omdat de server is gewijzigd. Vul het opnieuw in.")),
