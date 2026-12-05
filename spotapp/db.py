@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .i18n import tr
 from .releases import parse_release, normalize_key
-from .spotnet import SpotHeader, CATEGORIES, categorize
+from .spotnet import SpotHeader, CATEGORIES, categorize, Withdrawal, withdrawal_applies
 
 SCHEMA_VERSION = 5
 log = logging.getLogger("spotapp")
@@ -34,6 +34,7 @@ POSTED_ARTNUM = 1 << 62  # eigen reactie die we nog niet op de server zagen (sta
 # Redenen om een spot te verbergen (bits in spots.hidden)
 HIDE_BLOCKED = 1   # afzender geblokkeerd
 HIDE_NEW = 2       # nieuwe afzender (alleen met de optie 'hide_new_posters')
+HIDE_WITHDRAWN = 4  # ingetrokken door de spotter zelf of door een moderator (DISPOSE, zie spotnet.py)
 NEW_POSTER_SPOTS = 10   # nieuw = minder spots dan dit...
 NEW_POSTER_DAYS = 30    # ...of korter actief dan dit aantal dagen
 
@@ -63,7 +64,7 @@ CREATE TABLE IF NOT EXISTS spots (
     resolution  INTEGER DEFAULT 0,
     nlsub       INTEGER DEFAULT 0,
     rel         TEXT DEFAULT '{}',
-    hidden      INTEGER NOT NULL DEFAULT 0  -- 0 = zichtbaar, anders HIDE_BLOCKED en/of HIDE_NEW
+    hidden      INTEGER NOT NULL DEFAULT 0  -- 0 = zichtbaar, anders HIDE_BLOCKED, HIDE_NEW en/of HIDE_WITHDRAWN
 );
 CREATE INDEX IF NOT EXISTS ix_spots_cat ON spots(category);
 -- Artikelnummer = volgorde van binnenkomst op de server: daarmee bepalen we wat 'nieuw' is
@@ -128,6 +129,12 @@ CREATE TRIGGER IF NOT EXISTS spots_poster_ai AFTER INSERT ON spots BEGIN
     ON CONFLICT(name) DO UPDATE SET n = n + 1, first = MIN(first, excluded.first);
 END;
 CREATE TABLE IF NOT EXISTS blocked (name TEXT COLLATE NOCASE PRIMARY KEY, at INTEGER) WITHOUT ROWID;
+
+-- Geldige intrekkingen (DISPOSE): welke spot, door wie ('*' = moderator, anders spotter-id) en wanneer.
+-- Ook voor spots die (nog) niet in de database staan: de geschiedenis komt van nieuw naar oud binnen.
+CREATE TABLE IF NOT EXISTS withdrawn (
+    messageid TEXT NOT NULL, spotter TEXT NOT NULL, stamp INTEGER NOT NULL,
+    PRIMARY KEY (messageid, spotter)) WITHOUT ROWID;
 
 -- Reacties, alleen van spots waarbij je op "Reacties ophalen" klikte.
 CREATE TABLE IF NOT EXISTS comments (
@@ -508,7 +515,8 @@ class DB:
         rows = [self._row(s, genre_fn) for s in spots]
         if not rows:
             return 0
-        rows = [r + (flag,) for r, flag in zip(rows, self._hide_flags(c, rows))]
+        flags = [a | b for a, b in zip(self._hide_flags(c, rows), self._withdrawn_flags(c, spots))]
+        rows = [r + (flag,) for r, flag in zip(rows, flags)]
         added = max(c.executemany(INSERT_SQL, rows).rowcount, 0)
         if added < len(rows):
             # Overgeslagen: al aanwezig (normaal) of, heel zelden, een botsende id -> opnieuw met id+1
@@ -567,6 +575,90 @@ class DB:
         start = (oldest >> ID_BITS) if oldest else now
         return max(now - NEW_POSTER_DAYS * 86400, start + NEW_POSTER_DAYS * 86400)
 
+    def _withdrawn_flags(self, c: sqlite3.Connection, spots: list[SpotHeader]) -> list[int]:
+        """HIDE_WITHDRAWN voor nieuwe spots die al geldig zijn ingetrokken (bij de geschiedenis komt het
+        intrekbericht eerder binnen dan de oudere spot zelf)."""
+        if not spots or not c.execute("SELECT 1 FROM withdrawn LIMIT 1").fetchone():
+            return [0] * len(spots)
+        found: dict[str, list[Withdrawal]] = {}
+        mids = [s.messageid for s in spots]
+        for i in range(0, len(mids), 500):
+            part = mids[i:i + 500]
+            for mid, spotter, stamp in c.execute(
+                    f"SELECT messageid, spotter, stamp FROM withdrawn WHERE messageid IN ({','.join('?' * len(part))})",
+                    part):
+                found.setdefault(mid, []).append(Withdrawal(target=mid, messageid="", stamp=stamp, spotter=spotter))
+        now = int(time.time())
+        return [HIDE_WITHDRAWN if any(withdrawal_applies(w, s.owner, s.stamp or now) for w in found.get(s.messageid, ()))
+                else 0 for s in spots]
+
+    def add_withdrawals(self, ws: list[Withdrawal]) -> None:
+        """Bewaart geldige intrekkingen (ook als de spot er nog niet is)."""
+        rows = [(w.target, w.spotter, w.stamp) for w in ws if w.target and w.spotter]
+        if rows:
+            with self.conn() as c:
+                c.executemany("INSERT OR IGNORE INTO withdrawn(messageid, spotter, stamp) VALUES (?, ?, ?)", rows)
+
+    def spots_by_messageid(self, mids: list[str]) -> dict[str, dict]:
+        """{message-id: {id, artnum, stamp, hidden}} van de spots die er zijn."""
+        out: dict[str, dict] = {}
+        mids = list(dict.fromkeys(mids))
+        for i in range(0, len(mids), 500):
+            part = mids[i:i + 500]
+            for r in self.conn().execute(f"SELECT id, messageid, artnum, stamp, hidden FROM spots "
+                                         f"WHERE messageid IN ({','.join('?' * len(part))})", part):
+                out[r["messageid"]] = dict(r)
+        return out
+
+    def hide_withdrawn(self, mids: list[str]) -> int:
+        """Verbergt deze spots als ingetrokken. Geeft het aantal dat nu (ook) daarom verborgen is."""
+        if not mids:
+            return 0
+        c = self.conn()
+        with c:
+            c.execute("CREATE TEMP TABLE IF NOT EXISTS withdraw_mids(m TEXT PRIMARY KEY) WITHOUT ROWID")
+            c.execute("DELETE FROM temp.withdraw_mids")
+            c.executemany("INSERT OR IGNORE INTO temp.withdraw_mids VALUES (?)", [(m,) for m in mids])
+            return self._set_hidden(c, HIDE_WITHDRAWN, True, "messageid IN (SELECT m FROM temp.withdraw_mids)")
+
+    def withdraw_candidates(self, after_id: int, limit: int) -> list[dict]:
+        """Spots (op volgorde van id, na after_id) waarvan de titel begint met dispose, delete of remove:
+        mogelijk intrekberichten die een oudere versie als spot opsloeg (zie SpotService._sweep_withdrawals)."""
+        return [dict(r) for r in self.conn().execute(
+            "SELECT id, messageid, artnum, title FROM spots WHERE id > ? AND (title LIKE 'dispose %' "
+            "OR title LIKE 'delete %' OR title LIKE 'remove %') ORDER BY id LIMIT ?", (int(after_id), int(limit)))]
+
+    def id_range(self) -> tuple[int, int]:
+        row = self.conn().execute("SELECT MIN(id), MAX(id) FROM spots").fetchone()
+        return (row[0] or 0, row[1] or 0)
+
+    def delete_spots(self, ids: list[int]) -> int:
+        """Haalt rijen weg die geen spot zijn (intrekberichten). Tellers en zoekindex volgen via triggers;
+        het series-overzicht wordt bijgewerkt voor de series waar ze (ten onrechte) bij hoorden."""
+        if not ids:
+            return 0
+        c = self.conn()
+        with c:
+            c.execute("CREATE TEMP TABLE IF NOT EXISTS dirty_shows(namekey TEXT PRIMARY KEY) WITHOUT ROWID")
+            c.execute("DELETE FROM temp.dirty_shows")
+            n = 0
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                q = ",".join("?" * len(part))
+                c.execute(f"INSERT OR IGNORE INTO temp.dirty_shows SELECT namekey FROM spots WHERE id IN ({q}) "
+                          f"AND kind = 'serie' AND namekey != ''", part)
+                n += c.execute(f"DELETE FROM spots WHERE id IN ({q})", part).rowcount
+            if c.execute("SELECT 1 FROM temp.dirty_shows LIMIT 1").fetchone():
+                self._rebuild_summaries(c, only="SELECT namekey FROM temp.dirty_shows")
+            return n
+
+    def rebuild_posters(self) -> None:
+        """Aantal spots per afzender opnieuw tellen (na het weghalen van rijen die geen spot waren)."""
+        with self.conn() as c:
+            c.execute("DELETE FROM posters")
+            c.execute("INSERT INTO posters(name, first, n) SELECT poster, MIN(id) >> 20, COUNT(*) "
+                      "FROM spots INDEXED BY ix_spots_poster GROUP BY poster COLLATE NOCASE")
+
     def _set_hidden(self, c: sqlite3.Connection, bit: int, on: bool, where: str, args: tuple = ()) -> int:
         """Zet (on=True) of wist verberg-reden `bit` bij de spots die aan `where` voldoen. De tellers volgen
         via een trigger; het series-overzicht wordt hier bijgewerkt voor de series die erdoor veranderen."""
@@ -612,11 +704,13 @@ class DB:
             "ORDER BY b.name")]
 
     def hidden_counts(self) -> dict:
-        """Aantal verborgen spots: totaal, door blokkeren en als nieuwe afzender."""
+        """Aantal verborgen spots: door blokkeren of als nieuwe afzender (total, blocked, new), en apart
+        de ingetrokken spots (withdrawn), die je in Spotnet ook niet ziet."""
         row = self.conn().execute(
-            f"SELECT COUNT(*), TOTAL(hidden & {HIDE_BLOCKED} != 0), TOTAL(hidden & {HIDE_NEW} != 0) "
+            f"SELECT TOTAL(hidden & {HIDE_BLOCKED | HIDE_NEW} != 0), TOTAL(hidden & {HIDE_BLOCKED} != 0), "
+            f"TOTAL(hidden & {HIDE_NEW} != 0), TOTAL(hidden & {HIDE_WITHDRAWN} != 0) "
             f"FROM spots WHERE hidden != 0").fetchone()
-        return {"total": row[0], "blocked": int(row[1]), "new": int(row[2])}
+        return {"total": int(row[0]), "blocked": int(row[1]), "new": int(row[2]), "withdrawn": int(row[3])}
 
     def refresh_new_posters(self, on: bool | None = None) -> int:
         """Spots van nieuwe afzenders verbergen, en weer tonen zodra een afzender niet meer nieuw is of

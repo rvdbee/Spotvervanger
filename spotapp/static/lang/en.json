@@ -449,5 +449,8 @@
  "Controleren…": "Checking…",
  "Meer weten": "More info",
  "uitgebracht {when}": "released {when}",
- "Bijgewerkt naar {v}.": "Updated to {v}."
+ "Bijgewerkt naar {v}.": "Updated to {v}.",
+ "Ingetrokken door de spotter of een moderator, en daarom niet getoond: {n}.": "Withdrawn by the spotter or a moderator, so not shown: {n}.",
+ "Ingetrokken spots opruimen (eenmalig): {pct}%": "Cleaning up withdrawn spots (one time): {pct}%",
+ "Ingetrokken spots opgeruimd: {removed} intrekberichten weg, {hidden} spots verborgen": "Withdrawn spots cleaned up: {removed} withdrawal messages removed, {hidden} spots hidden"
 }

@@ -10,6 +10,7 @@ Reacties staan in `free.usenet` en worden ondertekend met de RSA-sleutel van de 
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import itertools
 import re
@@ -305,6 +306,7 @@ class SpotHeader:
     size: int = 0
     stamp: int = 0
     artnum: int = 0
+    owner: str = ""  # spotter-id uit de From-header (owner_of); alleen om intrekkingen te controleren
 
     @property
     def category(self) -> str:
@@ -394,6 +396,135 @@ def parse_xover_header(subject: str, from_: str, date: str, messageid: str, artn
         mid = mid[1:-1]
     return SpotHeader(messageid=mid, title=title.strip(), tag=tag.strip(), poster=poster,
                       hcat=hcat, subcats=subcats, size=size, stamp=stamp, artnum=artnum)
+
+
+# --- Intrekken: DISPOSE-berichten ---
+# Wie een spot vervangt of weghaalt, plaatst in free.pt een bericht met als titel
+# "DISPOSE <message-id van de spot> - <oude titel>" (ook "delete" of "remove") en sleutelnummer 2 in de
+# From-header. De moderatoren van Spotnet doen hetzelfde om spam weg te halen. Zo'n bericht is nooit zelf
+# een spot. Uitvoeren mag alleen als het ondertekend is: met de moderatorsleutel van Spotnet (geldt voor
+# elke spot), of met een eigen sleutel in de From-header (geldt alleen voor een spot met diezelfde sleutel,
+# en tot 5 dagen na die spot). Zo doen Spotweb en de nieuwere clients het; Spotnet zelf kent alleen de
+# moderator. Een eigen sleutel kan iedereen maken, dus zonder die controles kon iedereen spots laten verdwijnen.
+MODERATOR_KEY = int.from_bytes(signing.unspecial_b64(
+    "ys8WSlqonQMWT8ubG0tAA2Q07P36E+CJmb875wSR1XH7IFhEi0CCwlUzNqBFhC+P"), "big")  # sleutel 2 van Spotnet
+WITHDRAW_COMMANDS = ("dispose", "delete", "remove")
+WITHDRAW_DAYS = 5
+MODERATOR = "*"  # 'spotter' van een intrekking door de moderator
+_PHP_WS = " \t\n\r\0\x0b"  # wat trim() in PHP weghaalt (Spotweb): de handtekening gaat over de getrimde titel
+
+
+@dataclass
+class Withdrawal:
+    target: str        # message-id van de ingetrokken spot (zonder punthaken); "" als die ontbreekt
+    messageid: str     # message-id van het intrekbericht zelf
+    stamp: int = 0
+    spotter: str = ""  # spotter-id van de sleutel waarmee het ondertekend is, MODERATOR, of "" (ongeldig)
+
+
+def spotter_id(modulus: bytes) -> str:
+    """Korte naam van een sleutel, zoals Spotweb hem berekent: CRC32 van de modulus, base64 zonder /+=."""
+    crc = zlib.crc32(modulus).to_bytes(4, "little")
+    return base64.b64encode(crc).decode("ascii").translate(str.maketrans("", "", "/+="))
+
+
+def _address(from_: str) -> tuple[str, str, str] | None:
+    """(afzender, deel voor de @, deel na de @) uit een From-header zoals Spotnet hem maakt."""
+    lt, gt = from_.rfind("<"), from_.rfind(">")
+    if lt < 0 or gt < lt:
+        return None
+    addr = from_[lt + 1:gt]
+    at = addr.rfind("@")
+    if at < 0:
+        return None
+    return from_[:lt].strip(_PHP_WS), addr[:at], addr[at + 1:]
+
+
+def owner_of(from_: str) -> str:
+    """Spotter-id van de eigen sleutel die nieuwere spots voor de @ in hun From-header meesturen,
+    of "" als die er niet in staat (oudere spots)."""
+    parts = _address(from_)
+    key = parts[1].split(".", 1)[0] if parts else ""
+    if len(key) <= 50:
+        return ""
+    try:
+        return spotter_id(signing.unspecial_b64(key))
+    except ValueError:
+        return ""
+
+
+def withdraw_target(title: str) -> str | None:
+    """Message-id uit een titel als "DISPOSE abc@spot.net - ...", anders None."""
+    words = title.split(None, 2)
+    if len(words) < 2 or words[0].lower() not in WITHDRAW_COMMANDS or "@" not in words[1]:
+        return None
+    return strip_angle(words[1]) or None
+
+
+def _signed_text(subject: str) -> str:
+    """Titel zoals de handtekening hem ziet. Staan er RFC 2047-woorden in (=?...?=), dan eerst omzetten naar
+    hun bytes, zoals Spotweb doet; anders blijft de titel zoals hij is."""
+    if "=?" in subject and "?=" in subject:
+        try:
+            parts = decode_header(subject)
+            return b"".join(p if isinstance(p, bytes) else p.encode("latin-1") for p, _ in parts).decode("latin-1")
+        except (ValueError, LookupError, UnicodeError):
+            pass
+    return subject
+
+
+def parse_withdrawal(subject: str, from_: str, date: str, messageid: str) -> Withdrawal | None:
+    """Herkent een intrekbericht in free.pt en controleert de handtekening. Geeft None voor een gewone
+    spot. Een bericht met sleutelnummer 2 is nooit een spot: dan altijd een Withdrawal, met spotter ""
+    als er niets uit te voeren valt. subject en from_ moeten de onbewerkte headers zijn, als latin-1
+    gelezen (zie NNTP.xover), want de handtekening gaat over de oorspronkelijke bytes."""
+    parts = _address(from_)
+    title = _signed_text(subject).split("|", 1)[0].strip(_PHP_WS)
+    target = withdraw_target(title)
+    fields = parts[2].split(".") if parts else []
+    keyid = int(fields[0][1]) if fields and len(fields[0]) >= 2 and fields[0][1].isdigit() else -1
+    if keyid != 2 and target is None:
+        return None
+    w = Withdrawal(target=target or "", messageid=strip_angle(messageid))
+    try:
+        w.stamp = int(parsedate_to_datetime(date).timestamp()) if date else 0
+    except (TypeError, ValueError, IndexError):
+        w.stamp = 0
+    if not w.stamp and len(fields) > 3 and fields[3].isdigit():
+        w.stamp = int(fields[3])
+    if keyid != 2 or target is None or len(fields) < 6:
+        return w
+    poster, local, header = parts
+    key = local.split(".", 1)[0]
+    try:
+        signature = signing.unspecial_b64(fields[-1])
+        signed = (title + header[:header.rfind(".")] + poster).encode("latin-1")
+        if len(key) <= 50:  # geen eigen sleutel: dan moet het van de moderator komen
+            if signing.verify(MODERATOR_KEY, 65537, signed, signature):
+                w.spotter = MODERATOR
+            return w
+        # Eigen sleutel: eerst het rekenwerk (hashcash) dat Spotnet bij zo'n bericht vraagt, dan de handtekening
+        if not hashlib.sha1(f"<{w.messageid}>".encode("latin-1")).hexdigest().startswith("0000"):
+            return w
+        modulus = signing.unspecial_b64(key)
+        if signing.verify(int.from_bytes(modulus, "big"), 65537, signed, signature):
+            w.spotter = spotter_id(modulus)
+    except ValueError:  # ook UnicodeEncodeError en ongeldige base64
+        pass
+    return w
+
+
+def within_window(w: Withdrawal, spot_stamp: int) -> bool:
+    """Kwam het intrekbericht hooguit WITHDRAW_DAYS dagen na de spot (met een uur speling voor klokken)?"""
+    return -3600 <= w.stamp - spot_stamp <= WITHDRAW_DAYS * 86400
+
+
+def withdrawal_applies(w: Withdrawal, owner: str, spot_stamp: int) -> bool:
+    """Mag deze (geldige) intrekking deze spot verbergen? Die van de moderator altijd; die van een
+    spotter alleen bij een spot met dezelfde sleutel (owner, zie owner_of) en binnen de termijn."""
+    if w.spotter == MODERATOR:
+        return True
+    return bool(w.spotter) and w.spotter == owner and within_window(w, spot_stamp)
 
 
 @dataclass

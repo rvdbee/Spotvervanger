@@ -540,9 +540,12 @@ async function loadBlocked() {
         <button type="button" class="btn small ghost" data-unblock="${esc(b.name)}">${esc(t("Verwijderen"))}</button></div>`).join("")
       || `<p class="hint">${esc(t("Nog niemand geblokkeerd."))}</p>`;
     const h = d.hidden;
-    $("#hidden-info").textContent = !h.total ? ""
-      : h.new ? t("Nu verborgen: {n} spots, waarvan {new} van nieuwe afzenders.", { n: fmtNum(h.total), new: fmtNum(h.new) })
-      : t("Nu verborgen: {n} spots.", { n: fmtNum(h.total) });
+    $("#hidden-info").textContent = [
+      !h.total ? ""
+        : h.new ? t("Nu verborgen: {n} spots, waarvan {new} van nieuwe afzenders.", { n: fmtNum(h.total), new: fmtNum(h.new) })
+        : t("Nu verborgen: {n} spots.", { n: fmtNum(h.total) }),
+      h.withdrawn ? t("Ingetrokken door de spotter of een moderator, en daarom niet getoond: {n}.", { n: fmtNum(h.withdrawn) }) : "",
+    ].filter(Boolean).join(" ");
   } catch (err) { box.innerHTML = `<p class="err-text">${esc(err.message)}</p>`; }
 }
 $("#blocked-list").addEventListener("click", async (e) => {

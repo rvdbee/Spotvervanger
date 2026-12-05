@@ -105,18 +105,33 @@ class NNTP:
                 return []
             if code != 224:
                 raise NNTPError(code, msg)
-            out = []
-            for raw in self._multiline():
-                parts = raw.decode("utf-8", "replace").split("\t")
-                if len(parts) < 5:
-                    continue
-                try:
-                    num = int(parts[0])
-                except ValueError:
-                    continue
-                out.append({"num": num, "subject": parts[1], "from": parts[2], "date": parts[3],
-                            "messageid": parts[4], "references": parts[5] if len(parts) > 5 else ""})
-            return out
+            return [h for h in map(_overview, self._multiline()) if h]
+
+    def xover_each(self, nums: list[int]) -> list[dict | None]:
+        """De overzichtsregel van losse artikelnummers (in de gekozen groep), in één keer gevraagd."""
+        return [_overview(lines[0]) if lines else None
+                for lines in self._pipelined("XOVER", 224, nums, arg=lambda num: f"{num}-{num}")]
+
+    def heads_raw(self, messageids: list[str]) -> list[dict[str, str] | None]:
+        """Headers van berichten op message-id, als latin-1 gelezen (dus met de oorspronkelijke bytes):
+        {naam in kleine letters: waarde}. None als de server het bericht niet (meer) heeft."""
+        out: list[dict[str, str] | None] = []
+        for lines in self._pipelined("HEAD", 221, messageids):
+            if lines is None:
+                out.append(None)
+                continue
+            pairs: list[list[str]] = []
+            for line in (raw.decode("latin-1") for raw in lines):
+                if line[:1] in (" ", "\t") and pairs:
+                    pairs[-1][1] += line  # vervolgregel: alleen de regeleinde valt weg (zoals in XOVER)
+                elif ":" in line:
+                    k, v = line.split(":", 1)
+                    pairs.append([k.strip().lower(), v.strip()])
+            headers: dict[str, str] = {}
+            for k, v in pairs:
+                headers.setdefault(k, v)
+            out.append(headers)
+        return out
 
     def _header_lines(self, command: str) -> list[tuple[int, str]]:
         with self.lock:
@@ -173,7 +188,7 @@ class NNTP:
                 raise NNTPError(code, msg)
             return msg
 
-    def _pipelined(self, verb: str, ok_code: int, refs: list[str | int], batch: int = 40) -> list[list[bytes] | None]:
+    def _pipelined(self, verb: str, ok_code: int, refs: list, batch: int = 40, arg=None) -> list[list[bytes] | None]:
         """Stuurt meerdere commando's tegelijk (pipelining) en leest daarna de antwoorden.
         Scheelt bij elk bericht een volledige heen-en-terugreis naar de server.
         refs: message-id's, of artikelnummers in de gekozen groep."""
@@ -181,7 +196,7 @@ class NNTP:
         with self.lock:
             for i in range(0, len(refs), batch):
                 part = refs[i:i + batch]
-                self.sock.sendall(b"".join(f"{verb} {_ref(m)}\r\n".encode() for m in part))
+                self.sock.sendall(b"".join(f"{verb} {(arg or _ref)(m)}\r\n".encode() for m in part))
                 for _ in part:
                     code, _msg = self._resp()
                     out.append(self._multiline() if code == ok_code else None)
@@ -202,6 +217,21 @@ class NNTP:
                 split = len(lines)
             out.append((parse_headers(lines[:split]), lines[split + 1:]))
         return out
+
+
+def _overview(raw: bytes) -> dict | None:
+    """Eén regel uit XOVER. subject_raw en from_raw zijn de onbewerkte headers als latin-1 (één teken per
+    byte), om handtekeningen te kunnen controleren; subject en from zijn leesbaar (UTF-8)."""
+    parts = raw.decode("utf-8", "replace").split("\t")
+    if len(parts) < 5:
+        return None
+    try:
+        num = int(parts[0])
+    except ValueError:
+        return None
+    rawp = raw.decode("latin-1").split("\t")
+    return {"num": num, "subject": parts[1], "from": parts[2], "date": parts[3], "messageid": parts[4],
+            "references": parts[5] if len(parts) > 5 else "", "subject_raw": rawp[1], "from_raw": rawp[2]}
 
 
 def _mid(messageid: str) -> str:
