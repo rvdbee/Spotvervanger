@@ -24,6 +24,9 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 - **Wat van Usenet komt is van onbekenden**: er zitten grenzen aan de grootte van berichten, NZB's en
   afbeeldingen (ook uitgepakt), XML met een DTD of entities wordt geweigerd en een message-id uit een spot kan
   geen eigen commando aan de server worden.
+- **Geen IP-adres naar spotters**: standaard laadt de app alleen afbeeldingen van Usenet, via je eigen provider
+  (vanaf 9.0b5). Een plaatje op een andere website laadt hij niet vanzelf, want die website zou dan je IP-adres zien
+  en welke spot je opent. Instelbaar bij Instellingen → *Afbeeldingen bij spots*.
 - **Je wachtwoorden blijven bij hun server**: verander je de Usenet-server (of zet je SSL uit) of het adres van
   SABnzbd, dan wist de app het opgeslagen wachtwoord of de API-key, zodat die niet naar de nieuwe server gaat.
 
@@ -60,6 +63,9 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 - **What comes from Usenet comes from strangers**: there are limits on the size of messages, NZBs and images
   (also once unpacked), XML with a DTD or entities is refused, and a message-id from a spot cannot become a
   command of its own to the server.
+- **No IP address for spotters**: by default the app only loads images from Usenet, through your own provider
+  (from 9.0b5 on). It does not load an image on another website by itself, because that website would then see
+  your IP address and which spot you open. You can change this in Settings → *Images in spots*.
 - **Your passwords stay with their server**: if you change the Usenet server (or switch off SSL) or the SABnzbd
   address, the app clears the stored password or API key, so it is not sent to the new server.
 

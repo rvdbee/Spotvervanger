@@ -123,6 +123,7 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .d-img.loaded { min-height: 0; background: none; }
 .d-img img { display: block; width: 100%; height: auto; }
 .d-top .kv { margin-top: 0; }
+.d-imgnote { margin: 4px 0 0; font-size: 13px; }
 .d-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .cmts { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 4px; scroll-margin-top: 12px; }
 .cmts h4 { margin: 10px 0 6px; }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spotvervanger</title>
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=14">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
 </head>
 <body class="i18n-wait">
@@ -127,6 +127,9 @@
       <fieldset><legend>Ophalen en weergave</legend>
         <div class="row2"><label>Geschiedenis ophalen (dagen, 0 = alles) <input name="history_days" type="number" min="0"></label>
         <label>Automatisch vernieuwen (min, 0 = alleen bij opstarten) <input name="sync_interval_min" type="number" min="0"></label></div>
+        <label>Afbeeldingen bij spots <select name="images"><option value="all">Alle afbeeldingen</option>
+          <option value="usenet">Alleen afbeeldingen van Usenet</option><option value="none">Geen afbeeldingen</option></select></label>
+        <p class="hint">Een plaatje op een andere website haalt je browser daar rechtstreeks op: die website ziet dan je IP-adres en welke spot je opent. Plaatjes van Usenet komen via je eigen provider.</p>
       </fieldset>
       <fieldset><legend>Afzenders</legend>
         <p class="hint">Klik in de lijst op 🚫 bij een afzender om hem te blokkeren. Zijn spots verdwijnen dan overal: lijst, zoeken, tellers en series.</p>
@@ -165,6 +168,6 @@
 </div>
 
 <div id="toasts" class="toasts"></div>
-<script src="/static/app.js?v=13"></script>
+<script src="/static/app.js?v=14"></script>
 </body>
 </html>

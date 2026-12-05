@@ -36,17 +36,33 @@ MASK = "••••••••"
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Bij elk antwoord: geen scripts of stijlen van buiten, niet in een frame van een andere site, geen
 # Referer naar buiten, en andere sites kunnen niets van de app insluiten (afbeeldingen, JSON).
-# Afbeeldingen van buiten (bij sommige spots een link) mogen nog wel.
+# De Content-Security-Policy hangt af van de instelling voor afbeeldingen (zie content_security_policy).
 SECURITY_HEADERS = {
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; "
-                               "img-src 'self' data: http: https:; connect-src 'self'; object-src 'none'; "
-                               "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+
+
+# Afbeeldingen bij spots (Instellingen): alle, alleen van Usenet, of geen. Een plaatje op een andere website
+# haalt de browser daar zelf op, en die website ziet dan je IP-adres en welke spot je opent. Een plaatje van
+# Usenet haalt de app via je eigen provider.
+IMAGE_MODES = ("all", "usenet", "none")
+
+
+def image_mode(settings: dict) -> str:
+    mode = str(settings.get("images") or "")
+    return mode if mode in IMAGE_MODES else DEFAULT_SETTINGS["images"]
+
+
+def content_security_policy(images: str) -> str:
+    """Geen scripts en stijlen van buiten; afbeeldingen van andere websites alleen als die zijn toegestaan.
+    Zo laadt de browser bij 'usenet' en 'none' ook geen extern plaatje als er ergens toch een in de pagina komt."""
+    img = "'self' data: http: https:" if images == "all" else "'self' data:"
+    return (f"default-src 'self'; script-src 'self'; style-src 'self'; img-src {img}; connect-src 'self'; "
+            "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
 def _hostname(netloc: str) -> str:
@@ -210,6 +226,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan)
     app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
     extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
+    images = {"v": image_mode(db.settings())}  # bijgewerkt bij het opslaan van de instellingen
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -223,6 +240,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             resp = await call_next(request)
         for k, v in SECURITY_HEADERS.items():
             resp.headers.setdefault(k, v)
+        resp.headers.setdefault("Content-Security-Policy", content_security_policy(images["v"]))
         return resp
 
     # Taal van elk verzoek: de keuze in Instellingen, anders die van de browser (zie i18n.py).
@@ -444,14 +462,23 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             full = svc.spot_full(messageid)
             web = lambda u: u if (u or "").lower().startswith(("http://", "https://")) else ""  # geen javascript: e.d.
-            image = f"/api/image/{quote(messageid, safe='')}" if full.image_segments else web(full.image_url)
-            out.update(description=full.description, website=web(full.website), image=image)
+            out.update(description=full.description, website=web(full.website), image="")
+            if full.image_segments:  # op Usenet: de app haalt hem via de eigen provider
+                if images["v"] != "none":
+                    out["image"] = f"/api/image/{quote(messageid, safe='')}"
+            elif web(full.image_url):  # op een andere website: de browser zou hem daar zelf ophalen
+                if images["v"] == "all":
+                    out["image"] = web(full.image_url)
+                elif images["v"] == "usenet":
+                    out["image_external"] = web(full.image_url)  # alleen als link, niet vanzelf laden
         except Exception as e:  # noqa: BLE001
             out["description_error"] = tr_msg(e)
         return out
 
     @app.get("/api/image/{messageid:path}")
     def image(messageid: str):
+        if images["v"] == "none":  # ook niets van Usenet ophalen
+            raise HTTPException(404, tr("Afbeeldingen staan uit (Instellingen)"))
         try:
             img = svc.get_image(messageid)
         except Exception as e:  # noqa: BLE001
@@ -584,12 +611,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         clean = {k: v for k, v in values.items() if k in DEFAULT_SETTINGS and not (k in SECRET_KEYS and v == MASK)}
         if "language" in clean and not i18n.known(str(clean["language"] or "")):
             clean["language"] = ""  # automatisch (taal van de browser)
+        if "images" in clean:
+            clean["images"] = image_mode(clean)
         old = db.settings()
         forgotten = [k for k in secrets_to_forget(old, {**old, **clean}) if old.get(k) and k not in clean]
         for k in forgotten:  # niet opnieuw ingevuld: wissen, niet meesturen naar de nieuwe server
             clean[k] = ""
         db.save_settings(clean)
-        lang_choice["v"] = str(db.settings().get("language") or "")
+        saved = db.settings()
+        lang_choice["v"] = str(saved.get("language") or "")
+        images["v"] = image_mode(saved)
         svc.server_changed()  # mogelijk andere server of inlog
         try:  # 'nieuwe afzenders verbergen' meteen toepassen (of terugdraaien)
             if db.refresh_new_posters():

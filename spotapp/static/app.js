@@ -302,9 +302,15 @@ document.addEventListener("error", (e) => {
   if (e.target instanceof HTMLImageElement && e.target.closest(".d-img")) e.target.closest(".d-top")?.classList.add("noimg");
 }, true);
 
-function detailHead(s, image) {
+const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ""; } };
+
+// external: een plaatje op een andere website dat niet vanzelf geladen wordt (instelling 'Alleen afbeeldingen
+// van Usenet'). Alleen een link: wie erop klikt, kiest er zelf voor die website te bezoeken.
+function detailHead(s, image, external = "") {
   const img = image ? `<a class="d-img" href="${esc(image)}" target="_blank" rel="noopener noreferrer" title="${esc(t("Afbeelding groot openen"))}">
       <img src="${esc(image)}" alt="" referrerpolicy="no-referrer"></a>` : "";
+  const note = !image && external ? `<p class="d-imgnote muted">${esc(t("Afbeelding staat op een andere website ({host}) en is niet geladen.", { host: hostOf(external) }))}
+      <a href="${esc(external)}" target="_blank" rel="noopener noreferrer">${esc(t("Toch bekijken"))}</a></p>` : "";
   return `<h3>${esc(s.title)}</h3><div>${badges(s)}</div>
     <div class="d-top ${image ? "" : "noimg"}">${img}<div>
       <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div><div>${esc(t("Genre"))}</div><div>${esc(tGenre(s.genre)) || "-"}</div>
@@ -313,6 +319,7 @@ function detailHead(s, image) {
       <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ ${esc(t("Naar SABnzbd"))}</button>
       <a class="btn ghost" href="/api/nzb/${encodeURIComponent(s.messageid)}">${esc(t("NZB downloaden"))}</a>
       ${s.kind === "serie" ? `<button class="btn ghost" data-show-d="${esc(s.messageid)}">${esc(t("Hele serie"))}</button>` : ""}</p>
+      ${note}
     </div></div>`;
 }
 
@@ -473,7 +480,7 @@ async function openDetail(mid, { toComments = false } = {}) {
   try {
     const d = await api("/api/spot/" + encodeURIComponent(mid));
     if (seq !== detailSeq) return;
-    $("#d-head").innerHTML = detailHead(d, safeUrl(d.image));
+    $("#d-head").innerHTML = detailHead(d, safeUrl(d.image), safeUrl(d.image_external));
     $("#d-desc").innerHTML = (d.description ? `<pre>${esc(d.description)}</pre>` : `<p class="muted">${esc(d.description_error || t("Geen beschrijving"))}</p>`)
       + (safeUrl(d.website) ? `<p><a href="${esc(d.website)}" target="_blank" rel="noopener noreferrer">${esc(d.website)}</a></p>` : "");
   } catch (err) {
@@ -849,6 +856,7 @@ async function openSettings() {
     else el.value = s[el.name];
   }
   f.elements.language.value = L.choice || "";
+  if (f.dataset.images === undefined) f.dataset.images = s.images;  // de keuze waarmee deze pagina geladen is
   syncProvider();
   syncEroticBoxes();
   $("#purge-res").textContent = "";
@@ -896,7 +904,9 @@ $("#settings-form").addEventListener("submit", async (e) => {
   let saved;
   try { saved = await saveSettings(); } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = t("Opslaan"); }
   if (await secretForgotten(saved)) return;
-  if (($("#settings-form").elements.language.value || "") !== (L.choice || "")) return location.reload();  // andere taal
+  const f = $("#settings-form");
+  // Andere taal, of andere keuze voor afbeeldingen (die zit in de Content-Security-Policy van de pagina): opnieuw laden
+  if ((f.elements.language.value || "") !== (L.choice || "") || saved.images !== f.dataset.images) return location.reload();
   $("#settings").classList.add("hidden");
   toast(esc(t("Instellingen opgeslagen")), "ok");
   refreshCurrent();

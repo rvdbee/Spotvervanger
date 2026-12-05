@@ -476,6 +476,44 @@ def test_unsafe_links_from_spot_are_dropped(env3):
     assert d["image"] == "" and d["website"] == ""
 
 
+def test_image_setting(env3):
+    """Instelling voor afbeeldingen: alle, alleen van Usenet (standaard: een plaatje op een andere website ziet
+    anders je IP-adres) of geen (ook niets van Usenet ophalen). De server en de CSP dwingen het af."""
+    client, svc, db, srv = env3
+    svc.sync()
+    ext = "https://plaatjes.voorbeeld.test/spot.jpg"
+    srv.heads["s1@spot.net"] = [f"X-XML: <Spotnet><Posting><Title>x</Title><Image>{ext}</Image></Posting></Spotnet>"]
+    assert client.get("/api/settings").json()["images"] == "usenet"
+
+    def mode(m):
+        r = client.post("/api/settings", json={"images": m})
+        assert r.status_code == 200
+        return r.json()["images"]
+
+    def csp():
+        return client.get("/").headers["content-security-policy"]
+
+    # Standaard: een plaatje van Usenet wel, een van een andere website alleen als link
+    usenet_img, other = client.get("/api/spot/w1@spot.net").json(), client.get("/api/spot/s1@spot.net").json()
+    assert usenet_img["image"] == "/api/image/w1%40spot.net" and "image_external" not in usenet_img
+    assert other["image"] == "" and other["image_external"] == ext
+    assert "img-src 'self' data:;" in csp()
+    assert client.get("/api/image/w1%40spot.net").status_code == 200
+    # Alle afbeeldingen: zoals voor 9.0b5
+    assert mode("all") == "all"
+    assert client.get("/api/spot/s1@spot.net").json()["image"] == ext
+    assert "img-src 'self' data: http: https:;" in csp()
+    # Geen: geen plaatje en geen link, en ook niets van Usenet (ook niet uit de cache)
+    assert mode("none") == "none"
+    for mid in ("w1@spot.net", "s1@spot.net"):
+        d = client.get(f"/api/spot/{mid}").json()
+        assert d["image"] == "" and "image_external" not in d, d
+    srv.close()
+    assert client.get("/api/image/w1%40spot.net").status_code == 404
+    assert "img-src 'self' data:;" in csp()
+    assert mode("iets") == "usenet"  # onbekende waarde: de standaard
+
+
 def test_sync_leaves_comments_alone(env3):
     """Reacties worden niet meer bij het vernieuwen opgehaald, alleen als je erom vraagt."""
     client, svc, db, srv = env3
