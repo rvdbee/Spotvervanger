@@ -12,7 +12,39 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [ ] Nieuwe Python-versie met bijgewerkte componenten
 - [ ] Optionele bureaubladsnelkoppeling met icoon (Instellingen > Windows-integratie)
 
-## Versie 10 – SABnzbd (idee)
+## Versie 10.0 – Officiële Linux-ondersteuning
+Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. macOS valt voorlopig buiten de scope.
+
+**Platforms**
+- [ ] Windows x64, Linux x64 en Linux ARM64, met één gezamenlijke broncode.
+- [ ] Een kant-en-klaar pakket per platform, met Python erin (onder Linux bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
+- [ ] Startscripts `start.sh` en `start-demo.sh`.
+- [ ] Te gebruiken op een Linux-desktop en op een server zonder scherm (headless).
+- [ ] Onderzoeken: Raspberry Pi met een 64-bits besturingssysteem.
+- [ ] Windows-instellingen alleen zichtbaar onder Windows.
+- [ ] Bestaande Windows-installaties werken zonder herinstallatie bij naar 10.0.
+
+**Updater voor alle platformen**, met behoud van de huidige beveiliging
+- [ ] Herkent zelf het besturingssysteem en de processor en kiest het juiste pakket.
+- [ ] Ondertekende releasemanifesten, met dezelfde vertrouwde publieke sleutel.
+- [ ] Voordat er nieuwe code draait: controle van platform, processor, bestandsgrootte, SHA-256 en handtekening.
+- [ ] Stabiele en bèta-updates, een selftest vóór het activeren en automatisch terugvallen bij een mislukte update. Database, instellingen en gegevens blijven behouden.
+- [ ] Veilig uitpakken van ZIP en TAR.GZ: bescherming tegen path traversal, onveilige symlinks en te veel uitgepakte data.
+- [ ] Werkt samen met de updater van 9.x, zodat iedereen probleemloos naar 10.0 overstapt.
+
+**Bouwen en uitbrengen met GitHub Actions**
+- [ ] Eén buildmatrix voor Windows x64, Linux x64 en Linux ARM64.
+- [ ] Per platform automatisch: de Python-runtime ophalen en controleren, de vastgelegde afhankelijkheden installeren, het pakket samenstellen, selftests en beveiligings- en regressietests draaien, installeren, starten, bijwerken en terugvallen testen, en controleren op kwetsbaarheden in Python en de meegeleverde onderdelen.
+- [ ] SHA-256 en releasemanifesten maken, alle manifesten ondertekenen en pas publiceren als alle controles slagen.
+- [ ] Releasebestanden zoals `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz` en `Spotvervanger-10.0-linux-arm64.tar.gz`.
+- [ ] De private ondertekeningssleutel is alleen beschikbaar voor de bevoegde releaseworkflow, niet voor gewone tests, pull requests van buitenaf of andere workflows.
+- Doel: elke nieuwe versie wordt voor alle platformen automatisch gebouwd, getest, ondertekend en gepubliceerd, zonder handwerk.
+
+**Documentatie**
+- [ ] README in het Nederlands en Engels, met installeren en starten onder Linux, ondersteunde distributies en minimale systeemeisen.
+- [ ] SECURITY.md en een beschrijving van de updater voor alle platformen.
+
+## Versie 11 – SABnzbd (idee)
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
 - [ ] Optioneel een ingebouwde SABnzbd: op verzoek haalt Spotvervanger de officiële portable versie op, stelt hem in met je Usenet-gegevens en houdt hem bij met updates. Een bestaande SABnzbd blijft gewoon werken.
 
@@ -39,6 +71,7 @@ Niet gepland, alleen als er vraag naar is. Lokaal gebruik blijft standaard eenvo
 - Veilige softwaredistributie.
 - Bestaande gebruikersgegevens blijven behouden.
 - Veilig ontworpen, zonder onnodige complexiteit.
+- Gratis en open source, met één broncode voor alle platformen en zonder onnodige afhankelijkheden.
 
 ---
 
@@ -55,7 +88,39 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [ ] New Python version with updated components
 - [ ] Optional desktop shortcut with icon (Settings > Windows integration)
 
-### Version 10 – SABnzbd (idea)
+### Version 10.0 – Official Linux support
+Planned; the work follows when version 10.0 is developed. macOS is out of scope for now.
+
+**Platforms**
+- [ ] Windows x64, Linux x64 and Linux ARM64, from one shared codebase.
+- [ ] A ready-made package per platform with Python included (on Linux for example via Python Build Standalone). No separate Python installation or root rights needed.
+- [ ] Start scripts `start.sh` and `start-demo.sh`.
+- [ ] Usable on a Linux desktop and on a server without a screen (headless).
+- [ ] To investigate: Raspberry Pi with a 64-bit operating system.
+- [ ] Windows settings only shown on Windows.
+- [ ] Existing Windows installations update to 10.0 without reinstalling.
+
+**Updater for all platforms**, keeping the current security
+- [ ] Detects the operating system and processor by itself and picks the right package.
+- [ ] Signed release manifests, with the same trusted public key.
+- [ ] Before any new code runs: checks of platform, processor, file size, SHA-256 and signature.
+- [ ] Stable and beta updates, a self-test before activating and automatic fallback when an update fails. Database, settings and data are kept.
+- [ ] Safe unpacking of ZIP and TAR.GZ: protection against path traversal, unsafe symlinks and excessive decompression.
+- [ ] Works with the 9.x updater, so everyone can move to 10.0 without problems.
+
+**Building and releasing with GitHub Actions**
+- [ ] One build matrix for Windows x64, Linux x64 and Linux ARM64.
+- [ ] Per platform, automatically: fetch and verify the Python runtime, install the pinned dependencies, assemble the package, run self-tests and security and regression tests, test installing, starting, updating and fallback, and check Python and the bundled components for vulnerabilities.
+- [ ] Generate SHA-256 hashes and release manifests, sign all manifests, and publish only when all checks pass.
+- [ ] Release files such as `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz` and `Spotvervanger-10.0-linux-arm64.tar.gz`.
+- [ ] The private signing key is only available to the authorised release workflow, not to regular tests, pull requests from outside or other workflows.
+- Goal: every new version is built, tested, signed and published for all platforms automatically, without manual work.
+
+**Documentation**
+- [ ] README in Dutch and English, with installing and starting on Linux, supported distributions and minimum system requirements.
+- [ ] SECURITY.md and a description of the updater for all platforms.
+
+### Version 11 – SABnzbd (idea)
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
 - [ ] Optional built-in SABnzbd: on request Spotvervanger fetches the official portable version, sets it up with your Usenet details and keeps it up to date. An existing SABnzbd keeps working as it does now.
 
@@ -82,6 +147,7 @@ Not planned, only if there is demand. Local use stays simple by default, without
 - Secure software distribution.
 - Existing user data is preserved.
 - Secure by design, without unnecessary complexity.
+- Free and open source, with one codebase for all platforms and no unnecessary dependencies.
 
 ---
 
