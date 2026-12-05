@@ -120,9 +120,13 @@ Fetching the comments on a spot takes a few samples and one search on the server
 
 From version 9.0 on, Spotvervanger updates itself. When a new version is available, the top right of the app says
 so, where it normally shows the version number. Click it and then **Update now**: the app downloads the new
-version from GitHub, checks the file (SHA-256), tries it out and restarts itself. The page then reloads by itself.
-Your settings and spots stay as they are. Updating only works on the PC itself, not from a phone or laptop.
+version from GitHub, checks the signature and the file (SHA-256), tries it out and restarts itself. The page then
+reloads by itself. Your settings and spots stay as they are. Updating only works on the PC itself, not from a
+phone or laptop.
 
+- From 9.0b4 on, every version is signed. The app installs nothing when the signature is missing or invalid;
+  that way, someone who manages to replace a file on GitHub cannot make you install a different app. See
+  [SECURITY.md](SECURITY.md).
 - Does the new version not work well? Click the version number and then **Back to ...**: the previous version is
   kept. If a new version does not start at all, the app goes back to the previous one by itself.
 - Checking happens at startup and then every day. The app then asks GitHub for the list of versions; your
@@ -201,11 +205,21 @@ python3 -m venv .venv
 ## Releasing a new version
 
 Increase the number in `VERSION` and put the change on `main`. GitHub Actions
-([windows-zip.yml](.github/workflows/windows-zip.yml)) then runs the tests, builds the zip with the embeddable
-Python from python.org and the packages included, tries it out on Windows (including updating from a previous
-version and going back) and puts it under Releases. A number with a letter, such as `9.0b1`, becomes a beta version
-(*Pre-release*): only people who switch on beta versions get it, and on GitHub the previous regular version stays
-*Latest*.
+([windows-zip.yml](.github/workflows/windows-zip.yml)) then runs the tests, builds the zip with the newest
+embeddable Python 3.14 from python.org and the packages included, checks those packages for known vulnerabilities
+(pip-audit), tries the zip out on Windows (including updating from a previous version and going back), signs it
+and puts it under Releases. A number with a letter, such as `9.0b1`, becomes a beta version (*Pre-release*): only
+people who switch on beta versions get it, and on GitHub the previous regular version stays *Latest*.
+
+Signing uses the secret key in the secret `UPDATE_SIGNING_KEY` (Settings → Secrets and variables → Actions);
+without that secret there is no release. The matching public key is in `UPDATE_KEYS` in `spotapp/update.py`.
+Switching to a new key: put the new public key next to the old one in `UPDATE_KEYS` and release a version; only
+then replace the secret.
+
+## Security
+
+Found a security issue? Report it as described in [SECURITY.md](SECURITY.md), not in a public issue. That file
+also explains how the app protects you and which choices are deliberate (such as: no password on the app).
 
 ## Responsibility
 

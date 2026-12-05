@@ -1,4 +1,5 @@
-"""Reacties ondertekenen zoals Spotnet: RSA met PKCS#1 v1.5 en SHA-1.
+"""Reacties ondertekenen zoals Spotnet: RSA met PKCS#1 v1.5 en SHA-1. Dezelfde code controleert ook de
+handtekening onder nieuwe versies van de app (zie update.py), dan met SHA-256 en een sleutel van 3072 bits.
 
 Spotnet herkent een schrijver aan zijn RSA-sleutel. De eerste keer dat je een reactie plaatst, maakt
 de app een eigen sleutel en bewaart die in de database. Alles in gewoon Python, zodat er geen extra
@@ -14,8 +15,9 @@ import re
 import secrets
 
 KEY_BITS = 384  # zoals Spotnet: een handtekening is dan 48 bytes (64 tekens base64)
-# DER-kop van een SHA-1-hash in een PKCS#1 v1.5-handtekening (RFC 8017, 9.2)
-_SHA1_INFO = bytes.fromhex("3021300906052b0e03021a05000414")
+# DER-kop van de hash in een PKCS#1 v1.5-handtekening (RFC 8017, 9.2)
+_DIGEST_INFO = {"sha1": bytes.fromhex("3021300906052b0e03021a05000414"),
+                "sha256": bytes.fromhex("3031300d060960864801650304020105000420")}
 _SMALL_PRIMES = [p for p in range(3, 2000, 2) if all(p % q for q in range(3, int(p ** 0.5) + 1, 2))]
 
 
@@ -63,26 +65,27 @@ def _size(n: int) -> int:
     return (n.bit_length() + 7) // 8
 
 
-def _encoded(data: bytes, size: int) -> int:
-    """Het blok dat ondertekend wordt: 00 01 FF..FF 00 + SHA-1-kop + hash."""
-    t = _SHA1_INFO + hashlib.sha1(data).digest()
+def _encoded(data: bytes, size: int, digest: str = "sha1") -> int:
+    """Het blok dat ondertekend wordt: 00 01 FF..FF 00 + kop + hash. Bij controleren wordt het hele blok
+    vergeleken (niet uitgepluisd), zodat er niets te vervalsen valt met een slim gekozen handtekening."""
+    t = _DIGEST_INFO[digest] + hashlib.new(digest, data).digest()
     return int.from_bytes(b"\x00\x01" + b"\xff" * (size - len(t) - 3) + b"\x00" + t, "big")
 
 
-def sign(key: dict, data: bytes) -> bytes:
+def sign(key: dict, data: bytes, digest: str = "sha1") -> bytes:
     """Handtekening over data (met de Chinese reststelling, zo'n vier keer sneller)."""
     n, d, p, q = key["n"], key["d"], key["p"], key["q"]
-    m = _encoded(data, _size(n))
+    m = _encoded(data, _size(n), digest)
     m1, m2 = pow(m, d % (p - 1), p), pow(m, d % (q - 1), q)
     s = m2 + (pow(q, -1, p) * (m1 - m2) % p) * q
     return s.to_bytes(_size(n), "big")
 
 
-def verify(n: int, e: int, data: bytes, signature: bytes) -> bool:
+def verify(n: int, e: int, data: bytes, signature: bytes, digest: str = "sha1") -> bool:
     s = int.from_bytes(signature, "big")
     if not signature or len(signature) > _size(n) or s >= n:
         return False
-    return pow(s, e, n) == _encoded(data, _size(n))
+    return pow(s, e, n) == _encoded(data, _size(n), digest)
 
 
 def _b64int(x: int) -> str:

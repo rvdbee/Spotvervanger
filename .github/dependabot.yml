@@ -1,0 +1,19 @@
+# Dependabot: meldt nieuwe versies van de gebruikte GitHub Actions (één keer per maand, samen in één pull
+# request) en, bij een beveiligingsprobleem, van de Python-pakketten. Gewone nieuwe versies van de pakketten
+# hoeven niet: de zip krijgt bij elke versie al de nieuwste, en pip-audit in de workflow controleert ze op
+# bekende kwetsbaarheden. Beveiligingsupdates zet je aan onder Settings → Advanced Security (of Code security)
+# → Dependabot security updates.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0  # alleen beveiligingsupdates

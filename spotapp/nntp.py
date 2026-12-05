@@ -1,11 +1,25 @@
-"""Minimale NNTP-client (Python 3.13 heeft geen nntplib meer)."""
+"""Minimale NNTP-client (Python 3.13 heeft geen nntplib meer).
+
+Wat er van de server komt, is voor een deel geschreven door onbekenden (spots, reacties). Daarom grenzen:
+regels van hooguit MAX_LINE, een antwoord van hooguit MAX_RESPONSE, en per bericht en per reeks opgevraagde
+berichten hooguit MAX_ARTICLE en MAX_BATCH. En een commando kan geen tweede commando bevatten: een
+message-id uit een spot met bijvoorbeeld een regeleinde erin wordt nooit naar de server gestuurd.
+"""
 from __future__ import annotations
 
+import re
 import socket
 import ssl
 import threading
 
 from .i18n import N_
+
+MAX_LINE = 1 << 20          # één regel (een kopregel met Spotnet-XML is zo'n 900 tekens)
+MAX_RESPONSE = 256 << 20    # één antwoord met meerdere regels, bijv. XOVER van 10.000 berichten (~15 MB)
+MAX_ARTICLE = 16 << 20      # één bericht bij BODY, HEAD of ARTICLE (Spotnet-delen zijn kleiner dan 1 MB)
+MAX_BATCH = 256 << 20       # alle berichten van één reeks samen (bijv. de delen van een NZB)
+# Message-id zoals RFC 5536 en 3977 het toestaan: zichtbare ASCII zonder < en >, met een @, hooguit 250 tekens
+_MID = re.compile(r"[\x21-\x3b\x3d\x3f-\x7e]+@[\x21-\x3b\x3d\x3f-\x7e]+")
 
 
 class NNTPError(Exception):
@@ -13,6 +27,12 @@ class NNTPError(Exception):
         super().__init__(f"{code} {msg}")
         self.code = code
         self.msg = msg
+
+
+def valid_messageid(messageid: str) -> bool:
+    """Ziet dit eruit als een message-id (met of zonder punthaken)? Alleen dan gaat het naar de server."""
+    mid = messageid[1:-1] if messageid.startswith("<") and messageid.endswith(">") else messageid
+    return len(mid) <= 248 and bool(_MID.fullmatch(mid))
 
 
 class NNTP:
@@ -60,10 +80,26 @@ class NNTP:
 
     # --- laag niveau ---
     def _send(self, line: str):
+        if any(c in line for c in "\r\n\0"):  # nooit een tweede commando meesturen
+            raise NNTPError(501, N_("Ongeldig teken in een commando aan de server"))
         self.sock.sendall(line.encode("utf-8") + b"\r\n")
 
+    def _readline(self) -> bytes:
+        line = self.f.readline(MAX_LINE + 1)
+        if len(line) > MAX_LINE:
+            self._abort()
+            raise NNTPError(0, N_("Te lange regel van de server"))
+        return line
+
+    def _abort(self):
+        """Het antwoord is niet helemaal gelezen: deze verbinding is niet meer bruikbaar."""
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
     def _resp(self) -> tuple[int, str]:
-        line = self.f.readline()
+        line = self._readline()
         if not line:
             raise NNTPError(0, N_("Verbinding verbroken"))
         line = line.decode("utf-8", "replace").rstrip("\r\n")
@@ -76,14 +112,18 @@ class NNTP:
         self._send(line)
         return self._resp()
 
-    def _multiline(self) -> list[bytes]:
-        lines = []
+    def _multiline(self, limit: int = MAX_RESPONSE) -> list[bytes]:
+        lines, size = [], 0
         while True:
-            line = self.f.readline()
+            line = self._readline()
             if not line:
                 raise NNTPError(0, N_("Verbinding verbroken tijdens lezen"))
             if line in (b".\r\n", b".\n"):
                 break
+            size += len(line)
+            if size > limit:
+                self._abort()
+                raise NNTPError(0, N_("Te groot antwoord van de server"))
             if line.startswith(b".."):
                 line = line[1:]
             lines.append(line.rstrip(b"\r\n"))
@@ -160,14 +200,14 @@ class NNTP:
             code, msg = self._cmd(f"HEAD {_mid(messageid)}")
             if code != 221:
                 raise NNTPError(code, msg)
-            return parse_headers(self._multiline())
+            return parse_headers(self._multiline(MAX_ARTICLE))
 
     def body(self, messageid: str) -> list[bytes]:
         with self.lock:
             code, msg = self._cmd(f"BODY {_mid(messageid)}")
             if code != 222:
                 raise NNTPError(code, msg)
-            return self._multiline()
+            return self._multiline(MAX_ARTICLE)
 
     def post(self, article: bytes) -> str:
         """Plaatst een bericht: koppen, een lege regel en de tekst. Regels die met een punt beginnen
@@ -191,15 +231,24 @@ class NNTP:
     def _pipelined(self, verb: str, ok_code: int, refs: list, batch: int = 40, arg=None) -> list[list[bytes] | None]:
         """Stuurt meerdere commando's tegelijk (pipelining) en leest daarna de antwoorden.
         Scheelt bij elk bericht een volledige heen-en-terugreis naar de server.
-        refs: message-id's, of artikelnummers in de gekozen groep."""
-        out: list[list[bytes] | None] = []
+        refs: message-id's, of artikelnummers in de gekozen groep. Een ongeldig message-id wordt niet
+        verstuurd en geeft None, net als een bericht dat de server niet heeft."""
+        out: list[list[bytes] | None] = [None] * len(refs)
+        todo = [(i, f"{verb} {(arg or _ref)(m)}") for i, m in enumerate(refs)
+                if isinstance(m, int) or valid_messageid(str(m))]
+        total = 0
         with self.lock:
-            for i in range(0, len(refs), batch):
-                part = refs[i:i + batch]
-                self.sock.sendall(b"".join(f"{verb} {(arg or _ref)(m)}\r\n".encode() for m in part))
-                for _ in part:
+            for b in range(0, len(todo), batch):
+                part = todo[b:b + batch]
+                for _, cmd in part:
+                    if any(c in cmd for c in "\r\n\0"):
+                        raise NNTPError(501, N_("Ongeldig teken in een commando aan de server"))
+                self.sock.sendall(b"".join(f"{cmd}\r\n".encode() for _, cmd in part))
+                for i, _ in part:
                     code, _msg = self._resp()
-                    out.append(self._multiline() if code == ok_code else None)
+                    if code == ok_code:
+                        out[i] = self._multiline(min(MAX_ARTICLE, MAX_BATCH - total))
+                        total += sum(len(x) + 2 for x in out[i])
         return out
 
     def bodies(self, messageids: list[str]) -> list[list[bytes] | None]:
@@ -235,6 +284,8 @@ def _overview(raw: bytes) -> dict | None:
 
 
 def _mid(messageid: str) -> str:
+    if not valid_messageid(messageid):
+        raise NNTPError(430, N_("Ongeldig message-id"))
     return messageid if messageid.startswith("<") else f"<{messageid}>"
 
 

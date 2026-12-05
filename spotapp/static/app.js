@@ -293,10 +293,18 @@ function findSpot(mid) {
   return null;
 }
 
+// Afbeelding in de details geladen of mislukt. Geen onload= in de HTML: de Content-Security-Policy staat
+// alleen scripts uit app.js toe. load en error borrelen niet op, maar zijn op document wel te vangen.
+document.addEventListener("load", (e) => {
+  if (e.target instanceof HTMLImageElement && e.target.parentNode?.classList?.contains("d-img")) e.target.parentNode.classList.add("loaded");
+}, true);
+document.addEventListener("error", (e) => {
+  if (e.target instanceof HTMLImageElement && e.target.closest(".d-img")) e.target.closest(".d-top")?.classList.add("noimg");
+}, true);
+
 function detailHead(s, image) {
   const img = image ? `<a class="d-img" href="${esc(image)}" target="_blank" rel="noopener noreferrer" title="${esc(t("Afbeelding groot openen"))}">
-      <img src="${esc(image)}" alt="" referrerpolicy="no-referrer" onload="this.parentNode.classList.add('loaded')"
-        onerror="this.closest('.d-top').classList.add('noimg')"></a>` : "";
+      <img src="${esc(image)}" alt="" referrerpolicy="no-referrer"></a>` : "";
   return `<h3>${esc(s.title)}</h3><div>${badges(s)}</div>
     <div class="d-top ${image ? "" : "noimg"}">${img}<div>
       <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div><div>${esc(t("Genre"))}</div><div>${esc(tGenre(s.genre)) || "-"}</div>
@@ -649,7 +657,7 @@ function seasonTable(se) {
   return `<table class="spots"><tbody>${rows.join("")}</tbody></table>`;
 }
 function epRow(s, label, variant = false) {
-  return `<tr class="${variant ? "variant" : ""} ${s.downloaded ? "done" : ""} ${isNew(s) ? "new" : ""}"><td style="width:70px"><b>${esc(label)}</b></td>
+  return `<tr class="${variant ? "variant" : ""} ${s.downloaded ? "done" : ""} ${isNew(s) ? "new" : ""}"><td class="c-ep"><b>${esc(label)}</b></td>
     <td class="t-title" title="${esc(s.title)}">${badges(s, { withEp: false })} <span class="t-raw">${esc(s.title)}</span></td>
     <td class="c-size">${fmtSize(s.size)}</td><td class="c-age">${fmtAge(s.stamp)}</td>
     <td class="c-act"><button class="btn send ${s.downloaded ? "" : "primary"}" data-send-one="${esc(s.messageid)}">⬇ SAB</button></td></tr>`;
@@ -885,7 +893,9 @@ $("#settings-form").addEventListener("submit", async (e) => {
   const btn = $("#settings-form .modal-actions button");  // kan even duren als 'nieuwe afzenders verbergen' omgaat
   btn.disabled = true;
   btn.textContent = t("Opslaan…");
-  try { await saveSettings(); } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = t("Opslaan"); }
+  let saved;
+  try { saved = await saveSettings(); } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = t("Opslaan"); }
+  if (await secretForgotten(saved)) return;
   if (($("#settings-form").elements.language.value || "") !== (L.choice || "")) return location.reload();  // andere taal
   $("#settings").classList.add("hidden");
   toast(esc(t("Instellingen opgeslagen")), "ok");
@@ -897,13 +907,24 @@ async function saveSettings() {
     if (!el.name) continue;
     body[el.name] = el.type === "checkbox" ? el.checked : el.value;
   }
-  await api("/api/settings", { method: "POST", body });
+  return api("/api/settings", { method: "POST", body });
+}
+// Andere server: het opgeslagen wachtwoord of de API-key is gewist en moet opnieuw worden ingevuld
+async function secretForgotten(saved) {
+  if (!saved?.notice) return false;
+  await openSettings();
+  toast(esc(saved.notice), "err", 15000);
+  $("#settings-form").elements[saved.forgotten?.[0] || "nntp_pass"]?.focus();
+  return true;
 }
 for (const which of ["sab", "nntp"]) {
   $("#test-" + which).onclick = async () => {
     const out = $(`#test-${which}-res`);
     out.textContent = t("Testen…");
-    await saveSettings();
+    if (await secretForgotten(await saveSettings())) {
+      out.textContent = "";
+      return;
+    }
     const r = await api("/api/test/" + which);
     out.textContent = r.ok ? (r.message || t("OK, SABnzbd {version}", { version: r.version }) + (r.categories ? " · " + t("categorieën: {list}", { list: r.categories.join(", ") }) : ""))
       : "✗ " + r.error;

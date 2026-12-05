@@ -996,12 +996,18 @@ def test_hide_erotiek(tmp_path):
 
 
 def test_adrescontrole(tmp_path, monkeypatch):
-    from spotapp.app import host_allowed
+    from spotapp.app import host_allowed, pc_names
     monkeypatch.setattr("socket.gethostname", lambda: "MIJN-PC")
+    monkeypatch.setattr("socket.getfqdn", lambda name="": "Mijn-PC.fritz.box")
+    pc_names.cache_clear()
     assert host_allowed("127.0.0.1:8765") and host_allowed("localhost:8765") and host_allowed("[::1]:8765")
     assert host_allowed("192.168.1.20:8765") and host_allowed("mijn-pc:8765") and host_allowed("Mijn-PC.fritz.box:8765")
+    assert host_allowed("mijn-pc.local:8765") and host_allowed("mijn-pc.:8765")
     assert not host_allowed("evil.example:8765") and not host_allowed("mijn-pc-evil.example") and not host_allowed("")
+    # Alleen precies de naam van deze pc, niet een domein van iemand anders dat ermee begint
+    assert not host_allowed("mijn-pc.evil.example:8765") and not host_allowed("mijn-pc.fritz.box.evil.example")
     assert host_allowed("spots.thuis", {"spots.thuis"})
+    pc_names.cache_clear()
     app = create_app(db_path=str(tmp_path / "h.db"), data_dir=str(tmp_path), start_scheduler=False)
     c = TestClient(app, base_url="http://127.0.0.1:8765")
     assert c.get("/api/settings").status_code == 200
