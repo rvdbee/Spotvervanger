@@ -10,14 +10,21 @@ Opbouw van een installatie uit de zip (vanaf versie 9.0):
         app\\pending.txt       net geïnstalleerd en nog niet goed gestart
         app\\<versie>\\         python\\, spotapp\\ en VERSION: elke versie in een eigen map
 
-Bijwerken: de zip downloaden en de SHA-256 controleren die GitHub bij het bestand vermeldt, de
+Bijwerken: eerst Spotvervanger-<versie>-update.json ophalen en de handtekening daarin controleren
+met de sleutel die hieronder vast in de app staat (UPDATE_KEYS). Dat ondertekende manifest noemt de
+versie, de zip, de grootte en de SHA-256. Klopt de handtekening niet, of ontbreekt hij, dan wordt er
+niets gedownload of uitgevoerd. Daarna de zip downloaden en tegen het manifest controleren, de
 programmamap uitpakken naar app\\<nieuw>, die proefstarten (python -m spotapp --selftest),
 current.txt omzetten en stoppen met RESTART_CODE: start.bat start dan de nieuwe versie. Er wordt
 niets overschreven wat in gebruik is, dus Python en de pakketten gaan gewoon mee. Start de nieuwe
 versie niet goed op, dan zet die zelf current.txt terug (zie __main__.py).
+
+De geheime helft van de sleutel staat alleen in GitHub (secret UPDATE_SIGNING_KEY); de workflow die een
+versie uitbrengt, ondertekent het manifest (signed_manifest) en controleert het met deze code.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -33,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+from . import signing
 from .i18n import N_, fmt, tr
 
 log = logging.getLogger("spotapp.update")
@@ -46,6 +54,13 @@ RESTART_CODE = 75           # start.bat start dan opnieuw, met de versie uit app
 CHECK_EVERY = 24 * 3600     # automatisch controleren: bij het opstarten en daarna elke dag
 MAX_ZIP = 300 << 20         # grootte van de download
 MAX_UNPACKED = 1 << 30      # uitgepakt
+MAX_MANIFEST = 64 << 10     # Spotvervanger-<versie>-update.json
+# Publieke sleutel(s) waarmee nieuwe versies ondertekend zijn: RSA van 3072 bits, PKCS#1 v1.5 met SHA-256.
+# Wisselen van sleutel: eerst een versie uitbrengen (ondertekend met de oude) die beide sleutels kent.
+UPDATE_KEYS = (
+    "uhhP8x3UC6JjYL/sdn7ZCZFrnGtzzMdaUiSH2umPlkIhpK4iphduwvdSSKBpBxiQms47k2Grt1KSpnSL3fgdn/DncTnxt9ha55j/230MC9g/sztfyy78Uw4nCbxW5eQP8DoXLIKEULrgAHjTr2+zIsmjFu0MiFh6RitUiJ+xpwfp6xFbzurZ07kHR2VW1Jzwb8L57ay0xUY0tMZYyLk1dAn0oiW0dJB9IeKiXmbwzW3KsRuu3ISpNAEe48JHcNwMFw2R4+0SrvtVU96cNHQ1HTFtiqgm84kXGt2eEjX+ceISYqrIaVU5Liv+/iyusYZFTZSYi+vPBKWLAjjICsyEG4d73sXukgl+xobaZYPU3Vdv0dHZamC4421oyFiBc0CulnwNqYhiErVr+0m1Jao7LtXEJ4nk9x5y+mqBgp+/bKsxfq50LShDul/yR6jVRfhD+XMuyDebd44lt78PDzQ2f86rlhtRCOQZnewBqPpBaIL8oiiSmSQnckej6F6/bIg1",
+)
+UPDATE_E = 65537
 WORK = ".download"          # tijdelijke map in app\
 ROOT_FILES = ("README.md", "README.en.md", "LICENSE")  # start.bat blijft staan (eigen aanpassingen)
 
@@ -160,8 +175,13 @@ def fetch_releases() -> list:
     return data
 
 
+def manifest_name(version: str) -> str:
+    return f"Spotvervanger-{version}-update.json"
+
+
 def choose(releases: list, current: str, beta: bool) -> dict | None:
-    """De nieuwste versie boven 'current' die een Windows-zip heeft; bèta's alleen als 'beta'."""
+    """De nieuwste versie boven 'current' met een Windows-zip en een ondertekend manifest; bèta's alleen als
+    'beta'. Een versie zonder manifest kan deze app toch niet installeren, dus die wordt niet aangeboden."""
     cur = parse_version(current)
     if not cur:
         return None
@@ -173,13 +193,13 @@ def choose(releases: list, current: str, beta: bool) -> dict | None:
         v = parse_version(ver)
         if not v or v <= cur or ((rel.get("prerelease") or v[1] < 3) and not beta):
             continue
-        name = f"Spotvervanger-{ver}-windows.zip"
-        asset = next((a for a in rel.get("assets") or [] if isinstance(a, dict) and a.get("name") == name), None)
-        if asset and (best is None or v > best[0]):
-            best = (v, ver, rel, asset)
+        assets = {a.get("name"): a for a in rel.get("assets") or [] if isinstance(a, dict)}
+        asset, signed = assets.get(f"Spotvervanger-{ver}-windows.zip"), assets.get(manifest_name(ver))
+        if asset and signed and (best is None or v > best[0]):
+            best = (v, ver, rel, asset, signed)
     if best is None:
         return None
-    _, ver, rel, asset = best
+    _, ver, rel, asset, signed = best
     digest = str(asset.get("digest") or "")
     url = str(rel.get("html_url") or "")
     return {
@@ -190,6 +210,7 @@ def choose(releases: list, current: str, beta: bool) -> dict | None:
         "size": int(asset.get("size") or 0),
         "download": str(asset.get("browser_download_url") or ""),
         "sha256": digest[7:].lower() if re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest) else "",
+        "manifest": str(signed.get("browser_download_url") or ""),
     }
 
 
@@ -200,6 +221,66 @@ def _trusted(url: str) -> bool:
         a, b = urlsplit(TEST_API), urlsplit(url)
         return (a.scheme, a.netloc) == (b.scheme, b.netloc)
     return False
+
+
+def signed_manifest(key: dict, version: str, zpath: Path, **extra) -> bytes:
+    """Spotvervanger-<versie>-update.json bij een zip: het manifest als tekst, met de handtekening erover.
+    Voor de workflow die een versie uitbrengt (met de geheime sleutel) en voor de tests."""
+    data = zpath.read_bytes()
+    manifest = json.dumps({"app": "Spotvervanger", "version": version, "file": zpath.name, "size": len(data),
+                           "sha256": hashlib.sha256(data).hexdigest(), **extra}, separators=(",", ":"))
+    sig = signing.sign(key, manifest.encode("utf-8"), "sha256")
+    return json.dumps({"manifest": manifest, "signature": base64.b64encode(sig).decode("ascii")},
+                      indent=1).encode("utf-8") + b"\n"
+
+
+def check_manifest(raw: bytes, version: str) -> dict:
+    """Controleert Spotvervanger-<versie>-update.json en geeft het manifest terug (version, file, size,
+    sha256). UpdateError als de handtekening niet klopt met een sleutel uit UPDATE_KEYS, of als het
+    manifest bij een andere versie of een ander bestand hoort."""
+    unreadable = UpdateError(N_("Het handtekeningbestand van versie {v} is onleesbaar, er is niets geïnstalleerd"),
+                             v=version)
+    if len(raw) > MAX_MANIFEST:
+        raise unreadable
+    try:
+        outer = json.loads(raw.decode("utf-8"))
+        text, sig = outer["manifest"], base64.b64decode(outer["signature"], validate=True)
+        data = text.encode("utf-8")
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise unreadable from None
+    if not any(signing.verify(int.from_bytes(base64.b64decode(k), "big"), UPDATE_E, data, sig, "sha256")
+               for k in UPDATE_KEYS):
+        raise UpdateError(N_("De handtekening van versie {v} klopt niet, er is niets geïnstalleerd"), v=version)
+    try:
+        m = json.loads(text)
+    except (ValueError, RecursionError):
+        m = None
+    if not (isinstance(m, dict) and m.get("app") == "Spotvervanger" and m.get("version") == version
+            and m.get("file") == f"Spotvervanger-{version}-windows.zip"
+            and type(m.get("size")) is int and 0 < m["size"] <= MAX_ZIP
+            and isinstance(m.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", m["sha256"])):
+        raise UpdateError(N_("De ondertekende gegevens horen niet bij versie {v}, er is niets geïnstalleerd"),
+                          v=version)
+    return m
+
+
+def fetch_manifest(cand: dict) -> dict:
+    """Haalt het ondertekende manifest van een versie op en controleert het (zie check_manifest)."""
+    url, ver = cand.get("manifest") or "", cand["version"]
+    if not url:
+        raise UpdateError(N_("Versie {v} is niet ondertekend, er is niets geïnstalleerd"), v=ver)
+    if not _trusted(url):
+        raise UpdateError(N_("Downloadadres niet vertrouwd: {url}"), url=url)
+    raw = b""
+    with _client(30) as c, c.stream("GET", url) as r:
+        if r.status_code != 200:
+            raise UpdateError(N_("Het handtekeningbestand van versie {v} kon niet worden opgehaald (HTTP {status}), "
+                                 "er is niets geïnstalleerd"), v=ver, status=r.status_code)
+        for chunk in r.iter_bytes(1 << 14):
+            raw += chunk
+            if len(raw) > MAX_MANIFEST:
+                break
+    return check_manifest(raw, ver)
 
 
 def download(cand: dict, dest: Path, progress=lambda done, total: None) -> None:
@@ -482,8 +563,12 @@ class Updater:
             shutil.rmtree(work, ignore_errors=True)
             work.mkdir()
             log.info(tr("Versie {v} downloaden...", v=ver))
+            # Eerst de handtekening: zonder geldig ondertekend manifest wordt er niets gedownload of gestart.
+            # Daarna telt alleen wat het manifest over de zip zegt (grootte en SHA-256).
+            signed = fetch_manifest(cand)
             zpath = work / f"Spotvervanger-{ver}-windows.zip"
-            download(cand, zpath, lambda done, total: self._set(progress=int(done * 100 / total)))
+            download({**cand, "size": signed["size"], "sha256": signed["sha256"]}, zpath,
+                     lambda done, total: self._set(progress=int(done * 100 / total)))
             self._set(phase="test")
             if ver.lower() == lay.version.lower():
                 raise UpdateError(N_("Versie {v} draait al"), v=ver)

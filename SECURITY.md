@@ -1,0 +1,73 @@
+# Beveiliging / Security
+
+*English below.*
+
+## Een beveiligingsprobleem melden
+
+Vind je een beveiligingsprobleem in Spotvervanger, meld het dan niet in een openbaar issue maar via
+**Security → Report a vulnerability** ([formulier](https://github.com/rvdbee/Spotvervanger/security/advisories/new)).
+Alleen de maker ziet die melding. Beschrijf wat er mis kan gaan en hoe je het kunt nadoen. Lukt melden daar niet,
+open dan een issue zonder details en vraag om contact.
+
+## Welke versies
+
+Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt de app een nieuwe versie zelf aan.
+
+## Hoe de app je beschermt
+
+- **Alleen ondertekende updates** (vanaf 9.0b4). Bij elke versie hoort `Spotvervanger-<versie>-update.json` met
+  de grootte en SHA-256 van de zip, ondertekend met een geheime RSA-sleutel (3072 bits). De app kent de publieke
+  sleutel (`UPDATE_KEYS` in `spotapp/update.py`) en installeert niets als de handtekening ontbreekt of niet klopt.
+- **Alleen je eigen pc**: standaard luistert de app alleen op `127.0.0.1`. Verzoeken via een onbekende hostnaam
+  en opdrachten van andere websites worden geweigerd, en elke pagina gaat met beveiligingsheaders
+  (Content-Security-Policy, X-Frame-Options en dergelijke) de deur uit.
+- **Wat van Usenet komt is van onbekenden**: er zitten grenzen aan de grootte van berichten, NZB's en
+  afbeeldingen (ook uitgepakt), XML met een DTD of entities wordt geweigerd en een message-id uit een spot kan
+  geen eigen commando aan de server worden.
+- **Je wachtwoorden blijven bij hun server**: verander je de Usenet-server (of zet je SSL uit) of het adres van
+  SABnzbd, dan wist de app het opgeslagen wachtwoord of de API-key, zodat die niet naar de nieuwe server gaat.
+
+## Bewuste keuzes
+
+- De app heeft geen wachtwoord en geen HTTPS. Start hem met `--host 0.0.0.0` dus alleen op je eigen thuisnetwerk,
+  nooit bereikbaar vanaf internet.
+- Je Usenet-wachtwoord en SABnzbd API-key staan onversleuteld in `data/spots.db`, zoals bij de meeste
+  downloadprogramma's. Wie bij je bestanden kan, kan ze lezen.
+- Je reacties worden ondertekend met een RSA-sleutel van 384 bits, zoals bij Spotnet. Zo'n sleutel is met genoeg
+  rekenkracht te kraken; hij laat alleen zien dat reacties van dezelfde afzender komen.
+
+---
+
+## Reporting a security issue
+
+If you find a security issue in Spotvervanger, please do not report it in a public issue but through
+**Security → Report a vulnerability** ([form](https://github.com/rvdbee/Spotvervanger/security/advisories/new)).
+Only the maintainer sees it. Describe what can go wrong and how to reproduce it. If reporting there does not work,
+open an issue without details and ask to be contacted.
+
+## Supported versions
+
+Fixes go into the newest version (and the newest beta). From 9.0 on, the app offers a new version by itself.
+
+## How the app protects you
+
+- **Signed updates only** (from 9.0b4). Every version comes with `Spotvervanger-<version>-update.json` holding the
+  size and SHA-256 of the zip, signed with a secret RSA key (3072 bits). The app knows the public key
+  (`UPDATE_KEYS` in `spotapp/update.py`) and installs nothing when the signature is missing or invalid.
+- **Your own PC only**: by default the app only listens on `127.0.0.1`. Requests through an unknown host name and
+  commands from other websites are refused, and every page is sent with security headers
+  (Content-Security-Policy, X-Frame-Options and the like).
+- **What comes from Usenet comes from strangers**: there are limits on the size of messages, NZBs and images
+  (also once unpacked), XML with a DTD or entities is refused, and a message-id from a spot cannot become a
+  command of its own to the server.
+- **Your passwords stay with their server**: if you change the Usenet server (or switch off SSL) or the SABnzbd
+  address, the app clears the stored password or API key, so it is not sent to the new server.
+
+## Deliberate choices
+
+- The app has no password and no HTTPS. Only start it with `--host 0.0.0.0` on your own home network, never
+  reachable from the internet.
+- Your Usenet password and SABnzbd API key are stored unencrypted in `data/spots.db`, as with most download
+  programs. Anyone who can read your files can read them.
+- Your comments are signed with a 384-bit RSA key, like Spotnet does. With enough computing power such a key can
+  be cracked; it only shows that comments come from the same poster.

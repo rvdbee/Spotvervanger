@@ -1,6 +1,7 @@
 """Web-interface en API."""
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import logging
@@ -20,12 +21,12 @@ from pydantic import BaseModel
 
 from . import i18n
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS
-from .i18n import tr, tr_msg
+from .i18n import N_, tr, tr_msg
 from .nntp import NNTPError
 from .releases import quality_label
 from .sab import SabError
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
-from .service import SpotService
+from .service import SpotService, post_host
 from .spotnet import CATEGORY_LABELS, SPOT_GROUP, genre_of
 from .update import Layout, UpdateError, Updater
 
@@ -33,6 +34,19 @@ log = logging.getLogger("spotapp")
 STATIC = Path(__file__).parent / "static"
 MASK = "••••••••"
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Bij elk antwoord: geen scripts of stijlen van buiten, niet in een frame van een andere site, geen
+# Referer naar buiten, en andere sites kunnen niets van de app insluiten (afbeeldingen, JSON).
+# Afbeeldingen van buiten (bij sommige spots een link) mogen nog wel.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; "
+                               "img-src 'self' data: http: https:; connect-src 'self'; object-src 'none'; "
+                               "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
 
 
 def _hostname(netloc: str) -> str:
@@ -43,11 +57,27 @@ def _hostname(netloc: str) -> str:
     return netloc.rsplit(":", 1)[0] if netloc.count(":") == 1 else netloc
 
 
+@functools.cache
+def pc_names() -> frozenset[str]:
+    """De namen waaronder deze pc in het thuisnetwerk bekend is: de computernaam, met .local (mDNS) en de
+    volledige naam die Windows kent (bijvoorbeeld mijn-pc.fritz.box)."""
+    pc = socket.gethostname().lower().rstrip(".")
+    short = pc.split(".")[0]
+    names = {pc, short, short + ".local"}
+    try:
+        full = socket.getfqdn(pc).lower().rstrip(".")
+        if full.split(".")[0] == short:
+            names.add(full)
+    except OSError:
+        pass
+    return frozenset(n for n in names if n and n != ".local")
+
+
 def host_allowed(netloc: str, extra: set[str] | frozenset[str] = frozenset()) -> bool:
-    """De app neemt alleen verzoeken aan die gericht zijn aan een IP-adres, localhost of de naam van deze pc
-    (plus namen die je met --allow-host toestaat). Een website die je bezoekt kan de app dan niet via een
-    eigen domeinnaam die naar jouw pc wijst (DNS-rebinding) uitlezen of bedienen."""
-    name = _hostname(netloc)
+    """De app neemt alleen verzoeken aan die gericht zijn aan een IP-adres, localhost of precies de naam van
+    deze pc (plus namen die je met --allow-host toestaat). Een website die je bezoekt kan de app dan niet via
+    een eigen domeinnaam die naar jouw pc wijst (DNS-rebinding) uitlezen of bedienen."""
+    name = _hostname(netloc).rstrip(".")
     if not name:
         return False
     try:
@@ -55,25 +85,50 @@ def host_allowed(netloc: str, extra: set[str] | frozenset[str] = frozenset()) ->
         return True
     except ValueError:
         pass
-    if name == "localhost" or name.endswith(".localhost") or name in extra:
-        return True
-    pc = socket.gethostname().lower()
-    short = pc.split(".")[0]
-    return bool(short) and (name == pc or name == short or name.startswith(short + "."))
+    return name == "localhost" or name.endswith(".localhost") or name in extra or name in pc_names()
 
 
 def request_problem(host: str, origin: str | None, method: str,
-                    extra: set[str] | frozenset[str] = frozenset()) -> str | None:
-    """Reden om een verzoek te weigeren, of None als het in orde is."""
+                    extra: set[str] | frozenset[str] = frozenset(), path: str = "/",
+                    fetch_site: str | None = None) -> str | None:
+    """Reden om een verzoek te weigeren, of None als het in orde is. Tegen andere websites (CSRF): een
+    wijziging (POST e.d.) moet van de app zelf komen (Origin), en de API mag niet door een andere site
+    worden aangeroepen of ingesloten (Sec-Fetch-Site, dat browsers zelf meesturen). De pagina zelf mag je
+    wel via een link openen."""
     if not host_allowed(host, extra):
         name = _hostname(host)
         name = name if re.fullmatch(r"[a-z0-9.-]{1,100}", name) else tr("naam")
         return tr("Geweigerd: Spotvervanger werkt alleen via 127.0.0.1, localhost of de naam van deze pc. "
                   "Wil je hem via '{name}' openen, start dan met --allow-host {name}", name=name)
-    if method.upper() in _UNSAFE_METHODS and origin is not None \
-            and urlsplit(origin).netloc.lower() != host.strip().lower():
+    unsafe = method.upper() in _UNSAFE_METHODS
+    if unsafe and origin is not None and urlsplit(origin).netloc.lower() != host.strip().lower():
+        return tr("Geweigerd: dit verzoek kwam van een andere website.")
+    if (unsafe or path.startswith("/api/")) and (fetch_site or "").lower() in ("cross-site", "same-site"):
         return tr("Geweigerd: dit verzoek kwam van een andere website.")
     return None
+
+
+def secrets_to_forget(old: dict, new: dict) -> list[str]:
+    """Een opgeslagen wachtwoord of API-key gaat alleen naar de server waarvoor hij is ingevuld. Verandert
+    die server (of gaat bij Usenet de versleuteling uit), dan moet hij opnieuw worden ingevuld. Zo kan
+    niemand die bij de instellingen kan, je wachtwoord naar een eigen server laten sturen."""
+    def name(value) -> str:
+        return str(value or "").strip().lower().rstrip(".")
+
+    def sab(url) -> tuple:
+        u = urlsplit(str(url or "").strip())
+        try:
+            port = u.port
+        except ValueError:
+            port = -1
+        return u.scheme.lower(), name(u.hostname), port
+    out = []
+    if (name(old.get("nntp_host")) != name(new.get("nntp_host")) or name(post_host(old)) != name(post_host(new))
+            or (bool(old.get("nntp_ssl")) and not bool(new.get("nntp_ssl")))):
+        out.append("nntp_pass")
+    if sab(old.get("sab_url")) != sab(new.get("sab_url")):
+        out.append("sab_apikey")
+    return out
 
 
 def fast_json(data) -> Response:
@@ -159,11 +214,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.middleware("http")
     async def guard(request: Request, call_next):
         problem = request_problem(request.headers.get("host", ""), request.headers.get("origin"),
-                                  request.method, extra_hosts)
+                                  request.method, extra_hosts, request.url.path,
+                                  request.headers.get("sec-fetch-site"))
         if problem:
             log.warning("%s (%s %s)", problem, request.method, request.url.path)
-            return PlainTextResponse(problem, status_code=403)
-        return await call_next(request)
+            resp = PlainTextResponse(problem, status_code=403)
+        else:
+            resp = await call_next(request)
+        for k, v in SECURITY_HEADERS.items():
+            resp.headers.setdefault(k, v)
+        return resp
 
     # Taal van elk verzoek: de keuze in Instellingen, anders die van de browser (zie i18n.py).
     # Deze middleware staat buiten 'guard', zodat ook een weigering vertaald wordt.
@@ -524,6 +584,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         clean = {k: v for k, v in values.items() if k in DEFAULT_SETTINGS and not (k in SECRET_KEYS and v == MASK)}
         if "language" in clean and not i18n.known(str(clean["language"] or "")):
             clean["language"] = ""  # automatisch (taal van de browser)
+        old = db.settings()
+        forgotten = [k for k in secrets_to_forget(old, {**old, **clean}) if old.get(k) and k not in clean]
+        for k in forgotten:  # niet opnieuw ingevuld: wissen, niet meesturen naar de nieuwe server
+            clean[k] = ""
         db.save_settings(clean)
         lang_choice["v"] = str(db.settings().get("language") or "")
         svc.server_changed()  # mogelijk andere server of inlog
@@ -532,7 +596,15 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 cache.clear()
         except sqlite3.OperationalError as e:
             raise busy(e)
-        return get_settings()
+        out = get_settings()
+        if forgotten:
+            log.info("Server gewijzigd: %s gewist", ", ".join(forgotten))
+            out["forgotten"] = forgotten
+            out["notice"] = " ".join(tr(m) for k, m in (
+                ("nntp_pass", N_("Je Usenet-wachtwoord is gewist, omdat de server is gewijzigd. Vul het opnieuw in.")),
+                ("sab_apikey", N_("De SABnzbd API-key is gewist, omdat het adres is gewijzigd. Vul hem opnieuw in.")))
+                if k in forgotten)
+        return out
 
     @app.get("/api/test/sab")
     def test_sab():

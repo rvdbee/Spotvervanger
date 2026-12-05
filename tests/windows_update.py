@@ -4,11 +4,12 @@
 
 Draait in GitHub Actions na het maken van de zip. Maakt van de gebouwde map een 'oude' installatie
 (versie 0.1), zet een nagebootste GitHub op 127.0.0.1 met de nieuwe zip, en laat de oude versie
-zichzelf bijwerken via de API, net als de knop Nu bijwerken. Daarna terug naar 0.1 met de knop
-Terug. Geen pytest-bestand: het heeft Windows en de gebouwde zip nodig.
+zichzelf bijwerken via de API, net als de knop Nu bijwerken. Eerst met een verkeerd ondertekend
+manifest (dan mag er niets gebeuren, ook geen download), dan met een goed. Daarna terug naar 0.1
+met de knop Terug. Geen pytest-bestand: het heeft Windows en de gebouwde zip nodig.
 """
+import base64
 import functools
-import hashlib
 import http.server
 import json
 import os
@@ -22,11 +23,19 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # spotapp uit de broncode
+from spotapp import signing, update  # noqa: E402
+
 FEED_PORT, APP_PORT = 8799, 8767
 API = f"http://127.0.0.1:{APP_PORT}/api"
+ASKED: list[str] = []
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        ASKED.append(self.path)
+        super().do_GET()
+
     def log_message(self, *args):
         pass
 
@@ -68,15 +77,23 @@ def main():
     (app / "current.txt").write_text("0.1")
     bat = inst / "start.bat"  # een eigen aanpassing in start.bat blijft staan
     bat.write_bytes(b"REM eigen aanpassing\r\n" + bat.read_bytes())
+    # De oude versie vertrouwt in deze test een eigen sleutel in plaats van die van Spotvervanger
+    key = signing.generate_key(2048)
+    code = app / "0.1" / "spotapp" / "update.py"
+    code.write_text(code.read_text(encoding="utf-8") + "\nUPDATE_KEYS = (%r,)  # test\n"
+                    % base64.b64encode(key["n"].to_bytes(256, "big")).decode(), encoding="utf-8")
 
     feed.mkdir()
     shutil.copy(zpath, feed / zpath.name)
     data = zpath.read_bytes()
+    man = update.manifest_name(new)
     (feed / "releases").write_text(json.dumps([{
         "tag_name": "v" + new, "prerelease": True, "draft": False, "published_at": "2026-12-04T12:00:00Z",
         "html_url": "https://github.com/rvdbee/Spotvervanger/releases",
-        "assets": [{"name": zpath.name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
-                    "browser_download_url": f"http://127.0.0.1:{FEED_PORT}/{zpath.name}"}]}]))
+        "assets": [{"name": name, "size": (feed / name).stat().st_size if (feed / name).exists() else 1,
+                    "browser_download_url": f"http://127.0.0.1:{FEED_PORT}/{name}"} for name in (zpath.name, man)]}]))
+    # Eerst een manifest met een andere sleutel: dat mag niets doen
+    (feed / man).write_bytes(update.signed_manifest(signing.generate_key(2048), new, zpath))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", FEED_PORT), functools.partial(Quiet, directory=str(feed)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
@@ -90,6 +107,14 @@ def main():
         call("POST", "/settings", {"update_beta": True})
         info = call("POST", "/update/check")
         assert info["latest"] and info["latest"]["version"] == new and info["can_install"], info
+        ASKED.clear()
+        call("POST", "/update/install")
+        wait_for(lambda: (lambda i: not i["phase"] and i["error"])(call("GET", "/update")), "geweigerde update")
+        info = call("GET", "/update")
+        assert "klopt niet" in info["error"] and f"/{zpath.name}" not in ASKED, (info, ASKED)
+        assert read("current.txt") == "0.1" and not (app / new).exists()
+        print("Verkeerde handtekening: geweigerd, niets gedownload")
+        (feed / man).write_bytes(update.signed_manifest(key, new, zpath))
         call("POST", "/update/install")
         version_is(new)
         assert (read("current.txt"), read("previous.txt")) == (new, "0.1")

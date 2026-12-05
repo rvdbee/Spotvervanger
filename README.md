@@ -120,10 +120,13 @@ Reacties ophalen bij een spot kost een paar steekproeven en één zoekopdracht o
 
 Vanaf versie 9.0 werkt Spotvervanger zichzelf bij. Is er een nieuwe versie, dan staat dat rechtsboven in de app,
 waar normaal het versienummer staat. Klik erop en dan op **Nu bijwerken**: de app downloadt de nieuwe versie van
-GitHub, controleert of het bestand klopt (SHA-256), probeert hem uit en start zichzelf opnieuw. De pagina laadt
-daarna vanzelf opnieuw. Je instellingen en spots blijven gewoon staan. Bijwerken kan alleen op de pc zelf, niet via
-een telefoon of laptop.
+GitHub, controleert de handtekening en of het bestand klopt (SHA-256), probeert hem uit en start zichzelf opnieuw.
+De pagina laadt daarna vanzelf opnieuw. Je instellingen en spots blijven gewoon staan. Bijwerken kan alleen op de
+pc zelf, niet via een telefoon of laptop.
 
+- Vanaf 9.0b4 is elke versie ondertekend. De app installeert niets als de handtekening ontbreekt of niet klopt;
+  zo kan iemand die een bestand op GitHub weet te vervangen, je geen andere app laten installeren. Zie
+  [SECURITY.md](SECURITY.md).
 - Werkt de nieuwe versie niet goed? Klik op het versienummer en dan op **Terug naar ...**: de vorige versie blijft
   bewaard. Start een nieuwe versie helemaal niet op, dan gaat de app vanzelf terug naar de vorige.
 - Controleren gebeurt bij het opstarten en daarna elke dag. De app vraagt dan bij GitHub de lijst met versies op;
@@ -202,10 +205,21 @@ python3 -m venv .venv
 ## Nieuwe versie uitbrengen
 
 Verhoog het nummer in `VERSION` en zet de wijziging op `main`. GitHub Actions
-([windows-zip.yml](.github/workflows/windows-zip.yml)) draait dan de tests, maakt de zip met de losse Python van
-python.org en de pakketten erin, probeert die op Windows uit (ook het bijwerken vanuit een vorige versie en weer
-terug) en zet hem onder Releases. Een nummer met een letter, zoals `9.0b1`, wordt een bètaversie (*Pre-release*):
-die krijgt alleen wie bètaversies aanzet, en op GitHub blijft de vorige gewone versie *Latest*.
+([windows-zip.yml](.github/workflows/windows-zip.yml)) draait dan de tests, maakt de zip met de nieuwste losse
+Python 3.14 van python.org en de pakketten erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
+probeert de zip op Windows uit (ook het bijwerken vanuit een vorige versie en weer terug), ondertekent hem en zet
+hem onder Releases. Een nummer met een letter, zoals `9.0b1`, wordt een bètaversie (*Pre-release*): die krijgt
+alleen wie bètaversies aanzet, en op GitHub blijft de vorige gewone versie *Latest*.
+
+Ondertekenen gebeurt met de geheime sleutel in het secret `UPDATE_SIGNING_KEY` (Settings → Secrets and variables →
+Actions); zonder dat secret komt er geen release. De bijbehorende publieke sleutel staat in `UPDATE_KEYS` in
+`spotapp/update.py`. Een nieuwe sleutel nemen: zet de nieuwe publieke sleutel naast de oude in `UPDATE_KEYS` en
+breng een versie uit; vervang daarna pas het secret.
+
+## Beveiliging
+
+Een beveiligingsprobleem gevonden? Meld het zoals in [SECURITY.md](SECURITY.md) staat, niet in een openbaar issue.
+Daar staat ook hoe de app je beschermt en wat bewuste keuzes zijn (zoals: geen wachtwoord op de app).
 
 ## Verantwoordelijkheid
 

@@ -452,5 +452,18 @@
  "Bijgewerkt naar {v}.": "Updated to {v}.",
  "Ingetrokken door de spotter of een moderator, en daarom niet getoond: {n}.": "Withdrawn by the spotter or a moderator, so not shown: {n}.",
  "Ingetrokken spots opruimen (eenmalig): {pct}%": "Cleaning up withdrawn spots (one time): {pct}%",
- "Ingetrokken spots opgeruimd: {removed} intrekberichten weg, {hidden} spots verborgen": "Withdrawn spots cleaned up: {removed} withdrawal messages removed, {hidden} spots hidden"
+ "Ingetrokken spots opgeruimd: {removed} intrekberichten weg, {hidden} spots verborgen": "Withdrawn spots cleaned up: {removed} withdrawal messages removed, {hidden} spots hidden",
+ "De SABnzbd API-key is gewist, omdat het adres is gewijzigd. Vul hem opnieuw in.": "The SABnzbd API key was cleared because the address changed. Please enter it again.",
+ "De handtekening van versie {v} klopt niet, er is niets geïnstalleerd": "The signature of version {v} is not valid, nothing was installed",
+ "De ondertekende gegevens horen niet bij versie {v}, er is niets geïnstalleerd": "The signed data does not belong to version {v}, nothing was installed",
+ "Het handtekeningbestand van versie {v} is onleesbaar, er is niets geïnstalleerd": "The signature file of version {v} is unreadable, nothing was installed",
+ "Het handtekeningbestand van versie {v} kon niet worden opgehaald (HTTP {status}), er is niets geïnstalleerd": "The signature file of version {v} could not be downloaded (HTTP {status}), nothing was installed",
+ "Je Usenet-wachtwoord is gewist, omdat de server is gewijzigd. Vul het opnieuw in.": "Your Usenet password was cleared because the server changed. Please enter it again.",
+ "Ongeldig message-id": "Invalid message ID",
+ "Ongeldig teken in een commando aan de server": "Invalid character in a command to the server",
+ "Spot verwijst naar te veel NZB-delen": "Spot refers to too many NZB parts",
+ "Te groot antwoord van de server": "Response from the server is too large",
+ "Te lange regel van de server": "Line from the server is too long",
+ "Uitgepakt groter dan toegestaan": "Larger than allowed when unpacked",
+ "Versie {v} is niet ondertekend, er is niets geïnstalleerd": "Version {v} is not signed, nothing was installed"
 }

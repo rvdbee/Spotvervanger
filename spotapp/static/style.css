@@ -87,6 +87,7 @@ table.spots { width: 100%; border-collapse: collapse; background: var(--panel); 
 .spots tr.variant .t-title { padding-left: 18px; }
 .c-chk { width: 36px; text-overflow: clip !important; } .c-genre { width: 120px; } .c-poster { width: 120px; } .c-size { width: 80px; text-align: right; }
 .c-age { width: 135px; } .c-act { width: 170px; text-align: right; overflow: visible !important; }
+.c-ep { width: 70px; }
 td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--muted); }
 .t-title { cursor: pointer; }
 .t-name { font-weight: 400; }

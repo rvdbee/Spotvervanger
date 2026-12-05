@@ -3,6 +3,10 @@
 # letter erin (9.0b1, 9.0rc1) wordt een pre-release (bèta) die gewone gebruikers niet krijgen.
 # Opbouw van de zip: start.bat en de README's bovenin, het programma met Python in app/<versie>
 # (zie spotapp/update.py: zo kan de app zichzelf bijwerken).
+# Elke release krijgt Spotvervanger-<versie>-update.json: een manifest (versie, grootte, SHA-256 van de zip)
+# ondertekend met de geheime sleutel uit het secret UPDATE_SIGNING_KEY. De app installeert alleen versies
+# waarvan die handtekening klopt. Alleen de job 'sign' krijgt dat secret (bij een pull request alleen om te
+# controleren of het bij de sleutel in de app past), en alleen de job 'release' mag schrijven.
 name: Windows-zip
 
 on:
@@ -13,10 +17,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read  # alleen de job 'release' mag schrijven
 
 env:
-  PYTHON_VERSION: "3.13"
+  # De nieuwste Python 3.14 van python.org (met zijn OpenSSL, Expat en SQLite) gaat mee in de zip.
+  # 3.13 krijgt alleen nog beveiligingsfixes als broncode, zonder nieuwe Windows-versies.
+  PYTHON_VERSION: "3.14"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}
@@ -27,6 +33,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        python: ["3.14"]
+        include:
+          - os: ubuntu-latest
+            python: "3.13"  # voor wie de app vanuit de broncode draait
+    name: tests (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -34,7 +45,7 @@ jobs:
     steps:
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ matrix.python }}
       - name: Broncode ophalen
         run: |
           gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
@@ -50,6 +61,9 @@ jobs:
   zip:
     needs: tests
     runs-on: windows-latest
+    outputs:
+      components: ${{ steps.parts.outputs.components }}
+      appver: ${{ steps.src.outputs.appver }}
     defaults:
       run:
         shell: bash
@@ -58,6 +72,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Broncode ophalen
+        id: src
         run: |
           gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
           python -m zipfile -e src.zip src
@@ -66,6 +81,7 @@ jobs:
           echo "SRC=$SRC" >> "$GITHUB_ENV"
           echo "APPVER=$APPVER" >> "$GITHUB_ENV"
           echo "OUT=Spotvervanger-$APPVER" >> "$GITHUB_ENV"
+          echo "appver=$APPVER" >> "$GITHUB_OUTPUT"
       - name: Losse Python van python.org met de pakketten erin
         run: |
           VER=$(python -c "import platform; print(platform.python_version())")
@@ -85,6 +101,22 @@ jobs:
           printf '%s' "$APPVER" > "$APP/app/current.txt"
           find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
           echo "Python $VER"; du -sh "$APP"
+      - name: Meegeleverde onderdelen
+        id: parts
+        run: |
+          cat > "$RUNNER_TEMP/parts.py" <<'PY'
+          import pyexpat, sqlite3, ssl, sys
+          o = ssl.OPENSSL_VERSION.split()
+          print(f"Python {sys.version.split()[0]}, OpenSSL {o[1]}, Expat {pyexpat.EXPAT_VERSION.split('_')[-1]}, "
+                f"SQLite {sqlite3.sqlite_version}")
+          PY
+          PARTS=$("dist/$OUT/app/$APPVER/python/python.exe" "$RUNNER_TEMP/parts.py" | tr -d '\r')
+          echo "$PARTS"
+          echo "components=$PARTS" >> "$GITHUB_OUTPUT"
+      - name: Bekende kwetsbaarheden in de meegeleverde pakketten (pip-audit)
+        run: |
+          python -m pip install --disable-pip-version-check -q pip-audit
+          python -m pip_audit --progress-spinner off --path "dist/$OUT/app/$APPVER/python/Lib/site-packages"
       - name: Proefstart op Windows (demo en ophaalproces)
         shell: pwsh
         run: |
@@ -145,11 +177,92 @@ jobs:
         with:
           name: ${{ env.OUT }}-windows
           path: ${{ env.OUT }}-windows.zip
-      - name: Onder Releases zetten
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+
+  sign:
+    needs: zip
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read  # de zip uit de job 'zip' ophalen
+    env:
+      APPVER: ${{ needs.zip.outputs.appver }}
+      OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
+      REAL: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Broncode en zip ophalen
         run: |
+          gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
+          python -m zipfile -e src.zip src
+          echo "SRC=$(ls -d "$PWD"/src/*/ | head -1)" >> "$GITHUB_ENV"
+          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -R "$GITHUB_REPOSITORY"
+          ls -la "$OUT-windows.zip"
+      - name: Ondertekenen
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          python - "$SRC" "$APPVER" "$OUT-windows.zip" "$REAL" <<'PY'
+          import base64, json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, sys.argv[1])
+          from spotapp import signing, update
+          version, zpath, real = sys.argv[2], Path(sys.argv[3]), sys.argv[4] == "true"
+          raw, key = os.environ.get("UPDATE_SIGNING_KEY", "").strip(), None
+          if raw:
+              try:
+                  key = signing.key_from_json(json.loads(raw))
+              except ValueError:
+                  pass
+              if key is None:
+                  sys.exit("::error::UPDATE_SIGNING_KEY is geen geldige sleutel")
+              size = (key["n"].bit_length() + 7) // 8
+              if base64.b64encode(key["n"].to_bytes(size, "big")).decode() not in update.UPDATE_KEYS:
+                  sys.exit("::error::UPDATE_SIGNING_KEY past niet bij UPDATE_KEYS in spotapp/update.py")
+              print("UPDATE_SIGNING_KEY past bij de publieke sleutel in de app")
+          elif real:
+              sys.exit("::error::Het secret UPDATE_SIGNING_KEY ontbreekt (Settings > Secrets and variables > "
+                       "Actions). Zonder handtekening geen release.")
+          else:
+              print("::warning::Het secret UPDATE_SIGNING_KEY ontbreekt nog: een release zou nu mislukken")
+          if not real:  # pull request: de rest nalopen met een wegwerpsleutel, niets met de echte ondertekenen
+              key = signing.generate_key(2048)
+              update.UPDATE_KEYS = (base64.b64encode(key["n"].to_bytes(256, "big")).decode(),)
+          data = update.signed_manifest(key, version, zpath, commit=os.environ["GITHUB_SHA"])
+          update.check_manifest(data, version)
+          Path(update.manifest_name(version)).write_bytes(data)
+          print(json.loads(data)["manifest"])
+          PY
+      - uses: actions/upload-artifact@v7
+        if: env.REAL == 'true'
+        with:
+          name: ${{ env.OUT }}-update
+          path: ${{ env.OUT }}-update.json
+
+  release:
+    needs: [zip, sign]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # release maken
+      actions: read    # zip en manifest ophalen
+    env:
+      APPVER: ${{ needs.zip.outputs.appver }}
+      OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
+    steps:
+      - name: Zip en ondertekend manifest ophalen
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -n "$OUT-update" -R "$GITHUB_REPOSITORY"
+          find . -mindepth 2 -maxdepth 2 -type f -name "$OUT-*" -exec mv -n {} . \;
+          ls -la "$OUT-windows.zip" "$OUT-update.json"
+      - name: Onder Releases zetten
+        env:
+          COMPONENTS: ${{ needs.zip.outputs.components }}
+        run: |
+          MAN="$OUT-update.json"
           if gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "v$APPVER" "$OUT-windows.zip" --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "v$APPVER" "$OUT-windows.zip" "$MAN" --clobber -R "$GITHUB_REPOSITORY"
           else
             PRE=""
             : > "$RUNNER_TEMP/notes.md"
@@ -166,7 +279,9 @@ jobs:
           Bijwerken: vanaf versie 9.0 werkt Spotvervanger zichzelf bij; rechtsboven in de app zie je wanneer er een nieuwe versie is. Kom je van een oudere versie? Sluit die dan, pak de nieuwe zip uit en kopieer de map data uit je oude map naar de nieuwe map. Daarin staan je instellingen en spots.
 
           **English:** download $OUT-windows.zip, unzip it and double-click start.bat in the $OUT folder. Python is included, there is nothing to install. Updating: from version 9.0 on Spotvervanger updates itself; the top right of the app shows when a new version is available. Coming from an older version? Close it, unzip the new zip and copy the data folder from your old folder into the new one. It holds your settings and spots.
+
+          Meegeleverd / included: $COMPONENTS. De app installeert een nieuwe versie alleen als de handtekening in $MAN klopt. / The app only installs a new version when the signature in $MAN is valid.
           EOF
-            gh release create "v$APPVER" "$OUT-windows.zip" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE
           fi

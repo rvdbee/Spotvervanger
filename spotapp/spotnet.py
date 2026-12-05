@@ -18,7 +18,7 @@ import secrets
 import string
 import textwrap
 import zlib
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as SafeET  # geen DTD's en entiteiten (XML van onbekende spotters)
 from dataclasses import dataclass, field
 from email.header import Header, decode_header, make_header
 from email.utils import formatdate, parsedate_to_datetime
@@ -97,6 +97,23 @@ def unspecial_string(s: str) -> str:
 
 
 _UNSPECIAL_ZIP = {b"A": b"\x00", b"B": b"\r", b"C": b"\n", b"D": b"="}
+MAX_NZB = 256 << 20    # uitgepakte NZB (die van een spot van 100 GB is zo'n 25 MB)
+MAX_IMAGE = 32 << 20   # uitgepakte afbeelding
+
+
+class TooLarge(ValueError):
+    pass
+
+
+def _inflate(raw: bytes, wbits: int, limit: int) -> bytes:
+    """Zoals zlib.decompress, maar met een grens: een paar kB kan anders uitpakken tot vele gigabytes."""
+    d = zlib.decompressobj(wbits)
+    out = d.decompress(raw, limit + 1)
+    if len(out) > limit:
+        raise TooLarge(N_("Uitgepakt groter dan toegestaan"))
+    if not d.eof:
+        raise zlib.error("incomplete or truncated stream")
+    return out
 
 
 def unspecial_zip(data: bytes) -> bytes:
@@ -104,7 +121,7 @@ def unspecial_zip(data: bytes) -> bytes:
     raw = unspecial_bytes(data)
     for wbits in (-15, 15, 31):
         try:
-            return zlib.decompress(raw, wbits)
+            return _inflate(raw, wbits, MAX_NZB)
         except zlib.error:
             continue
     raise ValueError(N_("NZB kon niet worden uitgepakt"))
@@ -136,9 +153,9 @@ def decode_image(raw: bytes) -> tuple[bytes, str]:
     for data in (unesc, raw):
         for wbits in (-15, 15, 31):
             try:
-                candidates.append(zlib.decompress(data, wbits))
+                candidates.append(_inflate(data, wbits, MAX_IMAGE))
                 break
-            except zlib.error:
+            except (zlib.error, TooLarge):
                 continue
     for c in candidates:
         t = image_type(c)
@@ -547,7 +564,7 @@ def parse_spot_xml(xml: str) -> SpotFull:
     # Sommige spots bevatten losse & of ongeldige tekens
     xml = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)", "&amp;", xml)
     xml = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", xml)
-    root = ET.fromstring(xml)
+    root = SafeET.fromstring(xml, forbid_dtd=True)
     p = root.find("Posting") if root.tag != "Posting" else root
     if p is None:
         p = root

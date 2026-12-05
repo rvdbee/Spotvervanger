@@ -488,6 +488,9 @@ class SpotService:
     def _safe(messageid: str) -> str:
         return "".join(c if c.isalnum() else "_" for c in messageid)[:150]
 
+    MAX_IMAGE_SEGMENTS = 40   # een afbeelding staat meestal in 1 tot 3 delen
+    MAX_NZB_SEGMENTS = 200    # een NZB meestal in 1 tot 10 delen (van ruim een halve MB)
+
     def get_image(self, messageid: str) -> tuple[bytes, str] | None:
         """De afbeelding van een spot (uit de nieuwsgroep), bewaard op schijf. None als er geen is."""
         self.image_dir.mkdir(parents=True, exist_ok=True)
@@ -500,7 +503,7 @@ class SpotService:
         if none_marker.exists():
             return None
         full = self.spot_full(messageid)
-        if not full.image_segments:
+        if not full.image_segments or len(full.image_segments) > self.MAX_IMAGE_SEGMENTS:
             none_marker.write_bytes(b"")
             return None
         parts = self.pool.run(lambda c: c.bodies(full.image_segments))
@@ -759,6 +762,8 @@ class SpotService:
             full = self.spot_full(messageid, c)
             if not full.nzb_segments:
                 raise NNTPError(0, N_("Spot verwijst niet naar een NZB"))
+            if len(full.nzb_segments) > self.MAX_NZB_SEGMENTS:
+                raise NNTPError(500, N_("Spot verwijst naar te veel NZB-delen"))
             parts = c.bodies(full.nzb_segments)
             if any(p is None for p in parts):
                 raise NNTPError(430, N_("NZB is niet (meer) beschikbaar op de server"))

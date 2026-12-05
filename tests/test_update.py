@@ -1,5 +1,6 @@
 """Bijwerken vanuit de app (spotapp/update.py). De echte test met start.bat en de meegeleverde Python
 draait op Windows in GitHub Actions (tests/windows_update.py)."""
+import base64
 import hashlib
 import io
 import json
@@ -14,7 +15,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from spotapp import update
+from spotapp import signing, update
 from spotapp.app import create_app
 from spotapp.db import DB, SCHEMA_VERSION
 from spotapp.update import Layout, UpdateError, Updater, parse_version
@@ -32,14 +33,18 @@ def test_versions_in_order():
     assert update.is_beta("9.0b1") and update.is_beta("9.0rc2") and not update.is_beta("9.0")
 
 
-def _release(tag, prerelease=False, draft=False, asset=True, digest=True):
+DL = "https://github.com/rvdbee/Spotvervanger/releases/download"
+
+
+def _release(tag, prerelease=False, draft=False, asset=True, digest=True, signed=True):
     ver = tag.lstrip("v")
-    name = f"Spotvervanger-{ver}-windows.zip"
+    name, man = f"Spotvervanger-{ver}-windows.zip", f"Spotvervanger-{ver}-update.json"
+    assets = [{"name": name, "size": 1234, "digest": "sha256:" + "ab" * 32 if digest else None,
+               "browser_download_url": f"{DL}/{tag}/{name}"}] if asset else []
+    if signed:
+        assets.append({"name": man, "size": 900, "browser_download_url": f"{DL}/{tag}/{man}"})
     return {"tag_name": tag, "prerelease": prerelease, "draft": draft, "published_at": "2026-12-04T15:00:00Z",
-            "html_url": f"https://github.com/rvdbee/Spotvervanger/releases/tag/{tag}",
-            "assets": [{"name": name, "size": 1234, "digest": "sha256:" + "ab" * 32 if digest else None,
-                        "browser_download_url": f"https://github.com/rvdbee/Spotvervanger/releases/download/{tag}/{name}"}]
-            if asset else []}
+            "html_url": f"https://github.com/rvdbee/Spotvervanger/releases/tag/{tag}", "assets": assets}
 
 
 def test_choose_newest_release():
@@ -53,6 +58,9 @@ def test_choose_newest_release():
     assert update.choose(rels, "8.2", beta=False)["version"] == "8.3"
     assert update.choose([_release("v9.0", digest=False)], "8.3", beta=False)["sha256"] == ""
     assert update.choose(rels, "onbekend", beta=True) is None
+    assert best["manifest"] == f"{DL}/v9.0b2/Spotvervanger-9.0b2-update.json"
+    # Een versie zonder ondertekend manifest kan niet geïnstalleerd worden en wordt dus niet aangeboden
+    assert update.choose(rels + [_release("v9.3", signed=False)], "8.3", beta=True)["version"] == "9.0b2"
 
 
 def _zip(version: str, extra: dict | None = None) -> bytes:
@@ -83,6 +91,50 @@ def test_extract_only_the_program_folder(tmp_path):
     assert not (tmp_path / "buiten.txt").exists() and not (tmp_path.parent / "buiten.txt").exists()
 
 
+@pytest.fixture
+def signer(monkeypatch):
+    """Een eigen sleutel in plaats van die van Spotvervanger (de geheime helft daarvan staat alleen in GitHub)."""
+    key = signing.generate_key(1024)
+    monkeypatch.setattr(update, "UPDATE_KEYS", (base64.b64encode(key["n"].to_bytes(128, "big")).decode(),))
+    return key
+
+
+def test_real_update_key_is_in_the_app():
+    assert len(update.UPDATE_KEYS) >= 1 and update.UPDATE_E == 65537
+    for k in update.UPDATE_KEYS:
+        assert int.from_bytes(base64.b64decode(k, validate=True), "big").bit_length() >= 3072
+
+
+def test_signed_manifest(tmp_path, signer):
+    zpath = tmp_path / "Spotvervanger-9.0b4-windows.zip"
+    zpath.write_bytes(_zip("9.0b4"))
+    raw = update.signed_manifest(signer, "9.0b4", zpath, commit="abc")
+    m = update.check_manifest(raw, "9.0b4")
+    assert (m["file"], m["size"], m["sha256"], m["commit"]) == (zpath.name, zpath.stat().st_size,
+                                                                 hashlib.sha256(zpath.read_bytes()).hexdigest(), "abc")
+    outer = json.loads(raw)
+    # Iets veranderd aan het manifest (grootte, hash of versie): de handtekening klopt niet meer
+    for old, new in ((f'"size":{m["size"]}', f'"size":{m["size"] + 1}'), (m["sha256"], "0" * 64),
+                     ('"version":"9.0b4"', '"version":"9.0b9"')):
+        bad = json.dumps({**outer, "manifest": outer["manifest"].replace(old, new)}).encode()
+        with pytest.raises(UpdateError, match="klopt niet"):
+            update.check_manifest(bad, "9.0b4")
+    # Ondertekend met een andere sleutel
+    with pytest.raises(UpdateError, match="klopt niet"):
+        update.check_manifest(update.signed_manifest(signing.generate_key(1024), "9.0b4", zpath), "9.0b4")
+    # Goed ondertekend, maar voor een andere versie of een ander bestand
+    with pytest.raises(UpdateError, match="horen niet bij"):
+        update.check_manifest(raw, "9.0b5")
+    other = tmp_path / "Spotvervanger-9.0b4-linux.zip"
+    other.write_bytes(b"x")
+    with pytest.raises(UpdateError, match="horen niet bij"):
+        update.check_manifest(update.signed_manifest(signer, "9.0b4", other), "9.0b4")
+    for junk in (b"", b"rommel", b"[]", b"{}", b'{"manifest": 1, "signature": "AA=="}',
+                 b'{"manifest": "x", "signature": "geen base64!"}', b"[" * 100000, b" " * (update.MAX_MANIFEST + 1)):
+        with pytest.raises(UpdateError, match="onleesbaar"):
+            update.check_manifest(junk, "9.0b4")
+
+
 def _install(tmp_path, version="8.9"):
     """Een installatie zoals uit de zip: app/<versie>/python/python.exe en app/current.txt."""
     app = tmp_path / "Spotvervanger" / "app"
@@ -108,6 +160,7 @@ def test_install_switch_and_cleanup(tmp_path, monkeypatch):
     data = _zip("9.0b1")
     cand = {"version": "9.0b1", "download": "https://github.com/rvdbee/Spotvervanger/releases/download/v9.0b1/x.zip",
             "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "beta": True, "url": "", "published": ""}
+    monkeypatch.setattr(update, "fetch_manifest", lambda c: {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
     monkeypatch.setattr(update, "download", lambda c, dest, progress: dest.write_bytes(data))
     tested = []
     monkeypatch.setattr(update, "selftest", lambda folder, v: tested.append((folder.name, v)))
@@ -153,6 +206,7 @@ def test_failed_download_leaves_everything(tmp_path, monkeypatch):
     def broken(c, dest, progress):
         dest.write_bytes(b"half")
         raise UpdateError(update.N_("De download is onvolledig"))
+    monkeypatch.setattr(update, "fetch_manifest", lambda c: {"size": 1, "sha256": "0" * 64})
     monkeypatch.setattr(update, "download", broken)
     upd.latest = cand
     upd._install(cand)
@@ -208,6 +262,56 @@ def test_download_is_checked(tmp_path, monkeypatch):
                         ({"download": url.replace("rvdbee", "iemand")}, "niet vertrouwd")):
         with pytest.raises(UpdateError, match=msg):
             update.download({**good, **change}, tmp_path / "b.zip")
+
+
+def test_install_checks_the_signature_first(tmp_path, monkeypatch, signer):
+    """Het hele bijwerken met nagebootste downloads: zonder geldige handtekening wordt de zip niet eens
+    gedownload, en wordt er niets uitgepakt of gestart."""
+    lay = _install(tmp_path)
+    zpath = tmp_path / "Spotvervanger-9.0b4-windows.zip"
+    zpath.write_bytes(_zip("9.0b4"))
+    zurl, murl = f"{DL}/v9.0b4/{zpath.name}", f"{DL}/v9.0b4/Spotvervanger-9.0b4-update.json"
+    cand = {"version": "9.0b4", "download": zurl, "manifest": murl, "size": 1, "sha256": "", "beta": True,
+            "url": "", "published": ""}
+    routes, asked, tested = {zurl: zpath.read_bytes()}, [], []
+
+    def serve(request):
+        asked.append(str(request.url))
+        return _Routes(routes)(request)
+    monkeypatch.setattr(update, "_client", lambda timeout: httpx.Client(transport=httpx.MockTransport(serve)))
+    monkeypatch.setattr(update, "selftest", lambda folder, v: tested.append(v))
+    upd = Updater(DB(tmp_path / "s.db"), lay, "8.9")
+    upd.restart = lambda: None
+
+    def attempt(manifest: bytes | None, zip_data: bytes | None = None) -> str:
+        routes.pop(murl, None)
+        if manifest is not None:
+            routes[murl] = manifest
+        routes[zurl] = zip_data or zpath.read_bytes()
+        asked.clear()
+        upd.error = None  # zoals install() doet
+        upd._install(dict(cand))
+        return upd.info(local=True)["error"]
+
+    nothing = ["8.9", "current.txt"]
+    for manifest, msg in ((update.signed_manifest(signing.generate_key(1024), "9.0b4", zpath), "klopt niet"),
+                          (b"<html>niet gevonden</html>", "onleesbaar"),
+                          (None, "kon niet worden opgehaald (HTTP 404)")):
+        err = attempt(manifest)
+        assert msg in err and zurl not in asked and tested == [], err
+        assert sorted(p.name for p in lay.app.iterdir()) == nothing and lay.read("current.txt") == "8.9"
+    # Goed manifest, maar een andere zip op GitHub: de SHA-256 uit het manifest houdt hem tegen
+    good = update.signed_manifest(signer, "9.0b4", zpath)
+    err = attempt(good, _zip("9.0b4", {"Spotvervanger-9.0b4/app/9.0b4/spotapp/kwaad.py": b"!"}))
+    assert ("klopt niet" in err or "groter" in err or "onvolledig" in err) and tested == [], err
+    assert sorted(p.name for p in lay.app.iterdir()) == nothing
+    # Geen manifest bekend: niet ondertekend
+    upd.error = None
+    upd._install({**cand, "manifest": ""})
+    assert "niet ondertekend" in upd.info(local=True)["error"] and tested == []
+    # Alles klopt: downloaden, uitpakken, proefstart en omschakelen
+    assert attempt(good) == "" and tested == ["9.0b4"] and asked == [murl, zurl]
+    assert lay.read("current.txt") == "9.0b4" and (lay.app / "9.0b4/spotapp/__main__.py").exists()
 
 
 def test_check_via_github(tmp_path, monkeypatch):
