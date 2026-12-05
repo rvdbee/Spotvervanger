@@ -12,7 +12,7 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [ ] Nieuwe Python-versie met bijgewerkte componenten
 - [ ] Optionele bureaubladsnelkoppeling met icoon (Instellingen > Windows-integratie)
 
-## Versie 10.0 – Officiële Linux-ondersteuning en SABnzbd
+## Versie 10.0 – Officiële Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. macOS valt voorlopig buiten de scope.
 
 **Platforms**
@@ -46,7 +46,7 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. macOS valt voo
 
 **SABnzbd (idee)**
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
-- [ ] Optioneel een ingebouwde SABnzbd, eerst onder Windows: op verzoek haalt Spotvervanger de officiële portable versie op, stelt hem in met je Usenet-gegevens en houdt hem bij met updates. Voor Linux zoeken we nog uit hoe dit kan. Een bestaande SABnzbd blijft op alle platformen gewoon werken.
+- [ ] Optioneel een ingebouwde SABnzbd: op verzoek haalt Spotvervanger de officiële portable versie op, stelt hem in met je Usenet-gegevens en houdt hem bij met updates. Eerst onder Windows; onder Linux volgt dit in een latere bèta van versie 10. Een bestaande SABnzbd blijft op alle platformen gewoon werken.
 
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
@@ -88,7 +88,7 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [ ] New Python version with updated components
 - [ ] Optional desktop shortcut with icon (Settings > Windows integration)
 
-### Version 10.0 – Official Linux support and SABnzbd
+### Version 10.0 – Official Linux support
 Planned; the work follows when version 10.0 is developed. macOS is out of scope for now.
 
 **Platforms**
@@ -122,7 +122,7 @@ Planned; the work follows when version 10.0 is developed. macOS is out of scope 
 
 **SABnzbd (idea)**
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
-- [ ] Optional built-in SABnzbd, on Windows first: on request Spotvervanger fetches the official portable version, sets it up with your Usenet details and keeps it up to date. For Linux we still have to work out how to do this. An existing SABnzbd keeps working on all platforms as it does now.
+- [ ] Optional built-in SABnzbd: on request Spotvervanger fetches the official portable version, sets it up with your Usenet details and keeps it up to date. Windows first; on Linux this follows in a later beta of version 10. An existing SABnzbd keeps working on all platforms as it does now.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
