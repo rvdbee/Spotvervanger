@@ -62,7 +62,10 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   vetgedrukte spots bij en blijft alles vet tot je het programma afsluit en opnieuw start.
   Links zie je per categorie hoeveel er nieuw zijn (`+12`), en met *Alleen nieuwe spots* zie je alleen die.
   Ook in *Series per seizoen* staan series en afleveringen met iets nieuws vetgedrukt.
-- **Afbeelding**: klik op een titel en je ziet de afbeelding en de beschrijving.
+- **Afbeelding**: klik op een titel en je ziet de afbeelding en de beschrijving. Bij Instellingen → *Afbeeldingen
+  bij spots* kies je alle afbeeldingen, alleen die van Usenet (standaard) of geen. Een plaatje op een andere website
+  haalt je browser daar zelf op, en die website ziet dan je IP-adres en welke spot je opent. Laadt de app zo'n
+  plaatje niet, dan zie je de naam van de website met een link om het toch te bekijken.
 - **Reacties op verzoek**: in een geopende spot klik je op *Reacties ophalen*; hij zoekt dan alleen de reacties
   op die ene spot (met waardering). Daarna staan ze bewaard en zie je op de regel 💬 met het aantal.
   Later kun je op *Opnieuw ophalen* klikken voor nieuwe reacties. De app zoekt in de eerste maand na de spot,

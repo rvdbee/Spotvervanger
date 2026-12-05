@@ -465,5 +465,13 @@
  "Te groot antwoord van de server": "Response from the server is too large",
  "Te lange regel van de server": "Line from the server is too long",
  "Uitgepakt groter dan toegestaan": "Larger than allowed when unpacked",
- "Versie {v} is niet ondertekend, er is niets geïnstalleerd": "Version {v} is not signed, nothing was installed"
+ "Versie {v} is niet ondertekend, er is niets geïnstalleerd": "Version {v} is not signed, nothing was installed",
+ "Afbeeldingen bij spots": "Images in spots",
+ "Alle afbeeldingen": "All images",
+ "Alleen afbeeldingen van Usenet": "Only images from Usenet",
+ "Geen afbeeldingen": "No images",
+ "Een plaatje op een andere website haalt je browser daar rechtstreeks op: die website ziet dan je IP-adres en welke spot je opent. Plaatjes van Usenet komen via je eigen provider.": "Your browser fetches an image on another website directly from that site: the site then sees your IP address and which spot you open. Images from Usenet come through your own provider.",
+ "Afbeelding staat op een andere website ({host}) en is niet geladen.": "The image is on another website ({host}) and was not loaded.",
+ "Toch bekijken": "View anyway",
+ "Afbeeldingen staan uit (Instellingen)": "Images are switched off (Settings)"
 }

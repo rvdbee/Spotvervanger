@@ -212,6 +212,7 @@ DEFAULT_SETTINGS = {
     "nntp_post_host": "",       # server om reacties te plaatsen; "" = automatisch (zie service.post_host)
     "update_check": True,       # bij het opstarten en elke dag kijken of er een nieuwe versie is (update.py)
     "update_beta": False,       # ook bètaversies aanbieden
+    "images": "usenet",         # afbeeldingen bij spots: "all", "usenet" (geen andere websites) of "none" (app.py)
 }
 
 SECRET_KEYS = {"nntp_pass", "sab_apikey"}

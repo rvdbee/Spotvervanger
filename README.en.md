@@ -63,7 +63,10 @@ Want to look around first without setting anything up? Double-click **`start-dem
   Spotnet). If you leave the program open, new bold spots are added every half hour, and everything stays bold
   until you close the program and start it again. On the left you see how many are new per category (`+12`),
   and *New spots only* shows just those. In *Series by season*, series and episodes with something new are bold too.
-- **Image**: click a title to see the image and the description.
+- **Image**: click a title to see the image and the description. In Settings → *Images in spots* you choose all
+  images, only those from Usenet (the default) or none. Your browser fetches an image on another website from that
+  site itself, and the site then sees your IP address and which spot you open. When the app does not load such an
+  image, you see the name of the website with a link to view it anyway.
 - **Comments on request**: in an opened spot, click *Fetch comments*; it then looks up the comments on that one
   spot only (with ratings). After that they are saved and the row shows 💬 with the number.
   Later you can click *Fetch again* for new comments. The app searches the first month after the spot and, for
