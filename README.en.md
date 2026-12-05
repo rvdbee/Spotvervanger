@@ -219,6 +219,10 @@ without that secret there is no release. The matching public key is in `UPDATE_K
 Switching to a new key: put the new public key next to the old one in `UPDATE_KEYS` and release a version; only
 then replace the secret.
 
+## Plans
+
+What is planned and which ideas there are: see [ROADMAP.md](ROADMAP.md#english).
+
 ## Security
 
 Found a security issue? Report it as described in [SECURITY.md](SECURITY.md), not in a public issue. That file

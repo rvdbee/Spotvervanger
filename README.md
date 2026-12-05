@@ -219,6 +219,10 @@ Actions); zonder dat secret komt er geen release. De bijbehorende publieke sleut
 `spotapp/update.py`. Een nieuwe sleutel nemen: zet de nieuwe publieke sleutel naast de oude in `UPDATE_KEYS` en
 breng een versie uit; vervang daarna pas het secret.
 
+## Plannen
+
+Wat er gepland staat en welke ideeën er zijn, lees je in [ROADMAP.md](ROADMAP.md).
+
 ## Beveiliging
 
 Een beveiligingsprobleem gevonden? Meld het zoals in [SECURITY.md](SECURITY.md) staat, niet in een openbaar issue.
