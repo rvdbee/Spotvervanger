@@ -12,6 +12,10 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [ ] Nieuwe Python-versie met bijgewerkte componenten
 - [ ] Optionele bureaubladsnelkoppeling met icoon (Instellingen > Windows-integratie)
 
+## Versie 10 – SABnzbd (idee)
+- [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
+- [ ] Optioneel een ingebouwde SABnzbd: op verzoek haalt Spotvervanger de officiële portable versie op, stelt hem in met je Usenet-gegevens en houdt hem bij met updates. Een bestaande SABnzbd blijft gewoon werken.
+
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
 - [ ] Bugfixes en prestatieverbeteringen
@@ -25,7 +29,6 @@ Niet gepland, alleen als er vraag naar is. Lokaal gebruik blijft standaard eenvo
 
 ## Ideeën
 - [ ] Zoeken in omschrijvingen: optioneel en standaard uit. Pas na aanzetten in Instellingen worden omschrijvingen in een aparte database opgehaald en kun je erin zoeken. Het gewone zoeken blijft even snel.
-- [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
 
 ## Blijvende uitgangspunten
 - Geen telemetrie of tracking.
@@ -52,6 +55,10 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [ ] New Python version with updated components
 - [ ] Optional desktop shortcut with icon (Settings > Windows integration)
 
+### Version 10 – SABnzbd (idea)
+- [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
+- [ ] Optional built-in SABnzbd: on request Spotvervanger fetches the official portable version, sets it up with your Usenet details and keeps it up to date. An existing SABnzbd keeps working as it does now.
+
 ### Ongoing
 - [ ] Regular Python and dependency updates
 - [ ] Bug fixes and performance improvements
@@ -65,7 +72,6 @@ Not planned, only if there is demand. Local use stays simple by default, without
 
 ### Ideas
 - [ ] Search in descriptions: optional and off by default. Only after enabling it in Settings are descriptions fetched into a separate database and become searchable. Regular search stays just as fast.
-- [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
 
 ### Ongoing principles
 - No telemetry or tracking.
