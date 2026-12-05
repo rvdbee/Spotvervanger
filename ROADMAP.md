@@ -25,6 +25,7 @@ Niet gepland, alleen als er vraag naar is. Lokaal gebruik blijft standaard eenvo
 
 ## Ideeën
 - [ ] Zoeken in omschrijvingen: optioneel en standaard uit. Pas na aanzetten in Instellingen worden omschrijvingen in een aparte database opgehaald en kun je erin zoeken. Het gewone zoeken blijft even snel.
+- [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
 
 ## Blijvende uitgangspunten
 - Geen telemetrie of tracking.
@@ -64,6 +65,7 @@ Not planned, only if there is demand. Local use stays simple by default, without
 
 ### Ideas
 - [ ] Search in descriptions: optional and off by default. Only after enabling it in Settings are descriptions fetched into a separate database and become searchable. Regular search stays just as fast.
+- [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
 
 ### Ongoing principles
 - No telemetry or tracking.
