@@ -93,7 +93,7 @@ Want to look around first without setting anything up? Double-click **`start-dem
   disappear. As soon as a poster no longer meets that, their spots come back by themselves.
 - **Withdrawn spots**: when a spotter replaces their spot, or a Spotnet moderator removes spam, they post a
   withdrawal (a message starting with *DISPOSE*). The app then hides the old spot and doesn't show the withdrawal
-  itself, just like Spotweb and the newer Spotnet clients. Only when the signature checks out: the moderator's, or
+  itself, just like Spotweb and Spotnet. Only when the signature checks out: the moderator's, or
   the spotter's own (the same key as the spot, within 5 days), so not just anyone can make spots disappear. The
   number is shown in Settings → *Posters*. Coming from a version before 9.0? Then the app cleans up the
   withdrawals already in your database once, in the background.
@@ -107,9 +107,8 @@ Want to look around first without setting anything up? Double-click **`start-dem
   signed with the same key as your comments. The spot can then be seen in Spotnet, Spotweb and Spotvervanger. A
   spot is public: only post what you are allowed to share.
 - **Withdraw your own spot**: under *My spots* there is *Withdraw* next to every spot you posted with the app, up to
-  5 days after posting. The app then posts a signed withdrawal (*DISPOSE*); Spotvervanger, Spotweb and the newer
-  Spotnet clients then hide the spot. The original Spotnet only carries out withdrawals by the moderators, so there
-  it stays visible.
+  5 days after posting. The app then posts a signed withdrawal (*DISPOSE*); Spotvervanger, Spotweb and Spotnet then
+  hide the spot. The old Spotnet 1.8 only does so after you restart it.
 - **Desktop shortcut** (Windows): in Settings → *Windows integration* you create a shortcut with the Spotvervanger
   icon in one click. It starts `start.bat` with the window minimised, and keeps working after updates. This only
   works on the PC itself.

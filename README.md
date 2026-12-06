@@ -93,7 +93,7 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   maand actief zijn. Zodra iemand dat niet meer is, komen zijn spots vanzelf terug.
 - **Ingetrokken spots**: vervangt een spotter zijn spot, of haalt een moderator van Spotnet spam weg, dan plaatst
   die een intrekbericht (een bericht dat met *DISPOSE* begint). De app verbergt dan de oude spot en toont het
-  intrekbericht zelf niet, net als Spotweb en de nieuwere Spotnet-clients. Alleen als de handtekening klopt: van de
+  intrekbericht zelf niet, net als Spotweb en Spotnet. Alleen als de handtekening klopt: van de
   moderator, of van de spotter zelf (dezelfde sleutel als de spot, binnen 5 dagen); zo kan niet iedereen spots laten
   verdwijnen. Het aantal staat bij Instellingen → *Afzenders*. Kom je van een versie van voor 9.0, dan ruimt de app
   de intrekberichten die al in je database staan één keer op de achtergrond op.
@@ -108,8 +108,7 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   Spotweb en Spotvervanger. Een spot is openbaar: plaats alleen wat je zelf mag delen.
 - **Eigen spot intrekken**: bij *Mijn spots* staat *Intrekken* bij elke spot die je met de app hebt geplaatst, tot
   5 dagen na het plaatsen. De app plaatst dan een ondertekend intrekbericht (*DISPOSE*); Spotvervanger, Spotweb en
-  de nieuwere Spotnet-clients verbergen de spot dan. Het oorspronkelijke Spotnet voert alleen intrekkingen van de
-  moderators uit, daar blijft hij dus staan.
+  Spotnet verbergen de spot dan. Het oude Spotnet 1.8 doet dat pas als je het opnieuw start.
 - **Snelkoppeling op het bureaublad** (Windows): bij Instellingen → *Windows-integratie* maak je met één klik een
   snelkoppeling met het pictogram van Spotvervanger. Die start `start.bat` met het venster geminimaliseerd, en blijft
   werken na bijwerken. Dit kan alleen op de pc zelf.
