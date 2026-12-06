@@ -11,9 +11,9 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 ## Versie 9.1 – In ontwikkeling
 - [ ] Nieuwe Python-versie met bijgewerkte componenten
 - [ ] Optionele bureaubladsnelkoppeling met icoon (Instellingen > Windows-integratie)
-- [ ] Meldingen bij belangrijke beveiligingsupdates: het ondertekende updatemanifest kan aangeven dat een update een beveiligingsupdate is voor alles ouder dan een bepaalde versie. Wie een oudere versie heeft, krijgt bij het opstarten een melding midden in beeld met *Nu bijwerken* en *Later herinneren* (na 24 uur opnieuw), en een link naar de release op GitHub met uitleg en eventuele CVE's. Er wordt nooit iets gedwongen geïnstalleerd. De melding blijft ook staan als er daarna een gewone release uitkomt. Meldingen voor bèta's krijg je alleen met het bètakanaal aan. Alleen voor echte risico's.
+- [ ] Meldingen bij belangrijke beveiligingsupdates: het ondertekende updatemanifest kan aangeven dat een update een beveiligingsupdate is voor alles ouder dan een bepaalde versie. Wie een oudere versie heeft, krijgt bij het opstarten een melding midden in beeld met *Nu bijwerken* en *Later herinneren* (na 24 uur opnieuw), en een link naar de release op GitHub met uitleg en eventuele CVE's. Er wordt nooit iets gedwongen geïnstalleerd. De melding blijft ook staan als er daarna een gewone release uitkomt. Deze melding komt alleen bij stabiele releases, nooit voor bèta's (ook niet met het bètakanaal aan); bèta's zie je alleen in de gewone updatemelding rechtsboven. Alleen voor echte risico's.
 - [ ] Melding bij grote updates (zoals 10.0): het manifest kan een update als grote update markeren. Je krijgt dan één keer een rustige melding *Wat is er nieuw* met *Bekijk wat er nieuw is* en *Nu bijwerken*; daarna alleen de gewone updatemelding rechtsboven.
-- Beide meldingen werken vanaf 9.1; versie 9.0 kent deze nieuwe velden in het manifest nog niet.
+- Beide meldingen gelden alleen voor stabiele releases en werken vanaf 9.1; versie 9.0 kent deze nieuwe velden in het manifest nog niet.
 
 ## Versie 10.0 – Officiële Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. macOS valt voorlopig buiten de scope.
@@ -90,9 +90,9 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 ### Version 9.1 – In development
 - [ ] New Python version with updated components
 - [ ] Optional desktop shortcut with icon (Settings > Windows integration)
-- [ ] Notices for important security updates: the signed update manifest can mark an update as a security update for everything older than a given version. Users on an older version get a notice in the middle of the screen at startup with *Update now* and *Remind me later* (again after 24 hours), plus a link to the GitHub release with an explanation and any CVEs. Nothing is ever installed by force. The notice stays even if a regular release comes out afterwards. Notices for betas only appear with the beta channel turned on. Only for real risks.
+- [ ] Notices for important security updates: the signed update manifest can mark an update as a security update for everything older than a given version. Users on an older version get a notice in the middle of the screen at startup with *Update now* and *Remind me later* (again after 24 hours), plus a link to the GitHub release with an explanation and any CVEs. Nothing is ever installed by force. The notice stays even if a regular release comes out afterwards. This notice is only for stable releases, never for betas (not even with the beta channel turned on); betas only show up in the regular update notice in the top right. Only for real risks.
 - [ ] Notice for major updates (such as 10.0): the manifest can mark an update as a major update. You then get a calm one-time *What's new* notice with *See what's new* and *Update now*; after that only the regular update notice in the top right.
-- Both notices work from 9.1 onwards; version 9.0 does not know these new manifest fields yet.
+- Both notices are only for stable releases and work from 9.1 onwards; version 9.0 does not know these new manifest fields yet.
 
 ### Version 10.0 – Official Linux support
 Planned; the work follows when version 10.0 is developed. macOS is out of scope for now.
