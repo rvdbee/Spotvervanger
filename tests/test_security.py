@@ -250,3 +250,110 @@ def test_sab_key_never_in_messages(tmp_path):
     for path in ("/api/queue", "/api/test/sab"):
         out = c.get(path).json()
         assert out["ok"] is False and "niet bereikbaar" in out["error"] and key not in out["error"]
+
+
+# ---------- review van RichieB2B (issues #23 t/m #26) ----------
+def _seeded(tmp_path):
+    from spotapp.demo import seed
+    app = create_app(db_path=str(tmp_path / "r.db"), data_dir=str(tmp_path), start_scheduler=False)
+    seed(app.state.db)
+    mid = app.state.db.query_spots()[0]["messageid"]
+    assert mid.endswith("@demo.spot")
+    return app, TestClient(app, base_url="http://127.0.0.1:8765"), mid
+
+
+def test_demo_suffix_in_messageid_does_not_skip_sending(tmp_path):
+    """#23: de message-id kiest wie de spot plaatst. Alleen de demo-modus mag het versturen en plaatsen
+    overslaan, niet een message-id die op @demo.spot eindigt."""
+    app, c, mid = _seeded(tmp_path)
+    r = c.post("/api/send", json={"messageids": [mid]})
+    assert r.status_code == 400 and "API-key" in r.json()["detail"]
+    assert mid not in app.state.db.downloaded_ids()
+    # Reageren gaat ook gewoon naar de server (die er hier niet is): geen stille 'demo'
+    r = c.post("/api/post-comment", json={"messageid": mid, "body": "Dank je!", "name": "Tester"})
+    assert r.status_code != 200
+    # In de demo-modus gaat er niets naar buiten
+    app.state.svc.demo = True
+    r = c.post("/api/send", json={"messageids": [mid]}).json()
+    assert r["sent"] == 1 and r["results"][0]["demo"] is True
+
+
+def test_cache_names_do_not_collide(tmp_path):
+    """#24: verschillende message-id's krijgen elk een eigen bewaarde NZB en afbeelding."""
+    from spotapp.db import DB
+    svc = SpotService(DB(tmp_path / "c.db"), tmp_path / "cache")
+    names = {svc._safe(m) for m in ("a@b.c", "a-b-c@x", "a@b-c", "a:b.c@x", "a/b/c@x")}
+    assert len(names) == 5
+    assert svc._safe("<a@b.c>") == svc._safe("a@b.c")
+    assert all(len(n) == 64 and "/" not in n and "." not in n for n in names)
+
+    # Een NZB komt terug bij de spot waar hij bij hoort
+    nzbs = {"a@b.c": b"<nzb>eerste</nzb>", "a-b@c": b"<nzb>tweede</nzb>"}
+    segs = {f"seg-{m}": v for m, v in nzbs.items()}
+    svc.spot_full = lambda mid, n=None: spotnet.SpotFull(nzb_segments=[f"seg-{mid}"])
+
+    class Conn:
+        def bodies(self, wanted):
+            return [[zlib_raw(segs[w])] for w in wanted]
+    svc.pool.run = lambda fn: fn(Conn())
+    for m, v in nzbs.items():
+        assert svc.get_nzb(m) == v
+    for m, v in nzbs.items():  # nu uit de cache
+        assert svc.get_nzb(m) == v
+
+    # Bestanden met een naam van voor 9.2 worden opgeruimd, die van nu blijven
+    (svc.cache_dir / "a_b_c.nzb").write_bytes(b"oud")
+    svc.image_dir.mkdir(parents=True, exist_ok=True)
+    (svc.image_dir / "a_b_c.jpg").write_bytes(b"oud")
+    (svc.image_dir / "a_b_c.none").write_bytes(b"")
+    assert svc.drop_old_cache_files() == 3
+    assert sorted(p.name for p in svc.cache_dir.iterdir()) == sorted(f"{svc._safe(m)}.nzb" for m in nzbs)
+
+
+def zlib_raw(data: bytes) -> bytes:
+    return spotnet.special_zip(data)
+
+
+def test_image_only_for_known_spots(tmp_path):
+    """#25: /api/image haalt niets van Usenet voor een message-id die niet in de database staat."""
+    app, c, mid = _seeded(tmp_path)
+    asked = []
+    app.state.svc.get_image = lambda m: asked.append(m)
+    assert c.get("/api/image/onbekend@x.nl").status_code == 404 and asked == []
+    assert c.get(f"/api/image/{mid}").status_code == 404 and asked == [mid]  # bekend: wel gevraagd (geen afbeelding)
+
+
+def test_full_cache_has_a_byte_limit(tmp_path, monkeypatch):
+    """#26: de geheugencache van geopende spots blijft onder FULL_CACHE_BYTES, ook bij hele grote spots."""
+    from spotapp import service
+    from spotapp.db import DB
+    monkeypatch.setattr(service, "FULL_CACHE_BYTES", 10_000)
+    svc = SpotService(DB(tmp_path / "f.db"), tmp_path / "cache")
+
+    class Conn:
+        def head(self, mid):
+            return {"X-XML": "<Spotnet/>"}
+    monkeypatch.setattr(spotnet, "extract_xml_from_headers", lambda h: "<Spotnet/>")
+    monkeypatch.setattr(spotnet, "parse_spot_xml", lambda xml: spotnet.SpotFull(description="x" * 4000))
+    for i in range(10):
+        svc.spot_full(f"s{i}@x", Conn())
+    assert svc._full_bytes <= 10_000 and len(svc._full_cache) == 10_000 // svc._full_cache["s9@x"][1]
+    assert list(svc._full_cache)[-1] == "s9@x"
+    assert svc._full_bytes == sum(size for _, size in svc._full_cache.values())
+
+
+def test_request_limits(client):
+    """#26: grenzen aan de grootte van verzoeken, ook zonder Content-Length."""
+    from spotapp.app import MAX_BODY, MAX_SEND
+    app, c = client
+    big = b'{"messageids": ["' + b"x" * MAX_BODY + b'"]}'
+    r = c.post("/api/send", content=big, headers={"content-type": "application/json"})
+    assert r.status_code == 413 and "x-frame-options" in r.headers
+    r = c.post("/api/send", content=iter([big[:1000], big[1000:]]), headers={"content-type": "application/json"})
+    assert r.status_code == 413
+    r = c.post("/api/send", json={"messageids": ["a@b"] * (MAX_SEND + 1)})
+    assert r.status_code == 400 and str(MAX_SEND) in r.json()["detail"]
+    r = c.post("/api/post-comment", json={"messageid": "a@b", "body": "x" * 50_000, "name": "T"})
+    assert r.status_code == 400 and "te lang" in r.json()["detail"]
+    r = c.post("/api/send", json={"messageids": ["a@b"]})  # gewoon verzoek: doorgelaten (geen SABnzbd ingesteld)
+    assert r.status_code == 400 and "API-key" in r.json()["detail"]

@@ -11,6 +11,7 @@ import os
 import re
 import socket
 import sqlite3
+import threading
 import time
 from urllib.parse import quote, urlsplit
 from contextlib import asynccontextmanager
@@ -184,6 +185,63 @@ def _genre(s: dict) -> str:
     return s.get("genre", "")
 
 
+# Grenzen aan wat een verzoek mag bevatten (#26), zodat een apparaat in het netwerk (bij --host 0.0.0.0)
+# de app niet met enorme verzoeken kan laten vastlopen. Ruim boven wat de interface ooit stuurt.
+MAX_BODY = 1 << 20                       # 1 MB voor een gewoon verzoek
+MAX_BODY_POST_SPOT = 48 << 20            # eigen spot: NZB tot 32 MB + afbeelding tot 1 MB, in base64
+MAX_SEND = 5000                          # spots in één keer naar SABnzbd
+MAX_COMMENT_IN = 20_000                  # tekens in een reactie vóór het opschonen (daarna hooguit 900)
+
+
+class BodyLimit:
+    """Weigert verzoeken die groter zijn dan MAX_BODY (413), ook zonder Content-Length (chunked)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        limit = MAX_BODY_POST_SPOT if scope["path"] == "/api/own-spots" else MAX_BODY
+        length = dict(scope.get("headers") or []).get(b"content-length")
+        if length is not None and (not length.isdigit() or int(length) > limit):
+            return await self._refuse(send)
+        seen, started, refused = 0, False, False
+
+        async def counted():
+            nonlocal seen, started, refused
+            if refused:
+                return {"type": "http.disconnect"}
+            msg = await receive()
+            if msg["type"] == "http.request":
+                seen += len(msg.get("body", b""))
+                if seen > limit:
+                    # Meteen weigeren; voor de app is de verbinding dan weg, zijn antwoord gaat nergens heen
+                    refused = True
+                    if not started:
+                        started = True
+                        await self._refuse(send)
+                    return {"type": "http.disconnect"}
+            return msg
+
+        async def tracked(msg):
+            nonlocal started
+            if refused:
+                return
+            started = started or msg["type"] == "http.response.start"
+            await send(msg)
+
+        await self.app(scope, counted, tracked)
+
+    @staticmethod
+    async def _refuse(send):
+        body = tr("Verzoek te groot").encode("utf-8")
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"text/plain; charset=utf-8"),
+                                (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+
 class SendReq(BaseModel):
     messageids: list[str]
 
@@ -269,6 +327,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @asynccontextmanager
     async def lifespan(_app):
         if start_scheduler:
+            threading.Thread(target=svc.drop_old_cache_files, name="cache-opruimen", daemon=True).start()
             svc.start_scheduler()
             if not demo:
                 upd.start()
@@ -277,6 +336,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         svc.stop()
 
     app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan)
+    app.add_middleware(BodyLimit)  # als eerste: binnen 'guard' en 'language', zodat die ook hierbij werken
     app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
     extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
     images = {"v": image_mode(db.settings())}  # bijgewerkt bij het opslaan van de instellingen
@@ -475,6 +535,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def send(req: SendReq):
         if not req.messageids:
             raise HTTPException(400, tr("Niets geselecteerd"))
+        if len(req.messageids) > MAX_SEND:
+            raise HTTPException(400, tr("Te veel spots in één keer: hooguit {n}", n=MAX_SEND))
         return _send(req.messageids)
 
     @app.post("/api/send/season")
@@ -532,6 +594,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def image(messageid: str):
         if images["v"] == "none":  # ook niets van Usenet ophalen
             raise HTTPException(404, tr("Afbeeldingen staan uit (Instellingen)"))
+        if not db.get_spot(messageid):  # alleen voor spots die we kennen iets van de server halen (#25)
+            raise HTTPException(404, tr("Spot niet gevonden"))
         try:
             img = svc.get_image(messageid)
         except Exception as e:  # noqa: BLE001
@@ -564,6 +628,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.post("/api/post-comment")
     def post_comment(req: CommentReq):
         """Een reactie plaatsen (openbaar, en niet meer te verwijderen)."""
+        if len(req.body) > MAX_COMMENT_IN:  # niet eerst megabytes opschonen; daarna mag er hooguit 900 over zijn
+            raise HTTPException(400, tr("Je reactie is te lang: hooguit {n} tekens", n=spotnet.COMMENT_MAX))
         try:
             return svc.post_comment(req.messageid, req.body, req.name)
         except LookupError as e:

@@ -282,3 +282,27 @@ def test_blocked_api_shows_withdrawn(tmp_path, modkey):
                                    start_scheduler=False))
     assert client.get("/api/blocked").json()["hidden"]["withdrawn"] == 3
     assert client.get("/api/status").json()["hidden"] == 0  # de teller bovenaan gaat over afzenders
+
+
+def test_spot_titled_delete_is_a_spot(tmp_path):
+    """#26: een gewone spot (zonder sleutelnummer 2) die "Delete iemand@... - uitleg" heet, is gewoon een spot:
+    bij het ophalen en bij het eenmalig opruimen. Een nagemaakt DISPOSE-bericht blijft weg."""
+    frm = spot_from("Bart", "bart", NOW, "h@spot.net")
+    assert parse_withdrawal("Delete iemand@voorbeeld.nl - uitleg", frm, date(NOW), "<h@spot.net>") is None
+    assert parse_withdrawal("Remove x@y.nl - z", frm, date(NOW), "<h@spot.net>") is None
+    assert parse_withdrawal("DISPOSE x@y.nl - z", frm, date(NOW), "<h@spot.net>").spotter == ""
+    entries = [("Delete iemand@voorbeeld.nl - uitleg", frm, NOW, "h@spot.net"),
+               ("DISPOSE b@spot.net - nep", spot_from("Nep", "nep", NOW, "n@spot.net"), NOW, "n@spot.net"),
+               ("DISPOSE weg@spot.net - verlopen", spot_from("Oud", "oud", NOW, "v@spot.net"), NOW, "v@spot.net"),
+               ("Remove weg@spot.net - verlopen", spot_from("Oud", "oud", NOW, "r@spot.net"), NOW, "r@spot.net")]
+    srv = _server(entries)
+    svc, db = _svc(tmp_path, srv)
+    db.add_spots([spotnet.parse_xover_header(t, f, date(st), f"<{m}>", i) for i, (t, f, st, m) in enumerate(entries, 100)],
+                 spotnet.genre_of)
+    db.set_last("free.pt", 100 + len(entries) - 1)
+    db.set_last("free.pt:low", 100)
+    # De laatste twee staan niet meer op de server: dan beslist de titel
+    for i in (2, 3):
+        srv.overview[i]["mid"] = "iets-anders@spot.net"
+    svc.sync()
+    assert _visible(db) == ["h@spot.net", "r@spot.net"]

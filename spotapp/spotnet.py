@@ -479,6 +479,14 @@ def withdraw_target(title: str) -> str | None:
     return strip_angle(words[1]) or None
 
 
+def looks_like_dispose(title: str) -> bool:
+    """Titel "DISPOSE <message-id> ...": zo trekt Spotnet in. Zonder sleutelnummer 2 is zo'n bericht een
+    nagemaakt intrekbericht en geen spot. "Delete" en "Remove" tellen alleen mee met sleutelnummer 2:
+    daarmee beginnen ook gewone spottitels, zoals "Delete iemand@voorbeeld.nl - uitleg" (#26)."""
+    target = withdraw_target(title)
+    return target is not None and title.split(None, 1)[0].lower() == "dispose"
+
+
 def _signed_text(subject: str) -> str:
     """Titel zoals de handtekening hem ziet. Staan er RFC 2047-woorden in (=?...?=), dan eerst omzetten naar
     hun bytes, zoals Spotweb doet; anders blijft de titel zoals hij is."""
@@ -494,14 +502,15 @@ def _signed_text(subject: str) -> str:
 def parse_withdrawal(subject: str, from_: str, date: str, messageid: str) -> Withdrawal | None:
     """Herkent een intrekbericht in free.pt en controleert de handtekening. Geeft None voor een gewone
     spot. Een bericht met sleutelnummer 2 is nooit een spot: dan altijd een Withdrawal, met spotter ""
-    als er niets uit te voeren valt. subject en from_ moeten de onbewerkte headers zijn, als latin-1
+    als er niets uit te voeren valt. Zonder sleutelnummer 2 alleen een (ongeldige) Withdrawal als het
+    zich voordoet als DISPOSE-bericht; een spot als "Delete iemand@voorbeeld.nl - uitleg" blijft een spot. subject en from_ moeten de onbewerkte headers zijn, als latin-1
     gelezen (zie NNTP.xover), want de handtekening gaat over de oorspronkelijke bytes."""
     parts = _address(from_)
     title = _signed_text(subject).split("|", 1)[0].strip(_PHP_WS)
     target = withdraw_target(title)
     fields = parts[2].split(".") if parts else []
     keyid = int(fields[0][1]) if fields and len(fields[0]) >= 2 and fields[0][1].isdigit() else -1
-    if keyid != 2 and target is None:
+    if keyid != 2 and not looks_like_dispose(title):
         return None
     w = Withdrawal(target=target or "", messageid=strip_angle(messageid))
     try:
