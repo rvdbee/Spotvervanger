@@ -161,7 +161,22 @@ CREATE TABLE IF NOT EXISTS downloads (
     nzo_id      TEXT DEFAULT '',
     namekey     TEXT DEFAULT '',
     season      INTEGER,
-    episode     INTEGER
+    episode     INTEGER,
+    category    TEXT DEFAULT ''           -- sinds 9.1: om de geschiedenis per categorie te kunnen wissen
+);
+-- Eigen spots, geplaatst vanuit de app (sinds 9.1): om ze terug te zien en binnen 5 dagen in te trekken
+CREATE TABLE IF NOT EXISTS own_spots (
+    messageid   TEXT PRIMARY KEY,
+    title       TEXT NOT NULL,
+    poster      TEXT DEFAULT '',
+    hcat        INTEGER DEFAULT 0,
+    subcats     TEXT DEFAULT '',          -- zoals in de From-header, bijv. a09b11c02d07z01
+    category    TEXT DEFAULT '',
+    size        INTEGER DEFAULT 0,
+    posted_at   INTEGER NOT NULL,
+    demo        INTEGER NOT NULL DEFAULT 0,
+    withdrawn_at INTEGER,                 -- NULL = niet ingetrokken
+    withdraw_id TEXT DEFAULT ''           -- message-id van het intrekbericht
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS sync_state (grp TEXT PRIMARY KEY, last INTEGER DEFAULT 0);
@@ -209,6 +224,7 @@ DEFAULT_SETTINGS = {
     "hide_new_posters": False,  # spots van nieuwe afzenders verbergen (geblokkeerde staan in tabel 'blocked')
     "language": "",             # taal van de interface: "" = die van de browser, of "nl", "en", ...
     "comment_name": "",         # naam bij je eigen reacties
+    "spot_name": "",            # afzender bij je eigen spots (zonder spaties, zie spotnet.clean_poster)
     "nntp_post_host": "",       # server om reacties te plaatsen; "" = automatisch (zie service.post_host)
     "update_check": True,       # bij het opstarten en elke dag kijken of er een nieuwe versie is (update.py)
     "update_beta": False,       # ook bètaversies aanbieden
@@ -328,6 +344,11 @@ class DB:
                 c.execute("DROP INDEX IF EXISTS ix_spots_show")  # vervangen door ix_spots_series
             for stmt in _split_sql(SCHEMA):
                 c.execute(stmt)
+            if "category" not in {r[1] for r in c.execute("PRAGMA table_info(downloads)")}:
+                # 9.1: categorie bij de geschiedenis (alleen iets toevoegen, zie boven: geen nieuw schemanummer)
+                c.execute("ALTER TABLE downloads ADD COLUMN category TEXT DEFAULT ''")
+                c.execute("UPDATE downloads SET category = IFNULL((SELECT s.category FROM spots s "
+                          "WHERE s.messageid = downloads.messageid), '')")
             try:
                 for stmt in _split_sql(FTS_SCHEMA):
                     c.execute(stmt)
@@ -972,14 +993,60 @@ class DB:
     # --- downloads ---
     def mark_downloaded(self, spot: dict, nzo_id: str = ""):
         with self.conn() as c:
-            c.execute("INSERT OR REPLACE INTO downloads(messageid, title, sent_at, nzo_id, namekey, season, episode) "
-                      "VALUES (?,?,?,?,?,?,?)",
+            c.execute("INSERT OR REPLACE INTO downloads(messageid, title, sent_at, nzo_id, namekey, season, episode, "
+                      "category) VALUES (?,?,?,?,?,?,?,?)",
                       (spot["messageid"], spot["title"], int(time.time()), nzo_id,
-                       spot.get("namekey", ""), spot.get("season"), spot.get("episode")))
+                       spot.get("namekey", ""), spot.get("season"), spot.get("episode"), spot.get("category", "")))
 
     def history(self, limit: int = 200) -> list[dict]:
         return [dict(r) for r in self.conn().execute(
             "SELECT * FROM downloads ORDER BY sent_at DESC LIMIT ?", (limit,))]
+
+    def history_counts(self) -> dict[str, int]:
+        """Aantal verstuurde spots per categorie ("" = onbekend: de spot stond niet meer in de database)."""
+        return {r[0] or "": r[1] for r in self.conn().execute(
+            "SELECT category, COUNT(*) FROM downloads GROUP BY category")}
+
+    def clear_history(self, category: str | None = None) -> int:
+        """Wist de geschiedenis van verstuurde spots: alles, of één categorie. Met secure_delete, zodat de
+        titels ook niet meer los in het databasebestand te vinden zijn. Daarna weet de app niet meer wat er
+        verstuurd is (geen vinkje meer, en series bieden het opnieuw aan)."""
+        c = self.conn()
+        before = c.execute("PRAGMA secure_delete").fetchone()[0]
+        c.execute("PRAGMA secure_delete = ON")
+        try:
+            with c:
+                if category is None:
+                    n = c.execute("DELETE FROM downloads WHERE 1").rowcount
+                else:
+                    n = c.execute("DELETE FROM downloads WHERE category = ?", (category,)).rowcount
+        finally:
+            c.execute(f"PRAGMA secure_delete = {int(before)}")
+        try:  # ook de oude versies van de pagina's uit het WAL-bestand halen (lukt niet als er net iemand leest)
+            c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        except sqlite3.OperationalError:
+            pass
+        return max(n, 0)
+
+    # --- eigen spots (geplaatst vanuit de app) ---
+    def add_own_spot(self, messageid: str, title: str, poster: str, hcat: int, subcats: str, category: str,
+                     size: int, posted_at: int, demo: bool = False):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO own_spots(messageid, title, poster, hcat, subcats, category, size, "
+                      "posted_at, demo) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (messageid, title, poster, hcat, subcats, category, size, posted_at, int(demo)))
+
+    def own_spots(self) -> list[dict]:
+        return [dict(r) for r in self.conn().execute("SELECT * FROM own_spots ORDER BY posted_at DESC")]
+
+    def own_spot(self, messageid: str) -> dict | None:
+        row = self.conn().execute("SELECT * FROM own_spots WHERE messageid = ?", (messageid,)).fetchone()
+        return dict(row) if row else None
+
+    def mark_own_withdrawn(self, messageid: str, withdraw_id: str, at: int):
+        with self.conn() as c:
+            c.execute("UPDATE own_spots SET withdrawn_at = ?, withdraw_id = ? WHERE messageid = ?",
+                      (at, withdraw_id, messageid))
 
     def downloaded_ids(self) -> set[str]:
         return {r[0] for r in self.conn().execute("SELECT messageid FROM downloads")}

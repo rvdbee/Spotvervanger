@@ -97,6 +97,22 @@ Want to look around first without setting anything up? Double-click **`start-dem
   the spotter's own (the same key as the spot, within 5 days), so not just anyone can make spots disappear. The
   number is shown in Settings → *Posters*. Coming from a version before 9.0? Then the app cleans up the
   withdrawals already in your database once, in the background.
+- **Clear history**: under *Sent* you clear the list of what you sent to SABnzbd: everything, or one category
+  (for example only series). The saved NZB files go too. After that the app no longer knows what you sent: no more
+  tick mark, and something can be sent again. The history in SABnzbd itself is cleared in SABnzbd.
+- **Post your own spot**: under *My spots*, click *Post a spot…*. You choose the type (movie, series, book, adult,
+  music, game or application), fill in the title, description and optionally a tag and website, choose format,
+  source, language and genre, and add an image (JPG, PNG or GIF, at most 1 MB) and an NZB file. The app first posts
+  the image and the NZB to `alt.binaries.ftd` and then the spot to `free.pt`, through your own Usenet server and
+  signed with the same key as your comments. The spot can then be seen in Spotnet, Spotweb and Spotvervanger. A
+  spot is public: only post what you are allowed to share.
+- **Withdraw your own spot**: under *My spots* there is *Withdraw* next to every spot you posted with the app, up to
+  5 days after posting. The app then posts a signed withdrawal (*DISPOSE*); Spotvervanger, Spotweb and the newer
+  Spotnet clients then hide the spot. The original Spotnet only carries out withdrawals by the moderators, so there
+  it stays visible.
+- **Desktop shortcut** (Windows): in Settings → *Windows integration* you create a shortcut with the Spotvervanger
+  icon in one click. It starts `start.bat` with the window minimised, and keeps working after updates. This only
+  works on the PC itself.
 - **Dutch or English**: the app follows your browser's language (a browser in another language gets English).
   In Settings → *Language / Taal* you can choose a fixed language. You can add a language yourself:
   see [Adding a language](#adding-a-language).
@@ -139,6 +155,10 @@ phone or laptop.
 - Every version is in its own folder under `app`, with its own Python; `app\current.txt` says which version
   `start.bat` starts. A change in your own `start.bat` is kept when updating.
 - If a new version converts the database, the app first makes a backup in `data\backup`.
+- From 9.1: if a new version fixes an important security problem, you get a notice in the middle of the screen, with
+  *Update now* and *Remind me later* (then again after 24 hours). For a major new version (such as 10.0) you get a
+  one-time notice about what's new. Nothing is ever installed by force, and these notices only come with regular
+  versions, never with a beta.
 
 ### From a version older than 9.0
 
@@ -159,7 +179,7 @@ in the new folder creates a new `.venv` by itself the first time (about a minute
 ## Files
 
 - `data/spots.db`: database with spots, settings (including your passwords, stored locally only), history and the
-  key your comments are signed with.
+  key your comments and spots are signed with (without that key you can no longer withdraw a spot of your own).
   If you delete this file, it starts from scratch (you then have to fill in the settings again too).
 - `data/nzb-cache/`: downloaded NZBs.
 - `data/image-cache/`: images of spots you have opened.
@@ -187,6 +207,11 @@ search it for messages that refer to the spot (XPAT, or otherwise XHDR/XOVER) an
 A comment of your own goes to `free.usenet`, formatted the way Spotnet does it: signed over the message-id with an
 RSA key of your own (384 bits, like Spotnet), with a 'hashcash' in the message-id against spam (its SHA-1 starts
 with 0000), and the text in ISO-8859-1.
+Your own spot is posted the way Spotweb and the newer Spotnet clients do it: first the image and the NZB
+(compressed with deflate) as separate messages in `alt.binaries.ftd`, then the spot in `free.pt`. The spot has key
+number 7 (self-signed): the From header contains your public key, a signature over the message-id and one over the
+title, category and poster; the full spot is in the X-XML headers as XML, with another signature. Withdrawing is a
+message `DISPOSE <message-id> - <title>` with key number 2 and the same key.
 The category comes from the spot's codes: type z3 or an adult genre (d23-d26, d72-d89) is adult,
 otherwise z0 is a movie, z1 a series and z2 a book.
 "New" follows the order in which spots arrived on the server (article number), so a spot that arrives a little
@@ -214,6 +239,12 @@ embeddable Python 3.14 from python.org and the packages included, checks those p
 and puts it under Releases. A number with a letter, such as `9.0b1`, becomes a beta version (*Pre-release*): only
 people who switch on beta versions get it, and on GitHub the previous regular version stays *Latest*.
 
+If a version fixes an important security problem, put that version number in `update-notice.json` under
+`security_below` (for example `"9.1.1"`): everyone on an older version then gets the notice in the middle of the
+screen, also after later versions, until you clear it again. Under `major` you put a major version (such as
+`"10.0"`) for the one-time notice about what's new. Only regular version numbers, not newer than `VERSION`; the
+workflow puts them in the signed manifest and refuses anything else.
+
 Signing uses the secret key in the secret `UPDATE_SIGNING_KEY` (Settings → Secrets and variables → Actions);
 without that secret there is no release. The matching public key is in `UPDATE_KEYS` in `spotapp/update.py`.
 Switching to a new key: put the new public key next to the old one in `UPDATE_KEYS` and release a version; only
@@ -230,9 +261,10 @@ also explains how the app protects you and which choices are deliberate (such as
 
 ## Responsibility
 
-Spotvervanger does not host or distribute anything itself. It only reads spots that are already on Usenet and
-passes NZBs on to your own SABnzbd. You are responsible for what you download: only download what you are
-legally allowed to download. Spotvervanger is an independent hobby project and is not affiliated with Spotnet
+Spotvervanger does not host or distribute anything itself. It reads spots that are already on Usenet and passes
+NZBs on to your own SABnzbd. If you post a spot or comment yourself, it goes through your own Usenet provider, under
+your name. You are responsible for what you download and share: only download what you are legally allowed to
+download, and only share what you are allowed to share. Spotvervanger is an independent hobby project and is not affiliated with Spotnet
 or Spotweb.
 
 ## License

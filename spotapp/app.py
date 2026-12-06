@@ -1,6 +1,8 @@
 """Web-interface en API."""
 from __future__ import annotations
 
+import base64
+import binascii
 import functools
 import ipaddress
 import json
@@ -19,7 +21,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import i18n
+from . import i18n, spotnet, winshortcut
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS
 from .i18n import N_, tr, tr_msg
 from .nntp import NNTPError
@@ -201,6 +203,55 @@ class CommentReq(BaseModel):
     name: str
 
 
+class ClearReq(BaseModel):
+    category: str = ""
+
+
+class NoticeReq(BaseModel):
+    kind: str
+
+
+class SpotPostReq(BaseModel):
+    kind: str
+    title: str
+    tag: str = ""
+    description: str
+    website: str = ""
+    name: str
+    sub: dict[str, int | str | None] = {}
+    image: str = ""   # base64
+    nzb: str = ""     # base64
+
+
+class WithdrawReq(BaseModel):
+    messageid: str
+
+
+def post_kinds() -> list[dict]:
+    """Wat je bij een eigen spot kunt kiezen (zie spotnet.POST_KINDS), vertaald voor deze aanvraag.
+    Genres op alfabet; de andere lijsten in de volgorde van Spotnet."""
+    out = []
+    for kind, (_, _, label, fields) in spotnet.POST_KINDS.items():
+        rows = []
+        for letter, name, options, required, translate in fields:
+            opts = [{"value": v, "label": tr(o) if translate else o} for v, o in options.items()]
+            if name == "Genre":
+                opts.sort(key=lambda o: o["label"].casefold())
+            rows.append({"letter": letter, "label": tr(name), "required": required, "options": opts})
+        out.append({"kind": kind, "label": tr(label), "fields": rows})
+    return out
+
+
+def _b64(data: str, limit: int) -> bytes:
+    """Een bestand uit de interface (base64). Te groot of onleesbaar: ValueError."""
+    if len(data) > (limit + 2) // 3 * 4 + 4:
+        raise ValueError(N_("Het bestand is te groot"))
+    try:
+        return base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError(N_("Het bestand kon niet worden gelezen")) from None
+
+
 def create_app(db_path: str | None = None, data_dir: str | None = None, service: SpotService | None = None,
                start_scheduler: bool = True, demo: bool = False, layout: Layout | None = None) -> FastAPI:
     data = Path(data_dir or os.environ.get("SPOTAPP_DATA", Path.cwd() / "data"))
@@ -211,6 +262,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         from .demo import seed
         demo_added = seed(db)
     svc = service or SpotService(db, data / "nzb-cache")
+    if demo:
+        svc.demo = True  # eigen spots en intrekkingen gaan dan niet naar de server
     upd = Updater(db, layout)
 
     @asynccontextmanager
@@ -523,6 +576,46 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             log.warning("Reactie plaatsen mislukt (%s): %s", req.messageid, e)
             raise HTTPException(502, tr("Reactie plaatsen mislukt: {err}", err=tr_msg(e)))
 
+    # --- eigen spots plaatsen en intrekken (zie SpotService.post_spot) ---
+    @app.get("/api/own-spots")
+    def own_spots():
+        s = db.settings()
+        name = s.get("spot_name") or "".join(str(s.get("comment_name") or "").split())[:spotnet.POST_NAME_MAX]
+        return {"items": svc.own_spots(), "kinds": post_kinds(), "name": name, "demo": bool(svc.demo),
+                "withdraw_days": spotnet.WITHDRAW_DAYS}
+
+    @app.post("/api/own-spots")
+    def post_spot(req: SpotPostReq):
+        """Een eigen spot plaatsen (openbaar; tot 5 dagen in te trekken)."""
+        try:
+            image = _b64(req.image, spotnet.POST_IMAGE_MAX) if req.image else b""
+            nzb = _b64(req.nzb, spotnet.POST_NZB_MAX) if req.nzb else b""
+            return svc.post_spot(req.kind, req.title, req.tag, req.description, req.website, req.name, req.sub,
+                                 image, nzb)
+        except ValueError as e:  # iets in het formulier klopt niet
+            raise HTTPException(400, tr_msg(e))
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Spot plaatsen mislukt: %s", e)
+            raise HTTPException(502, tr("Spot plaatsen mislukt: {err}", err=tr_msg(e)))
+
+    @app.post("/api/own-spots/withdraw")
+    def withdraw_spot(req: WithdrawReq):
+        try:
+            out = svc.withdraw_spot(req.messageid)
+        except LookupError as e:
+            raise HTTPException(404, tr_msg(e))
+        except ValueError as e:
+            raise HTTPException(400, tr_msg(e))
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Intrekken mislukt (%s): %s", req.messageid, e)
+            raise HTTPException(502, tr("Intrekken mislukt: {err}", err=tr_msg(e)))
+        cache.clear()
+        return out
+
     @app.post("/api/purge/comments")
     def purge_comments():
         try:
@@ -593,6 +686,14 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise HTTPException(409, str(e))
         return upd.info(local(request))
 
+    @app.post("/api/update/notice")
+    def update_notice(req: NoticeReq):
+        """Pop-up weggeklikt: 'security' = later herinneren (24 uur), 'major' = gezien."""
+        if req.kind not in ("security", "major"):
+            raise HTTPException(400, tr("Onbekende melding"))
+        upd.dismiss(req.kind)
+        return upd.brief()
+
     @app.post("/api/update/rollback")
     def update_rollback(request: Request):
         try:
@@ -600,6 +701,58 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except UpdateError as e:
             raise HTTPException(409, str(e))
         return upd.info(local(request))
+
+    # --- Windows-integratie: snelkoppeling op het bureaublad (zie winshortcut.py) ---
+    def install_root() -> Path | None:
+        """De map met start.bat: die van de Windows-zip, of de broncode. Niet in de demo."""
+        if demo:
+            return None
+        if layout is not None:
+            return layout.root
+        src = Path(__file__).resolve().parent.parent
+        return src if (src / winshortcut.TARGET).is_file() else None
+
+    @app.get("/api/windows")
+    def windows_info(request: Request):
+        root = install_root()
+        out = {"available": winshortcut.supported() and root is not None, "local": local(request), "shortcut": "none"}
+        if out["available"]:
+            try:
+                out["shortcut"] = winshortcut.state(root)
+            except OSError as e:
+                out["error"] = tr("Het bureaublad kon niet worden gelezen: {err}", err=str(e))
+        return out
+
+    def shortcut_root(request: Request) -> Path:
+        root = install_root()
+        if not winshortcut.supported() or root is None:
+            raise HTTPException(404, tr("Alleen onder Windows"))
+        if not local(request):  # zoals bijwerken: alleen vanaf de pc zelf, niet via telefoon of een proxy
+            raise HTTPException(403, tr("Dit kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1)"))
+        return root
+
+    @app.post("/api/windows/shortcut")
+    def windows_shortcut(request: Request):
+        """Snelkoppeling op het bureaublad maken. Geen paden of opdrachten van buiten: alles ligt vast."""
+        root = shortcut_root(request)
+        try:
+            winshortcut.create(root)
+        except winshortcut.ShortcutError as e:
+            raise HTTPException(409, tr_msg(e))
+        except OSError as e:
+            raise HTTPException(500, tr("Snelkoppeling maken mislukt: {err}", err=str(e)))
+        return windows_info(request)
+
+    @app.delete("/api/windows/shortcut")
+    def windows_shortcut_remove(request: Request):
+        root = shortcut_root(request)
+        try:
+            winshortcut.remove(root)
+        except winshortcut.ShortcutError as e:
+            raise HTTPException(409, tr_msg(e))
+        except OSError as e:
+            raise HTTPException(500, tr("Snelkoppeling verwijderen mislukt: {err}", err=str(e)))
+        return windows_info(request)
 
     @app.get("/api/settings")
     def get_settings():
@@ -661,11 +814,24 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             return {"ok": True, **svc.sab().queue()}
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": tr_msg(e)}
 
     @app.get("/api/history")
     def history():
-        return {"items": db.history()}
+        return {"items": db.history(), "counts": db.history_counts()}
+
+    @app.post("/api/history/clear")
+    def history_clear(req: ClearReq):
+        """Geschiedenis van verstuurde spots wissen: alles (categorie leeg) of één categorie."""
+        cat = req.category.strip()
+        if cat and cat not in CATEGORY_LABELS:
+            raise HTTPException(400, tr("Onbekende categorie"))
+        try:
+            n = svc.clear_history(cat or None)
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        cache.clear()
+        return {"deleted": n, "counts": db.history_counts()}
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

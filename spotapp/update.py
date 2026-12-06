@@ -62,7 +62,17 @@ UPDATE_KEYS = (
 )
 UPDATE_E = 65537
 WORK = ".download"          # tijdelijke map in app\
-ROOT_FILES = ("README.md", "README.en.md", "LICENSE")  # start.bat blijft staan (eigen aanpassingen)
+ROOT_FILES = ("README.md", "README.en.md", "LICENSE", "spotvervanger.ico")  # start.bat blijft staan (eigen aanpassingen)
+# Meldingen bij een stabiele versie (vanaf 9.1), ondertekend in het manifest. De waarden komen uit
+# update-notice.json in de repository (zie notice_fields en de workflow):
+#   security_below  wie een oudere versie heeft, krijgt bij het opstarten een pop-up "belangrijke
+#                   beveiligingsupdate" (Nu bijwerken / Later herinneren, dan 24 uur niet). Blijft staan bij
+#                   latere versies, tot iedereen erboven zit. Alleen voor echte risico's.
+#   major           een grote nieuwe versie (bijv. 10.0): één keer een rustige pop-up "wat is er nieuw".
+# Nooit voor een bètaversie: alleen het manifest van de nieuwste stabiele versie telt.
+NOTICE_FILE = "update-notice.json"
+NOTICE_KEYS = ("security_below", "major")
+SNOOZE = 24 * 3600
 
 _VER = re.compile(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?")
 
@@ -158,7 +168,9 @@ def _put(path: Path, data: bytes):
 def _client(timeout: float):
     import httpx
     # De certificaten van Windows zelf (net als bij de Usenet-server), niet een eigen lijst
-    return httpx.Client(timeout=timeout, follow_redirects=True, verify=ssl.create_default_context(),
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return httpx.Client(timeout=timeout, follow_redirects=True, verify=ctx,
                         headers={"User-Agent": f"Spotvervanger/{app_version() or '?'}"})
 
 
@@ -262,6 +274,39 @@ def check_manifest(raw: bytes, version: str) -> dict:
         raise UpdateError(N_("De ondertekende gegevens horen niet bij versie {v}, er is niets geïnstalleerd"),
                           v=version)
     return m
+
+
+def notice_fields(data, version: str) -> dict:
+    """De meldingen uit update-notice.json voor het manifest van 'version' (voor de workflow). Alleen stabiele
+    versienummers die niet nieuwer zijn dan 'version'; leeg = geen melding. ValueError bij een fout."""
+    if not isinstance(data, dict) or set(data) - set(NOTICE_KEYS):
+        raise ValueError(f"{NOTICE_FILE}: alleen {', '.join(NOTICE_KEYS)} toegestaan")
+    out, top = {}, parse_version(version)
+    for k in NOTICE_KEYS:
+        v = str(data.get(k) or "").strip()
+        if not v:
+            continue
+        pv = parse_version(v)
+        if not pv or pv[1] < 3 or v != re.sub(r"^[vV]", "", v):
+            raise ValueError(f"{NOTICE_FILE}: {k} moet een stabiele versie zijn, zoals 9.1.1 (niet {v!r})")
+        if top and pv > top:
+            raise ValueError(f"{NOTICE_FILE}: {k} = {v} is nieuwer dan deze versie ({version})")
+        out[k] = v
+    return out
+
+
+def notices_for(m: dict, current: str, stable: dict) -> dict:
+    """Welke meldingen het manifest 'm' van de nieuwste stabiele versie 'stable' geeft voor 'current'."""
+    cur, top, out = parse_version(current), parse_version(stable["version"]), {}
+    if not cur or not top:
+        return out
+    for k in NOTICE_KEYS:
+        v = m.get(k)
+        pv = parse_version(v) if isinstance(v, str) else None
+        if pv and pv[1] == 3 and cur < pv <= top:
+            kind = "security" if k == "security_below" else "major"
+            out[kind] = {"kind": kind, "version": stable["version"], "target": v, "url": f"{RELEASES}/tag/v{v}"}
+    return out
 
 
 def fetch_manifest(cand: dict) -> dict:
@@ -427,6 +472,7 @@ class Updater:
         self.progress = 0
         self.failed: dict | None = None     # een mislukte poging, gemeld door de versie die niet startte
         self.updated_from = ""              # net bijgewerkt vanaf deze versie (zie __main__.py)
+        self.notices: dict = {}             # pop-ups bij de nieuwste stabiele versie (zie notices_for)
         self.restart = None                 # stopt de server met RESTART_CODE (zie __main__.py)
         self._stop = threading.Event()
         self._busy = threading.Lock()       # installeren en opruimen niet tegelijk
@@ -467,8 +513,11 @@ class Updater:
                 return
 
     def check(self) -> dict | None:
+        notices = None
         try:
-            cand, err = choose(fetch_releases(), self.version, self.beta()), None
+            releases = fetch_releases()
+            cand, err = choose(releases, self.version, self.beta()), None
+            notices = self._notices(releases)
         except UpdateError as e:
             cand, err = None, (e.text, e.values)
         except Exception as e:
@@ -478,11 +527,50 @@ class Updater:
             self.error = err
             if err is None:
                 self.latest = cand
+            if notices is not None:
+                self.notices = notices
         if err:
             log.warning(fmt(*err))
         elif cand:
             log.info(tr("Nieuwe versie beschikbaar: {v} (zie rechtsboven in de app)", v=cand["version"]))
         return cand
+
+    def _notices(self, releases: list) -> dict:
+        """Pop-ups uit het ondertekende manifest van de nieuwste stabiele versie (nooit van een bèta)."""
+        stable = choose(releases, self.version, beta=False)
+        if not stable:
+            return {}
+        try:
+            return notices_for(fetch_manifest(stable), self.version, stable)
+        except Exception as e:  # dan geen pop-up; de gewone melding rechtsboven blijft
+            log.warning(tr("Meldingen bij versie {v} niet gelezen: {err}", v=stable["version"], err=str(e)))
+            return {}
+
+    def notice(self) -> dict | None:
+        """De pop-up die nu getoond moet worden: eerst een beveiligingsupdate (tenzij 'later' gekozen, dan 24 uur
+        niet), anders een grote nieuwe versie (één keer)."""
+        with self.lock:
+            notices = dict(self.notices)
+        sec, major = notices.get("security"), notices.get("major")
+        if sec:
+            snooze = self.db.runtime_get("notice_snooze") or {}
+            if not (isinstance(snooze, dict) and snooze.get("target") == sec["target"]
+                    and time.time() < float(snooze.get("until") or 0)):
+                return sec
+        if major and self.db.runtime_get("notice_major_seen") != major["target"]:
+            return major
+        return None
+
+    def dismiss(self, kind: str):
+        """'Later herinneren' bij een beveiligingsupdate (24 uur), of de pop-up van een grote versie is gezien."""
+        with self.lock:
+            n = self.notices.get(kind)
+        if not n:
+            return
+        if kind == "security":
+            self.db.runtime_set("notice_snooze", {"target": n["target"], "until": int(time.time()) + SNOOZE})
+        else:
+            self.db.runtime_set("notice_major_seen", n["target"])
 
     def previous(self) -> str:
         """De vorige versie, als die er nog staat en ouder is (anders is het geen 'terug')."""
@@ -526,8 +614,11 @@ class Updater:
     def brief(self) -> dict:
         """Klein deel voor /api/status (elke paar seconden opgevraagd)."""
         with self.lock:
-            return {"version": self.version, "available": (self.latest or {}).get("version", ""),
-                    "phase": self.phase, "progress": self.progress}
+            out = {"version": self.version, "available": (self.latest or {}).get("version", ""),
+                   "phase": self.phase, "progress": self.progress}
+            any_notice = bool(self.notices)
+        out["notice"] = self.notice() if any_notice else None
+        return out
 
     def _set(self, **kw):
         with self.lock:

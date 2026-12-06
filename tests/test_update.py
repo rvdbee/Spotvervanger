@@ -345,7 +345,8 @@ def test_update_api(tmp_path, monkeypatch):
     started = []
     monkeypatch.setattr(upd, "_install", lambda cand: started.append(cand["version"]))
     phone = TestClient(app)  # via het netwerk (telefoon, laptop)
-    assert phone.get("/api/status").json()["update"] == {"version": "8.9", "available": "9.0b1", "phase": "", "progress": 0}
+    assert phone.get("/api/status").json()["update"] == {"version": "8.9", "available": "9.0b1", "phase": "", "progress": 0,
+                                                         "notice": None}
     info = phone.get("/api/update").json()
     assert not info["can_install"] and "127.0.0.1" in info["reason"]
     assert phone.post("/api/update/install").status_code == 409 and started == []
@@ -406,3 +407,86 @@ def test_start_bat_restarts_on_code_75():
     text = raw.decode()
     assert update.RESTART_CODE == 75 and "if errorlevel 75 if not errorlevel 76 goto opnieuw" in text
     assert "set /p SPOTAPP_V=<app\\current.txt" in text and ':opnieuw' in text
+
+
+# ---------- pop-ups bij een belangrijke beveiligingsupdate of een grote nieuwe versie (sinds 9.1) ----------
+def test_notice_fields_for_the_workflow():
+    assert update.notice_fields({"security_below": "", "major": ""}, "9.1") == {}
+    assert update.notice_fields({"security_below": "9.1", "major": " 9.1 "}, "9.2") == {"security_below": "9.1",
+                                                                                          "major": "9.1"}
+    assert update.notice_fields({}, "9.1b1") == {}
+    for data, version in (([], "9.1"), ({"anders": "9.1"}, "9.1"), ({"security_below": "9.1b1"}, "9.1"),
+                          ({"security_below": "v9.1"}, "9.1"), ({"major": "tien"}, "9.1"),
+                          ({"security_below": "9.2"}, "9.1"), ({"major": "10.0"}, "9.1b1")):
+        with pytest.raises(ValueError):
+            update.notice_fields(data, version)
+    # Het bestand in de repository moet altijd geldig zijn, anders faalt het uitbrengen
+    data = json.loads((ROOT / update.NOTICE_FILE).read_text(encoding="utf-8"))
+    update.notice_fields(data, (ROOT / "VERSION").read_text(encoding="utf-8").strip())
+
+
+def test_notices_for_this_version():
+    stable = {"version": "9.3"}
+    m = {"security_below": "9.2", "major": "9.3"}
+    out = update.notices_for(m, "9.1", stable)
+    assert out["security"] == {"kind": "security", "version": "9.3", "target": "9.2",
+                               "url": f"{update.RELEASES}/tag/v9.2"}
+    assert out["major"]["target"] == "9.3" and out["major"]["kind"] == "major"
+    assert update.notices_for(m, "9.2", stable) == {"major": out["major"]}   # beveiligingsupdate al binnen
+    assert update.notices_for(m, "9.2b1", stable)["security"]["target"] == "9.2"  # bèta van vóór de oplossing
+    assert update.notices_for(m, "9.3", stable) == {}
+    assert update.notices_for({"security_below": "9.2b1", "major": 10}, "9.1", stable) == {}  # nooit bèta's of rommel
+    assert update.notices_for({"security_below": "9.4"}, "9.1", stable) == {}  # niet nieuwer dan de versie zelf
+
+
+def test_notices_only_from_stable_releases(tmp_path, monkeypatch, signer):
+    """De pop-up komt uit het ondertekende manifest van de nieuwste stabiele versie; een bèta geeft er nooit een,
+    ook niet met het bètakanaal aan. 'Later herinneren' wacht 24 uur, een grote versie zie je één keer."""
+    def release(version, beta=False, **notice):
+        z = tmp_path / f"Spotvervanger-{version}-windows.zip"
+        z.write_bytes(_zip(version))
+        routes[f"{DL}/v{version}/Spotvervanger-{version}-update.json"] = update.signed_manifest(signer, version, z,
+                                                                                               **notice)
+        return _release(f"v{version}", prerelease=beta)
+
+    routes = {}
+    rels = [release("9.4b1", beta=True, security_below="9.4b1", major="9.4b1"),
+            release("9.3", security_below="9.2", major="9.3"), release("9.2")]
+    api = f"https://api.github.com/repos/{update.REPO}/releases?per_page=30"
+    routes[api] = json.dumps(rels).encode()
+    monkeypatch.setattr(update, "_client", lambda timeout: httpx.Client(transport=httpx.MockTransport(_Routes(routes))))
+    db = DB(tmp_path / "n.db")
+    db.save_settings({"update_beta": True})
+    upd = Updater(db, None, "9.1")
+    assert upd.check()["version"] == "9.4b1"          # de bèta wordt wel aangeboden (rechtsboven)...
+    n = upd.brief()["notice"]
+    assert n == {"kind": "security", "version": "9.3", "target": "9.2", "url": f"{update.RELEASES}/tag/v9.2"}
+    upd.dismiss("security")                            # ...maar de pop-up komt van 9.3: later herinneren
+    assert upd.brief()["notice"]["kind"] == "major"
+    upd.dismiss("major")
+    assert upd.brief()["notice"] is None
+    db.runtime_set("notice_snooze", {"target": "9.2", "until": 1})  # 24 uur voorbij
+    assert upd.brief()["notice"]["kind"] == "security"
+    assert Updater(db, None, "9.3").brief()["notice"] is None
+    up = Updater(db, None, "9.3")
+    up.check()
+    assert up.brief()["notice"] is None                # al bijgewerkt: geen pop-up
+    # Alleen een nieuwere bèta: nooit een pop-up
+    routes[api] = json.dumps(rels[:1]).encode()
+    upd.check()
+    assert upd.brief()["notice"] is None
+    # Manifest van de stabiele versie niet te lezen: geen pop-up, de gewone melding blijft
+    routes[api] = json.dumps(rels).encode()
+    del routes[f"{DL}/v9.3/Spotvervanger-9.3-update.json"]
+    assert upd.check()["version"] == "9.4b1" and upd.brief()["notice"] is None
+
+
+def test_notice_api(tmp_path):
+    app = create_app(db_path=str(tmp_path / "a.db"), data_dir=str(tmp_path), start_scheduler=False)
+    upd, c = app.state.updater, TestClient(app)
+    upd.notices = {"security": {"kind": "security", "version": "9.3", "target": "9.2", "url": "x"}}
+    assert c.get("/api/status").json()["update"]["notice"]["target"] == "9.2"
+    assert c.post("/api/update/notice", json={"kind": "iets"}).status_code == 400
+    r = c.post("/api/update/notice", json={"kind": "security"})
+    assert r.status_code == 200 and r.json()["notice"] is None
+    assert app.state.db.runtime_get("notice_snooze")["target"] == "9.2"

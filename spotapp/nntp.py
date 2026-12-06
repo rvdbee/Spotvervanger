@@ -49,6 +49,7 @@ class NNTP:
         raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
         if self.use_ssl:
             ctx = ssl.create_default_context()
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2  # standaard al zo; hier vastgelegd
             raw = ctx.wrap_socket(raw, server_hostname=self.host)
         self.sock = raw
         self.f = raw.makefile("rb")
@@ -270,8 +271,12 @@ class NNTP:
 
 def _overview(raw: bytes) -> dict | None:
     """Eén regel uit XOVER. subject_raw en from_raw zijn de onbewerkte headers als latin-1 (één teken per
-    byte), om handtekeningen te kunnen controleren; subject en from zijn leesbaar (UTF-8)."""
-    parts = raw.decode("utf-8", "replace").split("\t")
+    byte), om handtekeningen te kunnen controleren; subject en from zijn leesbaar: UTF-8, of anders ISO-8859-1
+    (Windows-1252), zoals Spotweb en Spotvervanger titels met accenten plaatsen."""
+    try:
+        parts = raw.decode("utf-8").split("\t")
+    except UnicodeDecodeError:
+        parts = raw.decode("cp1252", "replace").split("\t")
     if len(parts) < 5:
         return None
     try:

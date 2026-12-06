@@ -116,8 +116,8 @@ def _lookup(text: str, code: str) -> str | None:
         return t[text]
     for rx, v in _pattern_list(code):
         m = rx.fullmatch(text)
-        if m:
-            return _fill(v, m.groupdict())
+        if m:  # een ingevulde waarde die zelf een bekende tekst is (bijv. de naam van een veld), ook vertalen
+            return _fill(v, {k: t.get(x, x) for k, x in m.groupdict().items()})
     return None
 
 

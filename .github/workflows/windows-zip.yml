@@ -98,6 +98,7 @@ jobs:
           printf 'python%s.zip\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$V/python/python$TAG._pth"
           cp -r "$SRC/spotapp" "$SRC/VERSION" "$SRC/requirements.txt" "$V/"
           cp "$SRC/start.bat" "$SRC/start-demo.bat" "$SRC/README.md" "$SRC/README.en.md" "$SRC/LICENSE" "$APP/"
+          cp "$SRC/spotapp/static/spotvervanger.ico" "$APP/"  # pictogram voor de snelkoppeling (naast start.bat)
           printf '%s' "$APPVER" > "$APP/app/current.txt"
           find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
           echo "Python $VER"; du -sh "$APP"
@@ -229,7 +230,11 @@ jobs:
           if not real:  # pull request: de rest nalopen met een wegwerpsleutel, niets met de echte ondertekenen
               key = signing.generate_key(2048)
               update.UPDATE_KEYS = (base64.b64encode(key["n"].to_bytes(256, "big")).decode(),)
-          data = update.signed_manifest(key, version, zpath, commit=os.environ["GITHUB_SHA"])
+          try:  # meldingen (beveiligingsupdate, grote versie) uit update-notice.json, mee ondertekend
+              notice = update.notice_fields(json.loads((Path(sys.argv[1]) / update.NOTICE_FILE).read_text("utf-8")), version)
+          except (OSError, ValueError) as e:
+              sys.exit(f"::error::{e}")
+          data = update.signed_manifest(key, version, zpath, commit=os.environ["GITHUB_SHA"], **notice)
           update.check_manifest(data, version)
           Path(update.manifest_name(version)).write_bytes(data)
           print(json.loads(data)["manifest"])

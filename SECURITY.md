@@ -29,6 +29,11 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   en welke spot je opent. Instelbaar bij Instellingen → *Afbeeldingen bij spots*.
 - **Je wachtwoorden blijven bij hun server**: verander je de Usenet-server (of zet je SSL uit) of het adres van
   SABnzbd, dan wist de app het opgeslagen wachtwoord of de API-key, zodat die niet naar de nieuwe server gaat.
+  De SABnzbd API-key komt ook nooit in een foutmelding (vanaf 9.1), want die zie je in beeld en deel je misschien.
+- **Meldingen bij beveiligingsupdates** (vanaf 9.1): de melding midden in beeld komt uit het ondertekende manifest
+  van de nieuwste gewone versie, nooit van een bèta. Er wordt niets gedwongen geïnstalleerd.
+- **Geschiedenis wissen** (vanaf 9.1): wat je wist, wordt ook in het databasebestand overschreven (SQLite
+  `secure_delete`), samen met de bewaarde NZB-bestanden.
 
 ## Bewuste keuzes
 
@@ -36,8 +41,9 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   nooit bereikbaar vanaf internet.
 - Je Usenet-wachtwoord en SABnzbd API-key staan onversleuteld in `data/spots.db`, zoals bij de meeste
   downloadprogramma's. Wie bij je bestanden kan, kan ze lezen.
-- Je reacties worden ondertekend met een RSA-sleutel van 384 bits, zoals bij Spotnet. Zo'n sleutel is met genoeg
-  rekenkracht te kraken; hij laat alleen zien dat reacties van dezelfde afzender komen.
+- Je reacties en eigen spots worden ondertekend met een RSA-sleutel van 384 bits, zoals bij Spotnet. Zo'n sleutel
+  is met genoeg rekenkracht te kraken; hij laat alleen zien dat berichten van dezelfde afzender komen. Wie hem kraakt,
+  kan een eigen spot van jou in de eerste 5 dagen laten intrekken.
 
 ---
 
@@ -67,7 +73,12 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   (from 9.0b5 on). It does not load an image on another website by itself, because that website would then see
   your IP address and which spot you open. You can change this in Settings → *Images in spots*.
 - **Your passwords stay with their server**: if you change the Usenet server (or switch off SSL) or the SABnzbd
-  address, the app clears the stored password or API key, so it is not sent to the new server.
+  address, the app clears the stored password or API key, so it is not sent to the new server. The SABnzbd API key
+  also never ends up in an error message (from 9.1), because you see those on screen and may share them.
+- **Security update notices** (from 9.1): the notice in the middle of the screen comes from the signed manifest of
+  the newest regular version, never from a beta. Nothing is ever installed by force.
+- **Clear history** (from 9.1): what you clear is also overwritten in the database file (SQLite `secure_delete`),
+  together with the saved NZB files.
 
 ## Deliberate choices
 
@@ -75,5 +86,6 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   reachable from the internet.
 - Your Usenet password and SABnzbd API key are stored unencrypted in `data/spots.db`, as with most download
   programs. Anyone who can read your files can read them.
-- Your comments are signed with a 384-bit RSA key, like Spotnet does. With enough computing power such a key can
-  be cracked; it only shows that comments come from the same poster.
+- Your comments and own spots are signed with a 384-bit RSA key, like Spotnet does. With enough computing power
+  such a key can be cracked; it only shows that messages come from the same poster. Whoever cracks it can withdraw
+  a spot of yours during its first 5 days.
