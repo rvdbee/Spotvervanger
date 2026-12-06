@@ -28,6 +28,17 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
   - [ ] Grenzen aan het geheugen voor geopende spots en aan de grootte van verzoeken.
   - [ ] SECURITY.md aangevuld met zwaktes die uit het Spotnet-protocol zelf komen.
 
+## Versie 9.3 – Zoeken in omschrijvingen (gepland)
+Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van.
+- [ ] Zoeken in de omschrijvingen van spots, niet alleen in titel, afzender en tag. Aan te zetten in Instellingen; daarna staat in de zoekbalk het vinkje *Ook zoeken in omschrijvingen*.
+- [ ] Eigen, aparte zoekdatabase. Die kun je los wissen zonder dat er iets uit de gewone database verdwijnt; de gewone database wordt er niet voor aangepast.
+- [ ] Zelf kiezen hoe ver terug: 30 dagen, 90 dagen (standaard bij aanzetten), 1, 3, 5 of 10 jaar, of alles. Bij een langere periode worden alleen de ontbrekende omschrijvingen opgehaald; bij een kortere periode worden de oudere uit de zoekdatabase gehaald.
+- [ ] Ophalen gebeurt op de achtergrond, nieuwste spots eerst, via eigen verbindingen met je Usenet-server (standaard 2, instelbaar). Het gewone ophalen van spots en je downloads gaan altijd voor, en de belasting van processor en schijf wordt beperkt.
+- [ ] Voortgang zichtbaar: aantal verwerkte spots, snelheid, resterende tijd en grootte van de zoekdatabase. Pauzeren en hervatten kan, en na afsluiten en opnieuw starten gaat het vanzelf verder.
+- [ ] Nieuwe spots worden automatisch meegenomen; ingetrokken spots verdwijnen ook uit de zoekdatabase.
+- [ ] Alleen tekst: afbeeldingen en NZB's worden niet opgehaald. Omschrijvingen die niet meer bij je Usenet-provider staan, worden onthouden en niet steeds opnieuw opgevraagd.
+- [ ] Technisch: SQLite FTS5 met accentongevoelig zoeken (bijvoorbeeld *cafe* vindt ook *café*) en zoeken op het begin van woorden.
+
 ## Versie 10.0 – Officiële Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. macOS valt voorlopig buiten de scope.
 
@@ -75,9 +86,6 @@ Niet gepland, alleen als er vraag naar is. Lokaal gebruik blijft standaard eenvo
 - [ ] Wachtwoordbeveiliging
 - [ ] Optionele versleuteling van opgeslagen inloggegevens
 
-## Ideeën
-- [ ] Zoeken in omschrijvingen: optioneel en standaard uit. Pas na aanzetten in Instellingen worden omschrijvingen in een aparte database opgehaald en kun je erin zoeken. Het gewone zoeken blijft even snel.
-
 ## Blijvende uitgangspunten
 - Geen telemetrie of tracking.
 - Geen verplichte registratie.
@@ -119,6 +127,17 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
   - [ ] A regular spot with a title like "Delete someone@... - explanation" is no longer taken for a withdrawal.
   - [ ] Limits on the memory for opened spots and on the size of requests.
   - [ ] SECURITY.md extended with weaknesses that come from the Spotnet protocol itself.
+
+### Version 9.3 – Search in descriptions (planned)
+Optional and off by default. Regular search on title, poster and tag never gets slower because of it.
+- [ ] Search in spot descriptions, not just in title, poster and tag. Enable it in Settings; the search bar then shows the checkbox *Also search in descriptions*.
+- [ ] Its own, separate search database. You can clear it on its own without losing anything from the regular database; the regular database is not changed for it.
+- [ ] Choose how far back: 30 days, 90 days (default when enabled), 1, 3, 5 or 10 years, or everything. With a longer period only the missing descriptions are fetched; with a shorter period the older ones are removed from the search database.
+- [ ] Fetching happens in the background, newest spots first, over separate connections to your Usenet server (2 by default, adjustable). Regular spot fetching and your downloads always come first, and CPU and disk load are kept low.
+- [ ] Progress shown: number of spots processed, speed, time remaining and size of the search database. You can pause and resume, and after closing and restarting it continues by itself.
+- [ ] New spots are included automatically; withdrawn spots are also removed from the search database.
+- [ ] Text only: images and NZBs are not fetched. Descriptions no longer available at your Usenet provider are remembered and not requested again and again.
+- [ ] Technical: SQLite FTS5 with accent-insensitive search (for example *cafe* also finds *café*) and matching on the start of words.
 
 ### Version 10.0 – Official Linux support
 Planned; the work follows when version 10.0 is developed. macOS is out of scope for now.
@@ -166,9 +185,6 @@ Not planned, only if there is demand. Local use stays simple by default, without
 - [ ] HTTPS with your own certificate
 - [ ] Password protection
 - [ ] Optional encryption of stored credentials
-
-### Ideas
-- [ ] Search in descriptions: optional and off by default. Only after enabling it in Settings are descriptions fetched into a separate database and become searchable. Regular search stays just as fast.
 
 ### Ongoing principles
 - No telemetry or tracking.
