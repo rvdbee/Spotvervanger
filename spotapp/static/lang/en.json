@@ -626,5 +626,7 @@
  "Internet": "Internet",
  "Communicatie": "Communication",
  "Ontwikkeling": "Development",
- "Spotnet": "Spotnet"
+ "Spotnet": "Spotnet",
+ "Verzoek te groot": "Request too large",
+ "Te veel spots in één keer: hooguit {n}": "Too many spots at once: at most {n}"
 }

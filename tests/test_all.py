@@ -284,6 +284,7 @@ def test_season_pack_preferred():
 
 def test_demo(tmp_path):
     app = create_app(db_path=str(tmp_path / "d.db"), data_dir=str(tmp_path), start_scheduler=False)
+    app.state.svc.demo = True  # zoals create_app(demo=True): dan gaat er niets naar SABnzbd
     n = seed(app.state.db)
     assert n > 100
     c = TestClient(app)

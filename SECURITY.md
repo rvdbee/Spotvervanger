@@ -38,12 +38,22 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 ## Bewuste keuzes
 
 - De app heeft geen wachtwoord en geen HTTPS. Start hem met `--host 0.0.0.0` dus alleen op je eigen thuisnetwerk,
-  nooit bereikbaar vanaf internet.
+  nooit bereikbaar vanaf internet. Elk apparaat in dat netwerk kan dan alles wat jij kunt, ook reacties en spots
+  plaatsen onder jouw naam en met jouw sleutel. Alleen updates installeren en de bureaubladsnelkoppeling maken
+  kan uitsluitend vanaf de pc zelf (`127.0.0.1`). Een wachtwoord staat op de roadmap als mogelijk later.
 - Je Usenet-wachtwoord en SABnzbd API-key staan onversleuteld in `data/spots.db`, zoals bij de meeste
   downloadprogramma's. Wie bij je bestanden kan, kan ze lezen.
 - Je reacties en eigen spots worden ondertekend met een RSA-sleutel van 384 bits, zoals bij Spotnet. Zo'n sleutel
   is met genoeg rekenkracht te kraken; hij laat alleen zien dat berichten van dezelfde afzender komen. Wie hem kraakt,
   kan een eigen spot van jou in de eerste 5 dagen laten intrekken.
+- Of een intrekking van de spotter zelf komt, controleert de app met de spotter-id: net als in Spotweb een
+  CRC32 (32 bits) van de sleutel. Wie genoeg sleutels maakt (rond de 2³²), vindt er een met dezelfde spotter-id en
+  kan dan een spot van iemand anders in de eerste 5 dagen laten verdwijnen. Meer is er niet mee te doen: de spot wordt
+  alleen verborgen, en het geeft geen toegang tot je sleutel of je pc. Dit zit in het Spotnet-protocol zelf.
+- Bij Spotnet wordt een naam niet gecontroleerd: iedereen kan een reactie plaatsen onder elke naam, en de waardering
+  bij een reactie staat in de message-id, die de plaatser zelf kiest. De app controleert de handtekening van
+  reacties daarom niet bij het tonen; een reactie zegt niets over wie hem echt schreef. Reacties worden als gewone
+  tekst getoond, zonder HTML of scripts.
 
 ---
 
@@ -83,9 +93,19 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 ## Deliberate choices
 
 - The app has no password and no HTTPS. Only start it with `--host 0.0.0.0` on your own home network, never
-  reachable from the internet.
+  reachable from the internet. Every device on that network can then do everything you can, including posting
+  comments and spots under your name and with your key. Only installing updates and creating the desktop shortcut
+  remain limited to the PC itself (`127.0.0.1`). A password is on the roadmap as a possible later item.
 - Your Usenet password and SABnzbd API key are stored unencrypted in `data/spots.db`, as with most download
   programs. Anyone who can read your files can read them.
 - Your comments and own spots are signed with a 384-bit RSA key, like Spotnet does. With enough computing power
   such a key can be cracked; it only shows that messages come from the same poster. Whoever cracks it can withdraw
   a spot of yours during its first 5 days.
+- Whether a withdrawal comes from the spotter themselves is checked with the spotter id: as in Spotweb, a CRC32
+  (32 bits) of the key. Someone who generates enough keys (around 2³²) finds one with the same spotter id and can
+  then make someone else's spot disappear during its first 5 days. That is all it gives them: the spot is only
+  hidden, and it gives no access to your key or your PC. This is part of the Spotnet protocol itself.
+- In Spotnet names are not checked: anyone can post a comment under any name, and the rating of a
+  comment is in its message-id, which the poster chooses. That is why the app does not check comment signatures
+  when showing them; a comment says nothing about who really wrote it. Comments are shown as plain text, without
+  HTML or scripts.

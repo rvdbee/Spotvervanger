@@ -20,6 +20,13 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 
 ## Versie 9.2 – Gepland
 - [ ] Nieuwe Python-versie met bijgewerkte componenten
+- [ ] Beveiligingsverbeteringen naar aanleiding van een externe review ([#23](https://github.com/rvdbee/Spotvervanger/issues/23) t/m [#27](https://github.com/rvdbee/Spotvervanger/issues/27)):
+  - [ ] Een spot wordt altijd echt naar SABnzbd gestuurd; alleen de demo-modus slaat dat over, niet de message-id van een spot.
+  - [ ] Bewaarde NZB's en afbeeldingen krijgen een unieke bestandsnaam, zodat spots elkaars bestanden niet kunnen krijgen.
+  - [ ] Afbeeldingen alleen ophalen voor spots die in de database staan.
+  - [ ] Een gewone spot met een titel als "Delete iemand@... - uitleg" wordt niet meer als intrekbericht gezien.
+  - [ ] Grenzen aan het geheugen voor geopende spots en aan de grootte van verzoeken.
+  - [ ] SECURITY.md aangevuld met zwaktes die uit het Spotnet-protocol zelf komen.
 
 ## Versie 10.0 – Officiële Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. macOS valt voorlopig buiten de scope.
@@ -105,6 +112,13 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 
 ### Version 9.2 – Planned
 - [ ] New Python version with updated components
+- [ ] Security improvements following an external review ([#23](https://github.com/rvdbee/Spotvervanger/issues/23) to [#27](https://github.com/rvdbee/Spotvervanger/issues/27)):
+  - [ ] A spot is always really sent to SABnzbd; only demo mode skips that, not the message-id of a spot.
+  - [ ] Saved NZBs and images get a unique file name, so spots cannot get each other's files.
+  - [ ] Images are only fetched for spots that are in the database.
+  - [ ] A regular spot with a title like "Delete someone@... - explanation" is no longer taken for a withdrawal.
+  - [ ] Limits on the memory for opened spots and on the size of requests.
+  - [ ] SECURITY.md extended with weaknesses that come from the Spotnet protocol itself.
 
 ### Version 10.0 – Official Linux support
 Planned; the work follows when version 10.0 is developed. macOS is out of scope for now.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import bisect
+import hashlib
 import logging
 import multiprocessing
 import re
@@ -23,6 +24,8 @@ from .spotnet import (SPOT_GROUP, COMMENT_GROUP, MODERATOR, Withdrawal, genre_of
 log = logging.getLogger("spotapp")
 LOW_KEY = SPOT_GROUP + ":low"
 LOW_STAMP_KEY = SPOT_GROUP + ":lowstamp"
+_HASH_NAME = re.compile(r"[0-9a-f]{64}")  # naam van een bewaarde NZB of afbeelding sinds 9.2 (zie _safe)
+FULL_CACHE_BYTES = 64 << 20  # geheugen voor de laatst geopende spots (omschrijving, NZB-verwijzingen)
 SWEEP_KEY = "withdraw_sweep"  # eenmalig opruimen van intrekberichten die als spot zijn opgeslagen
 # Reacties worden alleen op verzoek opgehaald, per spot: we zoeken in free.usenet naar berichten
 # die naar de spot verwijzen, van een dag voor tot zoveel dagen na het plaatsen van de spot.
@@ -173,6 +176,13 @@ def _sync_child(db_path: str, cache_dir: str, stop_event) -> None:
         pass
 
 
+def _full_size(full: spotnet.SpotFull) -> int:
+    """Ruwe schatting van het geheugen van een SpotFull: de lengte van de teksten erin."""
+    texts = (full.title, full.poster, full.tag, full.description, full.website, full.image_url)
+    return (sum(map(len, texts)) + sum(map(len, full.nzb_segments)) + sum(map(len, full.image_segments))
+            + 64 * (len(full.nzb_segments) + len(full.image_segments)) + 1024)
+
+
 class SpotService:
     def __init__(self, db: DB, cache_dir: Path, nntp_factory=None, sab_transport=None):
         self.db = db
@@ -190,7 +200,8 @@ class SpotService:
         self._marks: list[tuple[int, int]] = []   # (artikelnummer, datum) in free.usenet, van eerdere metingen
         self._marks_lock = threading.Lock()
         self._ref_mode: str | None = None          # hoe de server naar verwijzingen laat zoeken
-        self._full_cache: OrderedDict[str, spotnet.SpotFull] = OrderedDict()
+        self._full_cache: OrderedDict[str, tuple[spotnet.SpotFull, int]] = OrderedDict()  # (spot, grootte)
+        self._full_bytes = 0
         self._full_lock = threading.Lock()
         self._key_lock = threading.Lock()
         self._post_lock = threading.Lock()   # één spot of intrekking tegelijk: nooit dubbel plaatsen
@@ -400,14 +411,19 @@ class SpotService:
             after = rows[-1]["id"]
             rows = [r for r in rows if withdraw_target(r["title"])]  # niet: een spot die "Remove ..." heet
             heads = self._reread(n, {r["messageid"]: r["artnum"] for r in rows})
-            ws = []
+            ws, gone = [], []
             for r in rows:
                 h = heads.get(r["messageid"])
                 w = parse_withdrawal(h["subject_raw"], h["from_raw"], h["date"], h["messageid"]) if h else None
+                # Alleen weg wat ook bij het ophalen nooit een spot is (parse_withdrawal); een gewone spot als
+                # "Delete iemand@voorbeeld.nl - uitleg" blijft (#26). Staat het bericht niet meer op de server,
+                # dan beslist de titel: alleen "DISPOSE ..." gaat weg.
+                if w is not None or (h is None and spotnet.looks_like_dispose(r["title"])):
+                    gone.append(r["id"])
                 if w is not None and w.spotter:
                     ws.append(w)
             self.db.add_withdrawals(ws)
-            removed += self.db.delete_spots([r["id"] for r in rows])
+            removed += self.db.delete_spots(gone)
             if ws:
                 hidden += self._withdraw(n, ws)
             self.db.runtime_set(SWEEP_KEY, {"after": after, "removed": removed, "hidden": hidden})
@@ -478,21 +494,47 @@ class SpotService:
         with self._full_lock:
             if messageid in self._full_cache:
                 self._full_cache.move_to_end(messageid)
-                return self._full_cache[messageid]
+                return self._full_cache[messageid][0]
         headers = n.head(messageid) if n is not None else self.pool.run(lambda c: c.head(messageid))
         xml = spotnet.extract_xml_from_headers(headers)
         if not xml:
             raise NNTPError(0, N_("Spot bevat geen Spotnet-XML"))
         full = spotnet.parse_spot_xml(xml)
+        size = _full_size(full)
         with self._full_lock:
-            self._full_cache[messageid] = full
-            while len(self._full_cache) > 500:
-                self._full_cache.popitem(last=False)
+            if messageid in self._full_cache:
+                self._full_bytes -= self._full_cache.pop(messageid)[1]
+            self._full_cache[messageid] = (full, size)
+            self._full_bytes += size
+            # Hooguit 500 spots en FULL_CACHE_BYTES: een spot kan tot 16 MB aan XML hebben (#26)
+            while len(self._full_cache) > 1 and (len(self._full_cache) > 500 or self._full_bytes > FULL_CACHE_BYTES):
+                self._full_bytes -= self._full_cache.popitem(last=False)[1][1]
         return full
 
     @staticmethod
     def _safe(messageid: str) -> str:
-        return "".join(c if c.isalnum() else "_" for c in messageid)[:150]
+        """Bestandsnaam voor de bewaarde NZB of afbeelding van een spot: een hash van de message-id. Vroeger
+        werden de tekens zelf gebruikt, maar dan kregen bijvoorbeeld a@b.c en a-b-c hetzelfde bestand en kon
+        een spot de NZB of afbeelding van een andere krijgen (#24). Oude bestanden worden gewoon niet meer
+        gebruikt; wat nodig is, wordt opnieuw opgehaald."""
+        return hashlib.sha256(strip_angle(messageid).encode("utf-8", "surrogatepass")).hexdigest()
+
+    def drop_old_cache_files(self) -> int:
+        """Bewaarde NZB's en afbeeldingen met een naam van voor 9.2 (zie _safe) worden niet meer gebruikt:
+        weg ermee, anders blijven ze voor altijd ruimte innemen. Geeft het aantal verwijderde bestanden."""
+        n = 0
+        for d in (self.cache_dir, self.image_dir):
+            if not d.is_dir():
+                continue
+            for p in d.iterdir():
+                stem = p.name.split(".", 1)[0]
+                if p.is_file() and not _HASH_NAME.fullmatch(stem):
+                    try:
+                        p.unlink()
+                        n += 1
+                    except OSError:
+                        pass  # in gebruik of geen rechten: de volgende keer opnieuw
+        return n
 
     MAX_IMAGE_SEGMENTS = 40   # een afbeelding staat meestal in 1 tot 3 delen
     MAX_NZB_SEGMENTS = 200    # een NZB meestal in 1 tot 10 delen (van ruim een halve MB)
@@ -627,7 +669,8 @@ class SpotService:
         name, text = spotnet.clean_name(name), spotnet.clean_comment(text)
         mid, now = strip_angle(messageid), int(time.time())
         cmid, article = spotnet.build_comment(mid, spot["title"], name, text, self.comment_key(), NEWSREADER, now)
-        demo = mid.endswith("@demo.spot")
+        # Alleen de demo-modus slaat het plaatsen over. Niet de message-id: die kiest wie de spot plaatst (#23).
+        demo = self.demo
         if not demo:
             # Een eigen verbinding, zonder automatisch opnieuw proberen: zo kan een reactie nooit dubbel komen
             try:
@@ -895,15 +938,16 @@ class SpotService:
     def send(self, messageids: list[str]) -> dict:
         """Stuurt spots naar SABnzbd. Geeft per spot het resultaat terug."""
         s = self.db.settings()
-        demo_only = all(m.endswith("@demo.spot") for m in messageids)
-        sab = None if demo_only else self.sab()
+        # Alleen de demo-modus verstuurt niets echt. Niet op de message-id letten: die kiest wie de spot
+        # plaatst, dus een spot met "@demo.spot" zou anders stil niet verstuurd worden (#23).
+        sab = None if self.demo else self.sab()
         results = []
         for mid in messageids:
             spot = self.db.get_spot(mid)
             if not spot:
                 results.append({"messageid": mid, "ok": False, "error": N_("Spot niet gevonden")})
                 continue
-            if mid.endswith("@demo.spot"):
+            if self.demo:
                 self.db.mark_downloaded(spot, "demo")
                 results.append({"messageid": mid, "ok": True, "title": spot["title"], "nzo_id": "demo", "demo": True})
                 continue
