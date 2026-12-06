@@ -17,6 +17,7 @@ import re
 import secrets
 import string
 import textwrap
+import time
 import zlib
 from defusedxml import ElementTree as SafeET  # geen DTD's en entiteiten (XML van onbekende spotters)
 from dataclasses import dataclass, field
@@ -627,3 +628,408 @@ def genre_of(hcat: int, subcats: dict[str, list[int]]) -> str:
         if n and n not in names:
             names.append(n)
     return ", ".join(names[:2])
+
+
+# --- Spots plaatsen en eigen spots intrekken (sinds 9.1) ---
+# Zoals Spotweb en de nieuwere Spotnet-clients: een 'zelf ondertekende' spot (sleutelnummer 7) met de eigen
+# RSA-sleutel van de app (dezelfde als voor reacties) en rekenwerk (hashcash) in het message-id tegen spam.
+# Eerst gaan de afbeelding en de NZB (ingepakt) als losse berichten naar alt.binaries.ftd; de spot zelf in
+# free.pt noemt die berichten in zijn XML (X-XML-koppen). De From-header bevat de categorie, de grootte, de
+# publieke sleutel en een handtekening over titel, header en afzender (zie parse_withdrawal, dezelfde regels).
+# Intrekken: een DISPOSE-bericht met sleutelnummer 2, ondertekend met dezelfde sleutel, tot 5 dagen na de spot.
+SELF_SIGNED = 7
+POST_NAME_MAX = 22          # zoals Spotnet
+POST_TITLE_MIN, POST_TITLE_MAX = 5, 300
+POST_DESC_MIN, POST_DESC_MAX = 30, 9000   # zoals Spotweb
+POST_TAG_MAX = 30
+POST_WEBSITE_MAX = 450
+POST_IMAGE_MAX = 1 << 20    # 1 MB, zoals Spotnet en Spotweb (de afbeelding gaat in één bericht)
+POST_NZB_MAX = 32 << 20
+BIN_CHUNK = (1 << 20) - 1   # hooguit zoveel bytes per bericht in alt.binaries.ftd (zoals Spotweb)
+BIN_LINE = 900              # tekens per regel (Usenet: hooguit 998)
+XML_LINE = 900              # tekens per X-XML-kop
+_RESERVED = {"god", "mod", "modje", "spot", "spotje", "spotmod", "admin", "drazix", "moderator", "superuser",
+             "supervisor", "spotnet", "spotned", "spotnetmod", "administrator"}  # weigert Spotnet ook
+_POSTER_OK = re.compile(r"[A-Za-z0-9_.\-!?'&+*#$%=~^{}/]+")
+_TAG_OK = re.compile(r"[A-Za-z0-9_.\-+#&!()]+")
+_URL_OK = re.compile(r"https?://[\x21-\x7e]+")
+
+# Wat je kunt kiezen, per soort spot: (letter, naam, keuzes {nummer: naam}, verplicht, namen vertalen).
+# Alleen de keuzes die Spotnet en Spotweb bij nieuwe spots aanbieden; de nummers zijn die van Spotnet.
+_VIDEO_A = {0: "DivX", 1: "WMV", 2: "MPG", 3: "DVD5", 6: "Blu-ray", 9: "x264", 10: "DVD9", 14: "3D", 15: "UHD"}
+_VIDEO_B = {0: "CAM", 3: "Retail", 4: "TV", 7: "R5", 9: "Telesync", 11: "WEB-DL", 12: "WEBRip", 13: "HDRip"}
+_VIDEO_C = {0: "Geen ondertitels", 1: "Nederlandse ondertitels (los)", 2: "Nederlandse ondertitels (ingebakken)",
+            6: "Nederlandse ondertitels (in te schakelen)", 3: "Engelse ondertitels (los)",
+            4: "Engelse ondertitels (ingebakken)", 7: "Engelse ondertitels (in te schakelen)",
+            11: "Nederlands gesproken", 10: "Engels gesproken", 12: "Duits gesproken", 13: "Frans gesproken",
+            14: "Spaans gesproken", 15: "Aziatisch gesproken"}
+_VIDEO_D = {k: GENRE_D[k] for k in (*range(23), 28, 29, 41, 50, 51, 52, 54)}
+_BOOK_A = {5: "ePub", 11: "PDF"}
+_BOOK_B = {3: "Retail", 10: "Scan"}
+_BOOK_C = {11: "Nederlandstalig", 10: "Engelstalig", 12: "Duitstalig", 13: "Franstalig", 14: "Spaanstalig",
+           15: "Aziatische taal"}
+_BOOK_D = {k: GENRE_D[k] for k in (1, 5, 7, 9, 15, 16, 17, 20, 21, *range(30, 54), 55, 57, 58, 59, 60)}
+_EROTIC_D = {k: GENRE_D[k] for k in range(72, 90)}
+_MUSIC_A = {0: "MP3", 1: "WMA", 2: "WAV", 3: "OGG", 4: "EAC", 5: "DTS", 6: "AAC", 7: "APE", 8: "FLAC"}
+_MUSIC_B = {0: "CD", 1: "Radio", 3: "DVD", 5: "Vinyl", 6: "Stream"}
+_MUSIC_C = {0: "Variabel", 1: "Minder dan 96 kbit/s", 2: "96 kbit/s", 3: "128 kbit/s", 4: "160 kbit/s",
+            5: "192 kbit/s", 6: "256 kbit/s", 7: "320 kbit/s", 8: "Lossless", 9: "Overig"}
+_MUSIC_D = {k: v for k, v in GENRE_D_MUSIC.items() if k not in (6, 10, 12, 17, 20, 21, 22)}
+_MUSIC_Z = {0: "Album", 1: "Liveset", 2: "Podcast", 3: "Luisterboek"}
+_GAME_A = {0: "Windows", 1: "Macintosh", 2: "Linux", 3: "PlayStation", 4: "PlayStation 2", 5: "PSP", 6: "Xbox",
+           7: "Xbox 360", 8: "Game Boy Advance", 9: "GameCube", 10: "Nintendo DS", 11: "Nintendo Wii",
+           12: "PlayStation 3", 13: "Windows Phone", 14: "iOS", 15: "Android", 16: "Nintendo 3DS",
+           17: "PlayStation 4", 18: "Xbox One"}
+_GAME_B = {1: "Rip", 2: "Retail", 3: "DLC", 5: "Patch", 6: "Crack"}
+_GAME_C = {k: v for k, v in GENRE_D_GAMES.items() if k != 12}
+_APP_A = {0: "Windows", 1: "Macintosh", 2: "Linux", 3: "OS/2", 4: "Windows Phone", 5: "Navigatiesystemen",
+          6: "iOS", 7: "Android"}
+_APP_B = {0: "Audio", 1: "Video", 2: "Grafisch", 15: "Download", 23: "Beveiliging", 24: "Systeem", 26: "Educatief",
+          27: "Kantoor", 28: "Internet", 29: "Communicatie", 30: "Ontwikkeling", 31: "Spotnet"}
+_VIDEO = [("a", "Formaat", _VIDEO_A, True, False), ("b", "Bron", _VIDEO_B, False, False),
+          ("c", "Taal", _VIDEO_C, False, True), ("d", "Genre", _VIDEO_D, False, True)]
+# soort: (hoofdcategorie, type z (None = geen of zelf kiezen), naam, velden)
+POST_KINDS = {
+    "film": (0, 0, "Film", _VIDEO),
+    "serie": (0, 1, "Serie", _VIDEO),
+    "boek": (0, 2, "Boek", [("a", "Formaat", _BOOK_A, True, False), ("b", "Bron", _BOOK_B, False, False),
+                            ("c", "Taal", _BOOK_C, False, True), ("d", "Genre", _BOOK_D, False, True)]),
+    "erotiek": (0, 3, "Erotiek", _VIDEO[:3] + [("d", "Genre", _EROTIC_D, False, True)]),
+    "muziek": (1, None, "Muziek", [("a", "Formaat", _MUSIC_A, True, False), ("z", "Soort", _MUSIC_Z, True, True),
+                                   ("b", "Bron", _MUSIC_B, False, False), ("c", "Bitrate", _MUSIC_C, False, True),
+                                   ("d", "Genre", _MUSIC_D, False, True)]),
+    "spel": (2, None, "Spel", [("a", "Platform", _GAME_A, True, False), ("b", "Formaat", _GAME_B, False, False),
+                               ("c", "Genre", _GAME_C, False, True)]),
+    "applicatie": (3, None, "Applicatie", [("a", "Platform", _APP_A, True, True), ("b", "Genre", _APP_B, False, True)]),
+}
+
+
+def subcat_code(kind: str, chosen: dict) -> tuple[int, str]:
+    """(hoofdcategorie, subcategorieën zoals in de From-header, bijv. 'a09b11c02d07z01') uit de gekozen nummers
+    per letter. ValueError als er iets ontbreekt of niet bestaat."""
+    if kind not in POST_KINDS:
+        raise ValueError(N_("Kies wat voor spot het is"))
+    hcat, z, _, fields = POST_KINDS[kind]
+    parts = {}
+    for letter, label, options, required, _ in fields:
+        value = chosen.get(letter)
+        if value in (None, ""):
+            if required:
+                raise ValueError(N_("Kies een waarde bij {veld}").replace("{veld}", label))
+            continue
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            value = -1
+        if value not in options:
+            raise ValueError(N_("Ongeldige keuze bij {veld}").replace("{veld}", label))
+        parts[letter] = value
+    if z is not None:
+        parts["z"] = z
+    return hcat, "".join(f"{k}{parts[k]:02d}" for k in "abcdz" if k in parts)
+
+
+def kind_of(hcat: int, subcats: str) -> str:
+    """De soort (zie POST_KINDS) bij een categorie-code, voor de lijst met eigen spots."""
+    return categorize(hcat, parse_subcats(subcats))
+
+
+def clean_poster(name: str) -> str:
+    """Afzender van een spot: zoals Spotnet zonder spaties, 3 tot 22 eenvoudige tekens, geen gereserveerde naam."""
+    name = "".join((name or "").split())
+    if len(name) < 3 or len(name) > POST_NAME_MAX or not _POSTER_OK.fullmatch(name):
+        raise ValueError(N_("Gebruik als afzender 3 tot 22 letters zonder accenten, cijfers en eenvoudige "
+                            "leestekens, zonder spaties"))
+    if name.lower() in _RESERVED:
+        raise ValueError(N_("Die naam is gereserveerd, kies een andere"))
+    return name
+
+
+def _latin(text: str) -> str:
+    """Typografische tekens gewoon maken en stuurcodes weghalen."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").translate(_PLAIN)
+    return "".join(ch for ch in text if ch == "\n" or (ch >= " " and not "\x7f" <= ch < "\xa0"))
+
+
+def clean_title(title: str) -> str:
+    """Titel van een spot: één regel in ISO-8859-1 (zo staat hij in de kop van het bericht), zonder '|' (dat
+    scheidt de tag) en niet zo dat hij op een intrekbericht lijkt."""
+    title = " ".join(_latin(title).replace("|", " ").split())
+    if len(title) < POST_TITLE_MIN or len(title) > POST_TITLE_MAX:
+        raise ValueError(N_("De titel moet 5 tot 300 tekens lang zijn"))
+    try:
+        title.encode("latin-1")
+    except UnicodeEncodeError:
+        raise ValueError(N_("De titel bevat tekens die Spotnet niet kan tonen; gebruik letters, cijfers en "
+                            "gewone leestekens")) from None
+    if "=?" in title or withdraw_target(title) is not None:
+        raise ValueError(N_("Deze titel kan niet: hij lijkt op een opdracht aan Spotnet"))
+    return title[:1].upper() + title[1:]
+
+
+def clean_tag(tag: str) -> str:
+    tag = "".join((tag or "").split())
+    if tag and (len(tag) > POST_TAG_MAX or not _TAG_OK.fullmatch(tag)):
+        raise ValueError(N_("De tag mag hooguit 30 tekens hebben: letters, cijfers en . _ - + # & ! ( )"))
+    return tag
+
+
+def clean_website(url: str) -> str:
+    url = (url or "").strip()
+    if url and (len(url) > POST_WEBSITE_MAX or not _URL_OK.fullmatch(url)):
+        raise ValueError(N_("Vul bij website een volledig adres in dat met http:// of https:// begint"))
+    return url
+
+
+def clean_description(text: str) -> str:
+    text = _latin(text).replace("\t", " ")
+    text = "\n".join(line.rstrip() for line in text.split("\n")).strip()
+    if len(text) < POST_DESC_MIN:
+        raise ValueError(N_("De beschrijving is te kort: minstens 30 tekens"))
+    if len(text) > POST_DESC_MAX:
+        raise ValueError(N_("De beschrijving is te lang: hooguit 9000 tekens"))
+    return text
+
+
+def image_size(data: bytes) -> tuple[str, int, int]:
+    """(soort, breedte, hoogte) van een JPEG, PNG of GIF; ValueError bij iets anders."""
+    kind = image_type(data)
+    try:
+        if kind == "image/png" and data[12:16] == b"IHDR":
+            return kind, int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        if kind == "image/gif" and len(data) >= 10:
+            return kind, int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+        if kind == "image/jpeg":
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    break
+                marker = data[i + 1]
+                if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                    i += 2
+                    continue
+                length = int.from_bytes(data[i + 2:i + 4], "big")
+                if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                    return kind, int.from_bytes(data[i + 7:i + 9], "big"), int.from_bytes(data[i + 5:i + 7], "big")
+                i += 2 + length
+    except (IndexError, ValueError):
+        pass
+    raise ValueError(N_("De afbeelding moet een JPG, PNG of GIF zijn"))
+
+
+def check_image(data: bytes) -> tuple[bytes, int, int]:
+    """De afbeelding zoals hij geplaatst wordt, met breedte en hoogte."""
+    if not data:
+        raise ValueError(N_("Kies een afbeelding"))
+    if len(data) > POST_IMAGE_MAX:
+        raise ValueError(N_("De afbeelding is groter dan 1 MB"))
+    _, width, height = image_size(data)
+    if not (0 < width <= 20000 and 0 < height <= 20000):
+        raise ValueError(N_("De afbeelding moet een JPG, PNG of GIF zijn"))
+    # Na het einde van het plaatje telt niets meer; witruimte daar zou een server van de laatste regel kunnen halen
+    return data.rstrip(b" \t"), width, height
+
+
+def nzb_size(data: bytes) -> int:
+    """Totale grootte (bytes) volgens de NZB; ValueError als het geen bruikbare NZB is."""
+    if not data:
+        raise ValueError(N_("Kies een NZB-bestand"))
+    if len(data) > POST_NZB_MAX:
+        raise ValueError(N_("Het NZB-bestand is te groot"))
+    try:
+        root = SafeET.fromstring(data)  # een DOCTYPE mag (staat in veel NZB's), entiteiten niet
+    except Exception:  # noqa: BLE001  ParseError, DTD- of entiteitenfouten van defusedxml
+        raise ValueError(N_("Dit is geen geldig NZB-bestand")) from None
+    local = lambda tag: tag.rsplit("}", 1)[-1]
+    if local(root.tag) != "nzb":
+        raise ValueError(N_("Dit is geen geldig NZB-bestand"))
+    total = files = 0
+    for f in root:
+        if local(f.tag) != "file":
+            continue
+        files += 1
+        for seg in f.iter():
+            if local(seg.tag) == "segment":
+                try:
+                    total += max(int(seg.get("bytes") or 0), 0)
+                except ValueError:
+                    pass
+    if not files or total <= 0:
+        raise ValueError(N_("Dit is geen geldig NZB-bestand"))
+    return total
+
+
+def _deflate(data: bytes) -> bytes:
+    """Raw deflate zoals Spotnet; het laatste byte mag geen spatie of tab zijn (zie _bin_lines)."""
+    out = b""
+    for level in (9, 8, 7, 6, 5, 4, 3, 2, 1):
+        c = zlib.compressobj(level, zlib.DEFLATED, -15)
+        out = c.compress(data) + c.flush()
+        if out[-1:] not in (b" ", b"\t"):
+            return out
+    return out
+
+
+def _bin_lines(data: bytes) -> list[bytes]:
+    """De tekst van een bericht in alt.binaries.ftd: de escape van Spotnet (=A =B =C =D) en regels van hooguit
+    BIN_LINE tekens. Een regel eindigt nooit op een spatie of tab: sommige servers halen die weg. Lezers plakken
+    de regels weer aan elkaar (zonder regeleinden)."""
+    esc = data.replace(b"=", b"=D").replace(b"\n", b"=C").replace(b"\r", b"=B").replace(b"\x00", b"=A")
+    lines, i = [], 0
+    while i < len(esc):
+        j = min(i + BIN_LINE, len(esc))
+        while j < len(esc) and j > i + 1 and esc[j - 1:j] in (b" ", b"\t"):
+            j -= 1
+        lines.append(esc[i:j])
+        i = j
+    return lines
+
+
+def _xml_chunks(xml: str) -> list[str]:
+    """De XML in stukken voor X-XML-koppen. Een stuk begint of eindigt nooit met witruimte (een kop verliest die)."""
+    out, i = [], 0
+    while i < len(xml):
+        j = min(i + XML_LINE, len(xml))
+        while j < len(xml) and j > i + 1 and (xml[j - 1] in " \t" or xml[j] in " \t"):
+            j -= 1
+        out.append(xml[i:j])
+        i = j
+    return out
+
+
+def _xml_text(text: str) -> str:
+    """Tekst in de spot-XML: alleen ASCII (zoals Spotnet eist); de rest als &#nummer;."""
+    out = []
+    for ch in text:
+        if ch == "&":
+            out.append("&amp;")
+        elif ch == "<":
+            out.append("&lt;")
+        elif ch == ">":
+            out.append("&gt;")
+        elif " " <= ch <= "~":
+            out.append(ch)
+        elif ord(ch) >= 0xA0:
+            out.append(f"&#{ord(ch)};")
+    return "".join(out)
+
+
+def _random(n: int) -> str:
+    return "".join(secrets.choice(_ALNUM) for _ in range(n))
+
+
+def hashcash_messageid() -> str:
+    """Message-id van een spot of intrekbericht: WILLEKEURIG@spot.net, waarbij het laatste stuk gezocht wordt tot de
+    SHA-1 van het geheel (met punthaken) met 0000 begint (zoals comment_messageid)."""
+    tail = f"@{COMMENT_DOMAIN}>".encode()
+    alnum = _ALNUM.encode()
+    while True:
+        head = "<" + _random(20)
+        base = hashlib.sha1(head.encode())
+        for combo in itertools.product(alnum, repeat=4):
+            h = base.copy()
+            h.update(bytes(combo) + tail)
+            if h.digest()[:2] == b"\0\0":
+                return head[1:] + bytes(combo).decode() + tail[:-1].decode()
+
+
+def _modulus(key: dict) -> bytes:
+    return key["n"].to_bytes((key["n"].bit_length() + 7) // 8, "big")
+
+
+def key_spotter(key: dict) -> str:
+    """Spotter-id van een eigen sleutel: zo herkennen anderen (en owner_of) de spots die ermee geplaatst zijn."""
+    return spotter_id(_modulus(key))
+
+
+def binary_articles(data: bytes, poster: str, key: dict, newsreader: str, now: float | None = None,
+                    compress: bool = False) -> list[tuple[str, bytes]]:
+    """(message-id, bericht) voor een afbeelding (compress=False) of NZB (compress=True) in alt.binaries.ftd,
+    in delen van hooguit BIN_CHUNK bytes, zoals Spotnet en Spotweb ze plaatsen."""
+    data = _deflate(data) if compress else data
+    sender = f"{poster} <{signing.special_b64(_modulus(key))}@{COMMENT_DOMAIN}>"
+    out = []
+    for start in range(0, len(data), BIN_CHUNK):
+        mid = f"{_random(32)}@{COMMENT_DOMAIN}"
+        headers = [("From", sender), ("Subject", secrets.token_hex(16)), ("Newsgroups", NZB_GROUP),
+                   ("Message-ID", f"<{mid}>"), ("X-Newsreader", newsreader), ("X-No-Archive", "yes"),
+                   ("Content-Type", "text/plain; charset=ISO-8859-1"), ("Content-Transfer-Encoding", "8bit"),
+                   ("Date", formatdate(now, usegmt=True))]
+        head = "".join(f"{k}: {v}\r\n" for k, v in headers).encode("ascii")
+        out.append((mid, head + b"\r\n" + b"\r\n".join(_bin_lines(data[start:start + BIN_CHUNK]) + [b""])))
+    return out
+
+
+def spot_xml(title: str, poster: str, tag: str, description: str, website: str, size: int, created: int,
+             hcat: int, subcats: str, image: tuple[int, int, list[str]], nzb: list[str]) -> str:
+    """De XML van een spot, zoals Spotweb hem opbouwt (zonder CDATA; alles ASCII)."""
+    cat = f"{hcat + 1:02d}"
+    subs = "".join(f"<Sub>{cat}{subcats[i:i + 3]}</Sub>" for i in range(0, len(subcats), 3))
+    width, height, image_segments = image
+    parts = ["<Spotnet><Posting>", f"<Key>{SELF_SIGNED}</Key>", f"<Created>{int(created)}</Created>",
+             f"<Poster>{_xml_text(poster)}</Poster>", f"<Size>{int(size)}</Size>"]
+    if tag:
+        parts.append(f"<Tag>{_xml_text(tag)}</Tag>")
+    parts.append(f"<Title>{_xml_text(title)}</Title>")
+    parts.append(f"<Description>{_xml_text(description.replace(chr(10), '[br]'))}</Description>")
+    if website:
+        parts.append(f"<Website>{_xml_text(website)}</Website>")
+    parts.append(f"<Category>{cat}{subs}</Category>")
+    parts.append(f'<Image Width="{int(width)}" Height="{int(height)}">'
+                 + "".join(f"<Segment>{m}</Segment>" for m in image_segments) + "</Image>")
+    parts.append("<NZB>" + "".join(f"<Segment>{m}</Segment>" for m in nzb) + "</NZB>")
+    parts.append("</Posting></Spotnet>")
+    return "".join(parts)
+
+
+def _signed_from(poster: str, key: dict, mid: str, header: str, title: str) -> str:
+    """From-header van een spot of intrekbericht: NAAM <SLEUTEL.HANDTEKENING@HEADER.HEADERHANDTEKENING>.
+    De eerste handtekening gaat over het message-id, de tweede over titel + header + afzender."""
+    user_sig = signing.special_b64(signing.sign(key, f"<{mid}>".encode("ascii")))
+    header_sig = signing.special_b64(signing.sign(key, (title + header + poster).encode("latin-1")))
+    return f"{poster} <{signing.special_b64(_modulus(key))}.{user_sig}@{header}.{header_sig}>"
+
+
+def build_spot(title: str, poster: str, tag: str, description: str, website: str, hcat: int, subcats: str,
+               size: int, image: tuple[int, int, list[str]], nzb: list[str], key: dict, newsreader: str,
+               now: float | None = None) -> tuple[str, bytes]:
+    """(message-id, bericht) van een spot in free.pt. title, poster enz. komen uit de clean_-functies."""
+    stamp = int(now if now is not None else time.time())
+    mid = hashcash_messageid()
+    xml = spot_xml(title, poster, tag, description, website, size, stamp, hcat, subcats, image, nzb)
+    header = f"{hcat + 1}{SELF_SIGNED}{subcats}.{int(size)}.10.{stamp}.{_random(4)}.{_random(3)}"
+    headers = [("From", _signed_from(poster, key, mid, header, title)),
+               ("Subject", title + (f" | {tag}" if tag else "")),
+               ("Newsgroups", SPOT_GROUP),
+               ("Message-ID", f"<{mid}>")]
+    headers += [("X-XML", chunk) for chunk in _xml_chunks(xml)]
+    headers += [("X-XML-Signature", signing.special_b64(signing.sign(key, xml.encode("ascii")))),
+                ("X-User-Key", signing.pubkey_xml(key)),
+                ("X-User-Signature", signing.special_b64(signing.sign(key, f"<{mid}>".encode("ascii")))),
+                ("X-Newsreader", newsreader), ("X-No-Archive", "yes"),
+                ("Content-Type", "text/plain; charset=ISO-8859-1"), ("Content-Transfer-Encoding", "8bit"),
+                ("Date", formatdate(stamp, usegmt=True))]
+    lines = []
+    for line in description.split("\n"):
+        lines += textwrap.wrap(line, 900, break_on_hyphens=False) if len(line) > 900 else [line]
+    head = "".join(f"{k}: {v}\r\n" for k, v in headers).encode("latin-1")
+    return mid, head + b"\r\n" + "\r\n".join(lines + [""]).encode("latin-1", "replace")
+
+
+def build_withdrawal(spot_mid: str, title: str, poster: str, hcat: int, subcats: str, key: dict, newsreader: str,
+                     now: float | None = None) -> tuple[str, bytes]:
+    """(message-id, bericht) om een eigen spot in te trekken: "DISPOSE <spot> - <titel>" met sleutelnummer 2,
+    ondertekend met de sleutel van de spot (zie parse_withdrawal)."""
+    stamp = int(now if now is not None else time.time())
+    mid = hashcash_messageid()
+    subject = f"DISPOSE {strip_angle(spot_mid)} - {title}"
+    header = f"{hcat + 1}2{subcats}.999.10.{stamp}.{_random(4)}.{_random(3)}"
+    headers = [("From", _signed_from(poster, key, mid, header, subject.strip(_PHP_WS))),
+               ("Subject", subject), ("Newsgroups", SPOT_GROUP), ("Message-ID", f"<{mid}>"),
+               ("X-User-Key", signing.pubkey_xml(key)),
+               ("X-User-Signature", signing.special_b64(signing.sign(key, f"<{mid}>".encode("ascii")))),
+               ("X-Newsreader", newsreader), ("X-No-Archive", "yes"),
+               ("Content-Type", "text/plain; charset=ISO-8859-1"), ("Content-Transfer-Encoding", "8bit"),
+               ("Date", formatdate(stamp, usegmt=True))]
+    head = "".join(f"{k}: {v}\r\n" for k, v in headers).encode("latin-1")
+    return mid, head + b"\r\nIngetrokken door de plaatser / withdrawn by the poster\r\n"

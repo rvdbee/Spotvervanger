@@ -213,3 +213,40 @@ def test_secrets_not_sent_to_a_changed_server(client):
     en = c.post("/api/settings", json={**c.get("/api/settings").json(), "nntp_host": "x.example"},
                 headers={"Accept-Language": "en"}).json()
     assert "password" in en["notice"].lower()
+
+
+# ---------- SABnzbd: de API-key nooit in een melding (CodeQL, sinds 9.1) ----------
+def test_sab_key_never_in_messages(tmp_path):
+    import httpx
+    from spotapp.sab import Sab, SabError
+
+    key = "geheimeAPIkey1234567890"
+
+    def run(handler) -> str:
+        sab = Sab("http://sab.local:8080", key, transport=httpx.MockTransport(handler))
+        with pytest.raises(SabError) as e:
+            sab.queue()
+        return str(e.value)
+
+    def down(request):
+        raise httpx.ConnectError(f"geen verbinding met {request.url}", request=request)
+
+    for handler, part in ((lambda r: httpx.Response(500, text=f"fout bij {r.url}"), "HTTP 500"),
+                          (lambda r: httpx.Response(404), "HTTP 404"),
+                          (lambda r: httpx.Response(403), "weigert de API-key"),
+                          (lambda r: httpx.Response(200, text=f"<html>{r.url}</html>"), "Onverwacht antwoord"),
+                          (lambda r: httpx.Response(200, json={"status": False, "error": f"key {key} onbekend"}),
+                           "onbekend"),
+                          (down, "niet bereikbaar")):
+        msg = run(handler)
+        assert part in msg and key not in msg, msg
+    # Via de API (wachtrij rechtsboven en Test SABnzbd) dus ook niet
+    from spotapp.db import DB
+    db = DB(tmp_path / "s.db")
+    db.save_settings({"sab_apikey": key, "sab_url": "http://sab.local:8080"})
+    svc = SpotService(db, tmp_path / "c", sab_transport=httpx.MockTransport(down))
+    app = create_app(db_path=str(tmp_path / "s.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    c = TestClient(app, base_url="http://127.0.0.1:8765")
+    for path in ("/api/queue", "/api/test/sab"):
+        out = c.get(path).json()
+        assert out["ok"] is False and "niet bereikbaar" in out["error"] and key not in out["error"]

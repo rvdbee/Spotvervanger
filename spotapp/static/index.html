@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spotvervanger</title>
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=15">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
 </head>
 <body class="i18n-wait">
@@ -70,8 +70,18 @@
     </section>
 
     <section id="view-history" class="hidden">
-      <div class="list-head"><h2>Verstuurd naar SABnzbd</h2></div>
+      <div class="list-head"><h2>Verstuurd naar SABnzbd</h2>
+        <span class="head-tools"><select id="hist-cat" title="Welke geschiedenis wissen"></select>
+        <button type="button" id="hist-clear" class="btn small">Geschiedenis wissen</button></span></div>
+      <p class="hint">Wissen haalt deze geschiedenis uit Spotvervanger, samen met de bewaarde NZB-bestanden. Daarna weet de app niet meer wat je verstuurde: geen vinkje meer, en iets kan opnieuw worden verstuurd. De geschiedenis in SABnzbd zelf wis je in SABnzbd.</p>
       <table class="spots"><tbody id="history"></tbody></table>
+    </section>
+
+    <section id="view-own" class="hidden">
+      <div class="list-head"><h2>Mijn spots</h2>
+        <span class="head-tools"><button type="button" id="own-new" class="btn small primary">Spot plaatsen…</button></span></div>
+      <p class="hint">Spots die je met Spotvervanger hebt geplaatst. Intrekken kan tot 5 dagen na het plaatsen: daarna verbergen andere programma's een spot niet meer.</p>
+      <table class="spots"><tbody id="own-rows"></tbody></table>
     </section>
   </main>
 </div>
@@ -154,7 +164,40 @@
         <label class="chk"><input name="update_beta" type="checkbox"> Ook bètaversies aanbieden (nieuwe functies eerder proberen)</label>
         <button type="button" class="btn small" data-open-update>Versie en updates…</button>
       </fieldset>
+      <fieldset id="win-box" class="hidden"><legend>Windows-integratie</legend>
+        <p class="hint">Een snelkoppeling met het pictogram van Spotvervanger op je bureaublad. Die start start.bat met het venster geminimaliseerd, en blijft werken na bijwerken.</p>
+        <p id="win-state" class="hint"></p>
+        <div class="update-actions"><button type="button" class="btn small" id="win-make">Snelkoppeling op bureaublad maken</button>
+          <button type="button" class="btn small hidden" id="win-remove">Snelkoppeling verwijderen</button></div>
+        <p id="win-local" class="hint hidden">Dit kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1).</p>
+      </fieldset>
       <div class="modal-actions"><button class="btn primary" type="submit">Opslaan</button></div>
+    </form>
+  </div>
+</div>
+
+<div id="post-spot" class="modal hidden">
+  <div class="modal-card">
+    <button class="close" data-close="post-spot">×</button>
+    <h2>Spot plaatsen</h2>
+    <p class="hint post-warn">Een spot is openbaar: iedereen met Spotnet, Spotweb of Spotvervanger kan hem zien. Intrekken kan tot 5 dagen na het plaatsen. Plaats alleen wat je zelf mag delen.</p>
+    <form id="post-form" novalidate>
+      <fieldset><legend>Spot</legend>
+        <div class="row2"><label>Soort <select name="kind"></select></label>
+        <label>Afzender <input name="name" maxlength="22" autocomplete="nickname" placeholder="3 tot 22 tekens, zonder spaties"></label></div>
+        <label>Titel <input name="title" maxlength="300" autocomplete="off"></label>
+        <div class="row2"><label>Tag <input name="tag" maxlength="30" autocomplete="off" placeholder="(niet verplicht)"></label>
+        <label>Website <input name="website" maxlength="450" autocomplete="off" placeholder="https://… (niet verplicht)"></label></div>
+        <div id="post-subs" class="post-subs"></div>
+        <label>Beschrijving <textarea name="description" rows="8" maxlength="9000"></textarea></label>
+        <p class="hint" id="post-left"></p>
+      </fieldset>
+      <fieldset><legend>Bestanden</legend>
+        <label>Afbeelding (JPG, PNG of GIF, hooguit 1 MB) <input name="image" type="file" accept="image/jpeg,image/png,image/gif"></label>
+        <label>NZB-bestand <input name="nzb" type="file" accept=".nzb"></label>
+      </fieldset>
+      <p class="err-text hidden" id="post-err"></p>
+      <div class="modal-actions"><button class="btn primary" type="submit" id="post-submit">Spot plaatsen</button></div>
     </form>
   </div>
 </div>
@@ -167,7 +210,14 @@
   </div>
 </div>
 
+<div id="notice" class="modal center hidden">
+  <div class="modal-card narrow">
+    <button class="close" data-close-notice title="Sluiten">×</button>
+    <div id="notice-body"></div>
+  </div>
+</div>
+
 <div id="toasts" class="toasts"></div>
-<script src="/static/app.js?v=14"></script>
+<script src="/static/app.js?v=15"></script>
 </body>
 </html>

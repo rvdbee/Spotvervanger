@@ -8,13 +8,14 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [x] Automatisch terugvallen op de vorige versie als een update niet start
 - [x] Stabiele en bèta-updatekanalen
 
-## Versie 9.1 – In ontwikkeling
-- [ ] Optionele bureaubladsnelkoppeling met icoon (Instellingen > Windows-integratie)
-- [ ] Meldingen bij belangrijke beveiligingsupdates: het ondertekende updatemanifest kan aangeven dat een update een beveiligingsupdate is voor alles ouder dan een bepaalde versie. Wie een oudere versie heeft, krijgt bij het opstarten een melding midden in beeld met *Nu bijwerken* en *Later herinneren* (na 24 uur opnieuw), en een link naar de release op GitHub met uitleg en eventuele CVE's. Er wordt nooit iets gedwongen geïnstalleerd. De melding blijft ook staan als er daarna een gewone release uitkomt. Deze melding komt alleen bij stabiele releases, nooit voor bèta's (ook niet met het bètakanaal aan); bèta's zie je alleen in de gewone updatemelding rechtsboven. Alleen voor echte risico's.
-- [ ] Melding bij grote updates (zoals 10.0): het manifest kan een update als grote update markeren. Je krijgt dan één keer een rustige melding *Wat is er nieuw* met *Bekijk wat er nieuw is* en *Nu bijwerken*; daarna alleen de gewone updatemelding rechtsboven.
-- [ ] Spots plaatsen vanuit de app: een eigen spot maken en plaatsen via je eigen Usenet-server, zoals dat nu al kan met reacties.
-- [ ] Eigen spots weer intrekken: een spot die je zelf hebt geplaatst verwijderen. De app plaatst dan een ondertekend intrekbericht met dezelfde sleutel als de spot. Spotvervanger herkent zulke ingetrokken spots al sinds 9.0b3; volgens de Spotnet-regels kan dit tot 5 dagen na het plaatsen.
-- [ ] Downloadgeschiedenis opschonen: een knop die de lijst wist van spots die je naar SABnzbd hebt verstuurd, alles in één keer of per categorie (bijvoorbeeld alleen series), voor je privacy. Gevolg: de app ziet daarna niet meer wat je al hebt gedownload, dus je kunt iets dubbel downloaden. De geschiedenis in SABnzbd zelf blijft apart bestaan en wis je in SABnzbd.
+## Versie 9.1 – In bèta (9.1b1)
+- [x] Optionele bureaubladsnelkoppeling met icoon (Instellingen > Windows-integratie)
+- [x] Meldingen bij belangrijke beveiligingsupdates: het ondertekende updatemanifest kan aangeven dat een update een beveiligingsupdate is voor alles ouder dan een bepaalde versie. Wie een oudere versie heeft, krijgt bij het opstarten een melding midden in beeld met *Nu bijwerken* en *Later herinneren* (na 24 uur opnieuw), en een link naar de release op GitHub met uitleg en eventuele CVE's. Er wordt nooit iets gedwongen geïnstalleerd. De melding blijft ook staan als er daarna een gewone release uitkomt. Deze melding komt alleen bij stabiele releases, nooit voor bèta's (ook niet met het bètakanaal aan); bèta's zie je alleen in de gewone updatemelding rechtsboven. Alleen voor echte risico's.
+- [x] Melding bij grote updates (zoals 10.0): het manifest kan een update als grote update markeren. Je krijgt dan één keer een rustige melding *Wat is er nieuw* met *Bekijk wat er nieuw is* en *Nu bijwerken*; daarna alleen de gewone updatemelding rechtsboven.
+- [x] Spots plaatsen vanuit de app: een eigen spot maken en plaatsen via je eigen Usenet-server, zoals dat nu al kan met reacties.
+- [x] Eigen spots weer intrekken: een spot die je zelf hebt geplaatst verwijderen. De app plaatst dan een ondertekend intrekbericht met dezelfde sleutel als de spot. Spotvervanger herkent zulke ingetrokken spots al sinds 9.0b3; volgens de Spotnet-regels kan dit tot 5 dagen na het plaatsen.
+- [x] Downloadgeschiedenis opschonen: een knop die de lijst wist van spots die je naar SABnzbd hebt verstuurd, alles in één keer of per categorie (bijvoorbeeld alleen series), voor je privacy. Gevolg: de app ziet daarna niet meer wat je al hebt gedownload, dus je kunt iets dubbel downloaden. De geschiedenis in SABnzbd zelf blijft apart bestaan en wis je in SABnzbd.
+- [x] Beveiligingsverbeteringen uit de CodeQL-scan (onder meer: de SABnzbd API-key komt nooit meer in een foutmelding).
 - Beide meldingen gelden alleen voor stabiele releases en werken vanaf 9.1; versie 9.0 kent deze nieuwe velden in het manifest nog niet.
 
 ## Versie 9.2 – Gepland
@@ -92,13 +93,14 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [x] Automatic fallback to the previous version if an update fails to start
 - [x] Stable and beta update channels
 
-### Version 9.1 – In development
-- [ ] Optional desktop shortcut with icon (Settings > Windows integration)
-- [ ] Notices for important security updates: the signed update manifest can mark an update as a security update for everything older than a given version. Users on an older version get a notice in the middle of the screen at startup with *Update now* and *Remind me later* (again after 24 hours), plus a link to the GitHub release with an explanation and any CVEs. Nothing is ever installed by force. The notice stays even if a regular release comes out afterwards. This notice is only for stable releases, never for betas (not even with the beta channel turned on); betas only show up in the regular update notice in the top right. Only for real risks.
-- [ ] Notice for major updates (such as 10.0): the manifest can mark an update as a major update. You then get a calm one-time *What's new* notice with *See what's new* and *Update now*; after that only the regular update notice in the top right.
-- [ ] Posting spots from the app: create and post your own spot through your own Usenet server, just like you can already post comments.
-- [ ] Withdrawing your own spots: remove a spot you posted yourself. The app then posts a signed withdrawal message with the same key as the spot. Spotvervanger has recognised such withdrawn spots since 9.0b3; under the Spotnet rules this is possible up to 5 days after posting.
-- [ ] Clearing the download history: a button that clears the list of spots you sent to SABnzbd, all at once or per category (for example only series), for your privacy. As a result the app no longer knows what you already downloaded, so you may download something twice. The history in SABnzbd itself is separate and is cleared in SABnzbd.
+### Version 9.1 – In beta (9.1b1)
+- [x] Optional desktop shortcut with icon (Settings > Windows integration)
+- [x] Notices for important security updates: the signed update manifest can mark an update as a security update for everything older than a given version. Users on an older version get a notice in the middle of the screen at startup with *Update now* and *Remind me later* (again after 24 hours), plus a link to the GitHub release with an explanation and any CVEs. Nothing is ever installed by force. The notice stays even if a regular release comes out afterwards. This notice is only for stable releases, never for betas (not even with the beta channel turned on); betas only show up in the regular update notice in the top right. Only for real risks.
+- [x] Notice for major updates (such as 10.0): the manifest can mark an update as a major update. You then get a calm one-time *What's new* notice with *See what's new* and *Update now*; after that only the regular update notice in the top right.
+- [x] Posting spots from the app: create and post your own spot through your own Usenet server, just like you can already post comments.
+- [x] Withdrawing your own spots: remove a spot you posted yourself. The app then posts a signed withdrawal message with the same key as the spot. Spotvervanger has recognised such withdrawn spots since 9.0b3; under the Spotnet rules this is possible up to 5 days after posting.
+- [x] Clearing the download history: a button that clears the list of spots you sent to SABnzbd, all at once or per category (for example only series), for your privacy. As a result the app no longer knows what you already downloaded, so you may download something twice. The history in SABnzbd itself is separate and is cleared in SABnzbd.
+- [x] Security improvements from the CodeQL scan (among others: the SABnzbd API key never ends up in an error message).
 - Both notices are only for stable releases and work from 9.1 onwards; version 9.0 does not know these new manifest fields yet.
 
 ### Version 9.2 – Planned

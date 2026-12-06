@@ -688,21 +688,216 @@ $("#show-detail").addEventListener("click", (e) => {
 });
 
 // ---------- Geschiedenis ----------
+const catLabel = (k) => (k ? t(state.status?.labels?.[k] || k) : "");
 async function loadHistory() {
   const data = await api("/api/history");
-  $("#history").innerHTML = data.items.map((h) => `<tr><td>${esc(h.title)}</td><td class="c-age">${fmtAge(h.sent_at)}</td></tr>`).join("")
+  $("#history").innerHTML = data.items.map((h) => `<tr><td>${esc(h.title)}</td><td class="c-genre">${esc(catLabel(h.category))}</td>`
+    + `<td class="c-age">${fmtAge(h.sent_at)}</td></tr>`).join("")
     || `<tr><td class="empty">${esc(t("Nog niets verstuurd."))}</td></tr>`;
+  renderHistoryTools(data.counts || {});
 }
+// Geschiedenis wissen: alles of één categorie (bijvoorbeeld alleen series)
+function renderHistoryTools(counts) {
+  const sel = $("#hist-cat"), keep = sel.value;
+  const total = Object.values(counts).reduce((a, n) => a + n, 0);
+  sel.innerHTML = `<option value="">${esc(t("Alles ({n})", { n: fmtNum(total) }))}</option>`
+    + Object.keys(state.status?.labels || {}).filter((k) => counts[k])
+      .map((k) => `<option value="${esc(k)}">${esc(catLabel(k))} (${fmtNum(counts[k])})</option>`).join("");
+  sel.value = [...sel.options].some((o) => o.value === keep) ? keep : "";
+  $("#hist-clear").disabled = !total;
+}
+const clearLabel = () => t("Geschiedenis wissen");
+function unsure(b, label) {
+  delete b.dataset.sure;
+  b.classList.remove("danger");
+  b.textContent = label;
+}
+$("#hist-cat").onchange = () => unsure($("#hist-clear"), clearLabel());
+$("#hist-clear").onclick = async (e) => {
+  const b = e.currentTarget;
+  if (!b.dataset.sure) {  // eerst bevestigen
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) unsure(b, clearLabel()); }, 5000);
+    return;
+  }
+  unsure(b, t("Bezig met wissen…"));
+  b.disabled = true;
+  try {
+    const r = await api("/api/history/clear", { method: "POST", body: { category: $("#hist-cat").value } });
+    toast(esc(t(r.deleted === 1 ? "{n} verstuurde spot gewist" : "{n} verstuurde spots gewist", { n: fmtNum(r.deleted) })), "ok");
+  } catch (err) { toastError(err); }
+  b.textContent = clearLabel();
+  loadHistory().catch(toastError);
+};
+
+// ---------- Eigen spots: plaatsen en intrekken (zie SpotService.post_spot) ----------
+const own = { data: null, chosen: {}, busy: false };
+async function loadOwn() {
+  own.data = await api("/api/own-spots");
+  renderOwn();
+}
+function ownStatus(s) {
+  if (s.withdrawn_at) return t("Ingetrokken {when}", { when: fmtAge(s.withdrawn_at) });
+  if (s.can_withdraw) return t("In te trekken tot {when}", { when: fmtFull(s.withdraw_until) });
+  return t("Niet meer in te trekken");
+}
+const withdrawLabel = () => t("Intrekken");
+function renderOwn() {
+  const items = own.data?.items || [];
+  $("#own-rows").innerHTML = items.map((s) => `<tr data-mid="${esc(s.messageid)}">
+      <td>${s.known && !s.withdrawn_at ? `<a href="#" data-own-open="${esc(s.messageid)}">${esc(s.title)}</a>` : esc(s.title)}
+        ${s.demo ? `<span class="badge">${esc(t("Demo"))}</span>` : ""}
+        <div class="muted">${esc(s.poster)} · ${esc(ownStatus(s))}</div></td>
+      <td class="c-genre">${esc(catLabel(s.category))}</td>
+      <td class="c-size">${esc(fmtSize(s.size))}</td>
+      <td class="c-age">${fmtAge(s.posted_at)}</td>
+      <td class="c-act">${s.can_withdraw ? `<button type="button" class="btn small" data-withdraw="${esc(s.messageid)}">${esc(withdrawLabel())}</button>` : ""}</td>
+    </tr>`).join("")
+    || `<tr><td class="empty">${esc(t("Je hebt nog geen spots geplaatst met Spotvervanger."))}</td></tr>`;
+}
+$("#own-rows").addEventListener("click", async (e) => {
+  const open = e.target.closest("[data-own-open]");
+  if (open) { e.preventDefault(); return openDetail(open.dataset.ownOpen); }
+  const b = e.target.closest("[data-withdraw]");
+  if (!b) return;
+  if (!b.dataset.sure) {  // eerst bevestigen: intrekken kan niet ongedaan worden gemaakt
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) unsure(b, withdrawLabel()); }, 5000);
+    return;
+  }
+  unsure(b, t("Intrekken…"));
+  b.disabled = true;
+  try {
+    const r = await api("/api/own-spots/withdraw", { method: "POST", body: { messageid: b.dataset.withdraw } });
+    own.data.items = r.items;
+    toast(esc(r.demo ? t("Demo: de spot is niet echt ingetrokken") : t("Je spot is ingetrokken")), "ok");
+    loadStatus();
+  } catch (err) { toastError(err); }
+  renderOwn();
+});
+
+// Het formulier: soort, afzender, titel, tag, website, de keuzes (formaat, bron, taal, genre) en twee bestanden
+const kindInfo = () => (own.data?.kinds || []).find((k) => k.kind === $("#post-form").elements.kind.value);
+function renderSubs() {
+  const k = kindInfo();
+  $("#post-subs").innerHTML = (k ? k.fields : []).map((f) => `<label>${esc(f.label)}${f.required ? "" : ` <span class="muted">${esc(t("(niet verplicht)"))}</span>`}
+      <select data-sub="${esc(f.letter)}">${f.required ? "" : `<option value="">–</option>`}
+        ${f.required ? `<option value="" disabled selected>${esc(t("Kies…"))}</option>` : ""}
+        ${f.options.map((o) => `<option value="${o.value}">${esc(o.label)}</option>`).join("")}</select></label>`).join("");
+  for (const sel of $$("[data-sub]", $("#post-subs"))) {  // keuzes van een andere soort onthouden, als ze ook hier bestaan
+    const v = own.chosen[sel.dataset.sub];
+    if (v !== undefined && [...sel.options].some((o) => o.value === String(v) && !o.disabled)) sel.value = String(v);
+  }
+}
+const postLabel = () => t("Spot plaatsen");
+function postLeft() {
+  const n = 9000 - $("#post-form").elements.description.value.length;
+  $("#post-left").textContent = n >= 0 ? t("Nog {n} tekens", { n: fmtNum(n) }) : t("{n} tekens te veel", { n: fmtNum(-n) });
+}
+async function openPostSpot() {
+  try { if (!own.data) await loadOwn(); } catch (err) { return toastError(err); }
+  const f = $("#post-form");
+  if (!f.elements.kind.options.length) {
+    for (const k of own.data.kinds) f.elements.kind.add(new Option(k.label, k.kind));
+    f.elements.name.value = own.data.name || "";
+    renderSubs();
+    postLeft();
+  }
+  $("#post-err").classList.add("hidden");
+  $("#post-spot").classList.remove("hidden");
+  (f.elements.name.value ? f.elements.title : f.elements.name).focus();
+}
+$("#own-new").onclick = () => openPostSpot();
+$("#post-form").elements.kind.onchange = () => renderSubs();
+$("#post-subs").addEventListener("change", (e) => {
+  if (e.target.dataset.sub) own.chosen[e.target.dataset.sub] = e.target.value;
+});
+$("#post-form").elements.description.addEventListener("input", postLeft);
+$("#post-form").addEventListener("input", () => unsure($("#post-submit"), postLabel()));
+
+function readBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ""));
+    r.onerror = () => reject(new Error(t("Het bestand kon niet worden gelezen")));
+    r.readAsDataURL(file);
+  });
+}
+function postProblem(f) {  // de belangrijkste controles alvast hier; de server controleert alles
+  const v = (n) => f.elements[n].value.trim();
+  if (!/^\S{3,22}$/.test(v("name").replace(/\s+/g, ""))) return [f.elements.name, t("Gebruik als afzender 3 tot 22 letters zonder accenten, cijfers en eenvoudige leestekens, zonder spaties")];
+  if (v("title").length < 5) return [f.elements.title, t("De titel moet 5 tot 300 tekens lang zijn")];
+  for (const sel of $$("[data-sub]", $("#post-subs"))) {
+    const field = kindInfo()?.fields.find((x) => x.letter === sel.dataset.sub);
+    if (field?.required && !sel.value) return [sel, t("Kies een waarde bij {veld}", { veld: field.label })];
+  }
+  if (v("description").length < 30) return [f.elements.description, t("De beschrijving is te kort: minstens 30 tekens")];
+  const img = f.elements.image.files[0], nzb = f.elements.nzb.files[0];
+  if (!img) return [f.elements.image, t("Kies een afbeelding")];
+  if (img.size > 1024 * 1024) return [f.elements.image, t("De afbeelding is groter dan 1 MB")];
+  if (!nzb) return [f.elements.nzb, t("Kies een NZB-bestand")];
+  if (nzb.size > 32 * 1024 * 1024) return [f.elements.nzb, t("Het NZB-bestand is te groot")];
+  return null;
+}
+$("#post-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget, b = $("#post-submit"), err = $("#post-err");
+  if (own.busy) return;
+  err.classList.add("hidden");
+  const problem = postProblem(f);
+  if (problem) {
+    problem[0].focus();
+    err.textContent = problem[1];
+    return err.classList.remove("hidden");
+  }
+  if (!b.dataset.sure) {  // eerst bevestigen: een spot is openbaar
+    b.dataset.sure = "1";
+    b.textContent = own.data?.demo ? t("Klik nogmaals (demo: er wordt niets geplaatst)") : t("Klik nogmaals om openbaar te plaatsen");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) unsure(b, postLabel()); }, 8000);
+    return;
+  }
+  unsure(b, t("Plaatsen… (dit kan even duren)"));
+  b.disabled = own.busy = true;
+  let r = null;
+  try {
+    const sub = {};
+    for (const sel of $$("[data-sub]", $("#post-subs"))) if (sel.value) sub[sel.dataset.sub] = sel.value;
+    const body = { kind: f.elements.kind.value, name: f.elements.name.value, title: f.elements.title.value,
+      tag: f.elements.tag.value, website: f.elements.website.value, description: f.elements.description.value, sub,
+      image: await readBase64(f.elements.image.files[0]), nzb: await readBase64(f.elements.nzb.files[0]) };
+    r = await api("/api/own-spots", { method: "POST", body });
+  } catch (x) {
+    err.textContent = x.message;
+    err.classList.remove("hidden");
+    if (/Mijn spots|Vernieuwen/.test(x.message)) loadOwn().catch(() => {});
+  }
+  b.disabled = own.busy = false;
+  b.textContent = postLabel();
+  if (!r) return;
+  toast(esc(r.demo ? t("Demo: je spot is niet echt geplaatst") : t("Je spot is geplaatst. Na Vernieuwen staat hij ook in de lijst.")), "ok", 8000);
+  own.data.items = r.items;
+  for (const n of ["title", "tag", "website", "description", "image", "nzb"]) f.elements[n].value = "";
+  postLeft();
+  $("#post-spot").classList.add("hidden");
+  if (state.view !== "own") setView("own");
+  renderOwn();
+});
 
 // ---------- Navigatie ----------
 function setView(v) {
   state.view = v;
-  for (const id of ["list", "series", "history"]) $("#view-" + id).classList.toggle("hidden", id !== v);
+  for (const id of ["list", "series", "history", "own"]) $("#view-" + id).classList.toggle("hidden", id !== v);
   renderCats();
 }
 function refreshCurrent() {
   if (state.view === "list") loadList().catch(toastError);
   else if (state.view === "series") { loadShows().catch(() => {}); if (state.show) openShow(state.show.namekey); }
+  else if (state.view === "own") loadOwn().catch(toastError);
   else loadHistory();
   loadStatus();
 }
@@ -721,7 +916,8 @@ function renderCats() {
   const nc = st.new_counts || {};
   $("#cats").innerHTML = item("", t("Alles"), sum(st.counts), sum(nc))
     + Object.entries(st.labels).filter(([k]) => !hiddenCat(k)).map(([k, l]) => item(k, t(l), st.counts[k], nc[k])).join("")
-    + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history");
+    + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history")
+    + item("", t("Mijn spots"), "", 0, "own");
 }
 $("#cats").addEventListener("click", (e) => {
   const a = e.target.closest("a");
@@ -761,7 +957,10 @@ $("#q").addEventListener("keydown", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
-  if (e.key === "Escape") for (const id of ["#drawer", "#settings", "#update"]) $(id).classList.add("hidden");
+  if (e.key === "Escape") {
+    for (const id of ["#drawer", "#settings", "#update", "#post-spot"]) $(id).classList.add("hidden");
+    closeNotice();
+  }
 });
 document.addEventListener("click", (e) => {
   if (e.target.dataset.close) $("#" + e.target.dataset.close).classList.add("hidden");
@@ -862,7 +1061,34 @@ async function openSettings() {
   $("#purge-res").textContent = "";
   $("#block-name").value = "";
   loadBlocked();
+  loadWindows();
   $("#settings").classList.remove("hidden");
+}
+
+// ---------- Windows-integratie: snelkoppeling op het bureaublad (alleen onder Windows) ----------
+async function loadWindows(info) {
+  try { info = info || await api("/api/windows"); } catch { info = { available: false }; }
+  $("#win-box").classList.toggle("hidden", !info.available);
+  if (!info.available) return;
+  const st = info.shortcut;
+  $("#win-state").textContent = info.error || (st === "ours" ? t("De snelkoppeling staat op je bureaublad.")
+    : st === "foreign" ? t("Er staat al een andere snelkoppeling met de naam Spotvervanger op je bureaublad.")
+      : t("Er staat nog geen snelkoppeling op je bureaublad."));
+  $("#win-make").textContent = st === "ours" ? t("Snelkoppeling opnieuw maken") : t("Snelkoppeling op bureaublad maken");
+  $("#win-make").disabled = !info.local || st === "foreign";
+  $("#win-remove").classList.toggle("hidden", st !== "ours");
+  $("#win-remove").disabled = !info.local;
+  $("#win-local").classList.toggle("hidden", !!info.local);
+}
+for (const [id, method] of [["#win-make", "POST"], ["#win-remove", "DELETE"]]) {
+  $(id).onclick = async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      const info = await api("/api/windows/shortcut", { method });
+      toast(esc(method === "POST" ? t("De snelkoppeling staat op je bureaublad.") : t("Snelkoppeling verwijderd")), "ok");
+      loadWindows(info);
+    } catch (err) { toastError(err); loadWindows(); }
+  };
 }
 $("#btn-settings").onclick = openSettings;
 // "Helemaal verbergen" omvat "niet onder Alles"
@@ -956,7 +1182,51 @@ function renderVersionButton(u) {
   const b = $("#btn-version"), fresh = u.available && u.available !== later();
   b.textContent = u.phase ? phaseText(u) : fresh ? t("Nieuwe versie {v}", { v: u.available }) : "v" + u.version;
   b.classList.toggle("new", !!(u.phase || fresh));
+  if (u.notice && !u.phase) showNotice(u.notice);
 }
+
+// Pop-up bij een belangrijke beveiligingsupdate of een grote nieuwe versie (alleen stabiele versies, nooit een
+// bèta; zie update.py). Per pagina één keer; 'Later herinneren' (24 uur) en 'gezien' onthoudt de app zelf.
+const noticeShown = new Set();
+async function showNotice(n) {
+  const key = n.kind + " " + n.target;
+  if (noticeShown.has(key)) return;
+  noticeShown.add(key);
+  let info = null;
+  try { info = await api("/api/update"); } catch { /* dan zonder knop om bij te werken */ }
+  const sec = n.kind === "security", url = safeUrl(n.url), out = [];
+  out.push(`<h2>${esc(sec ? t("Belangrijke beveiligingsupdate") : t("Nieuwe versie: Spotvervanger {v}", { v: n.target }))}</h2>`);
+  out.push(`<p>${esc(sec ? t("Versie {v} lost een beveiligingsprobleem op. Werk Spotvervanger zo snel mogelijk bij.", { v: n.target })
+    : t("Er is een grote nieuwe versie van Spotvervanger, met veel nieuwe functies."))}</p>`);
+  const btns = [];
+  if (info && info.can_install && info.latest && !info.phase) btns.push(`<button type="button" class="btn primary" data-notice-install>${esc(t("Nu bijwerken"))}</button>`);
+  if (url) btns.push(`<a class="btn" href="${esc(url)}" target="_blank" rel="noopener" data-notice-link>${esc(sec ? t("Wat is er opgelost?") : t("Bekijk wat er nieuw is"))}</a>`);
+  btns.push(`<button type="button" class="btn ghost" data-notice-later>${esc(sec ? t("Later herinneren") : t("Sluiten"))}</button>`);
+  out.push(`<div class="update-actions">${btns.join("")}</div>`);
+  if (info && !info.can_install && info.reason) out.push(`<p class="hint">${esc(info.reason)}</p>`);
+  $("#notice-body").innerHTML = out.join("");
+  $("#notice").dataset.kind = n.kind;
+  $("#notice").classList.remove("hidden");
+}
+function closeNotice() {
+  const box = $("#notice");
+  if (box.classList.contains("hidden")) return;
+  box.classList.add("hidden");
+  api("/api/update/notice", { method: "POST", body: { kind: box.dataset.kind } }).catch(() => {});
+}
+$("#notice").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-notice-later], [data-close-notice]")) return closeNotice();
+  if (e.target.closest("[data-notice-link]")) {  // grote versie: gezien; beveiliging: de pop-up blijft staan
+    if ($("#notice").dataset.kind === "major") closeNotice();
+    return;
+  }
+  if (e.target.closest("[data-notice-install]")) {
+    closeNotice();
+    await openUpdate();
+    const b = $("#update-body [data-update-install]");
+    if (b) runUpdate("/api/update/install", b);
+  }
+});
 async function openUpdate(check = false) {
   $("#update").classList.remove("hidden");
   const body = $("#update-body");

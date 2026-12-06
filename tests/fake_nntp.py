@@ -17,6 +17,7 @@ class FakeNNTPServer:
         self.posted: list[list[bytes]] = []  # geplaatste berichten, regel voor regel (zonder dot-stuffing)
         self.post_reply: bytes | None = None  # antwoord op POST, bijv. b"440 posting not allowed"
         self.body_lines: dict[str, list[bytes]] = {}  # tekst van geplaatste berichten
+        self.raw_heads: set[str] = set()  # geplaatste berichten: koppen byte voor byte terug (zoals een echte server)
         self.connections = 0
         self._handlers: list = []
         outer = self
@@ -98,7 +99,8 @@ class FakeNNTPServer:
                             continue
                         data = outer.bodies.get(mid, b"")
                         body = outer.body_lines.get(mid) or [data[i:i + 900] for i in range(0, len(data), 900)]
-                        head = [l.encode() for l in outer.heads.get(mid, [])]
+                        head = [l.encode("latin-1" if mid in outer.raw_heads else "utf-8")
+                                for l in outer.heads.get(mid, [])]
                         if verb == "HEAD":
                             self.send(b"221 head")
                             self.multi(head)
@@ -149,13 +151,14 @@ class FakeNNTPServer:
         if not mid or mid in self.heads:
             return b"441 435 duplicate article"
         self.heads[mid], self.body_lines[mid] = head, lines[split + 1:]
+        self.raw_heads.add(mid)
         self.bodies[mid] = b"\r\n".join(lines[split + 1:])
         for name in hd.get("newsgroups", "").split(","):
             ov = self.groups.get(name.strip())
             if ov is not None:
                 ov.append({"num": max([o["num"] for o in ov] or [0]) + 1, "subject": hd.get("subject", ""),
                            "from": hd.get("from", ""), "date": hd.get("date", ""), "mid": mid,
-                           "refs": hd.get("references", "")})
+                           "refs": hd.get("references", ""), "latin1": True})
         return b"240 article posted ok"
 
     def drop_connections(self):

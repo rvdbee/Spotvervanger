@@ -72,6 +72,10 @@ def _wildmat(mid: str) -> str:
     return "*" + re.sub(r"[*?\[\]\\\s]", "?", mid) + "*"
 
 
+class MaybePosted(NNTPError):
+    """Het laatste bericht is verstuurd, maar de server gaf geen antwoord: misschien is het toch geplaatst."""
+
+
 class NNTPPool:
     """Een paar open verbindingen met de Usenet-server, zodat het openen van een spot niet
     telkens opnieuw hoeft te verbinden en in te loggen."""
@@ -189,7 +193,9 @@ class SpotService:
         self._full_cache: OrderedDict[str, spotnet.SpotFull] = OrderedDict()
         self._full_lock = threading.Lock()
         self._key_lock = threading.Lock()
+        self._post_lock = threading.Lock()   # één spot of intrekking tegelijk: nooit dubbel plaatsen
         self.image_dir = self.cache_dir.parent / "image-cache"
+        self.demo = False                    # demo: eigen spots en intrekkingen gaan niet naar de server
 
     # --- verbindingen ---
     def nntp(self, host: str | None = None) -> NNTP:
@@ -773,6 +779,118 @@ class SpotService:
         nzb = spotnet.unspecial_zip(data)
         path.write_bytes(nzb)
         return nzb
+
+    def clear_history(self, category: str | None = None) -> int:
+        """Geschiedenis van verstuurde spots wissen (alles of één categorie), en de bewaarde NZB-bestanden:
+        die verraden ook wat er verstuurd is. Ze worden gewoon opnieuw opgehaald als dat nodig is."""
+        n = self.db.clear_history(category)
+        for p in self.cache_dir.glob("*.nzb"):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        return n
+
+    # --- eigen spots plaatsen en intrekken (sinds 9.1, zie spotnet.build_spot) ---
+    WITHDRAW_MARGIN = 3600  # intrekken tot een uur voor het einde van de termijn: klokken lopen niet gelijk
+
+    def own_spots(self) -> list[dict]:
+        """De spots die met deze app geplaatst zijn, nieuwste eerst, met of ze nog in te trekken zijn."""
+        rows = self.db.own_spots()
+        known = self.db.spots_by_messageid([r["messageid"] for r in rows])
+        now = int(time.time())
+        out = []
+        for r in rows:
+            until = r["posted_at"] + spotnet.WITHDRAW_DAYS * 86400 - self.WITHDRAW_MARGIN
+            out.append({**r, "demo": bool(r["demo"]), "withdraw_until": until,
+                        "can_withdraw": not r["withdrawn_at"] and now < until, "known": r["messageid"] in known})
+        return out
+
+    def _post_articles(self, articles: list[bytes], what: str) -> None:
+        """Plaatst berichten na elkaar over één eigen verbinding, zonder automatisch opnieuw proberen (zoals bij
+        reacties: zo komt er nooit iets dubbel). what: "spot" of "intrekking", voor de foutmelding."""
+        done = 0
+        try:
+            with self.nntp(post_host(self.db.settings())) as c:
+                for article in articles:
+                    c.post(article)
+                    done += 1
+        except NNTPError as e:
+            if e.code == 440:  # deze server laat niet plaatsen
+                raise NNTPError(440, N_("De server staat plaatsen niet toe. Vul bij Instellingen onder Reacties "
+                                        "de server voor plaatsen in") + ": " + e.msg) from e
+            if e.code == 0 and done == len(articles) - 1:  # het laatste bericht is verstuurd, maar kwam het aan?
+                raise MaybePosted(0, N_("Geen antwoord van de server na het versturen van de spot. Kijk na Vernieuwen "
+                                        "of hij in de lijst staat") if what == "spot" else
+                                  N_("Geen antwoord van de server na het versturen. Probeer het nog eens: een "
+                                     "tweede intrekbericht kan geen kwaad")) from e
+            raise
+
+    def post_spot(self, kind: str, title: str, tag: str, description: str, website: str, name: str,
+                  sub: dict, image: bytes, nzb: bytes) -> dict:
+        """Plaatst een eigen spot (openbaar): eerst de afbeelding en de NZB in alt.binaries.ftd, dan de spot in
+        free.pt, ondertekend met de eigen sleutel van de app (dezelfde als voor reacties). In de demo gaat er
+        niets naar de server. Geeft het message-id en de lijst met eigen spots."""
+        poster = spotnet.clean_poster(name)
+        title = spotnet.clean_title(title)
+        tag, website = spotnet.clean_tag(tag), spotnet.clean_website(website)
+        description = spotnet.clean_description(description)
+        hcat, subcats = spotnet.subcat_code(kind, sub or {})
+        image, width, height = spotnet.check_image(image)
+        size = spotnet.nzb_size(nzb)
+        if not self._post_lock.acquire(blocking=False):
+            raise ValueError(N_("Er wordt al een spot geplaatst of ingetrokken; wacht tot dat klaar is"))
+        try:
+            key, now = self.comment_key(), int(time.time())
+            images = spotnet.binary_articles(image, poster, key, NEWSREADER, now)
+            nzbs = spotnet.binary_articles(nzb, poster, key, NEWSREADER, now, compress=True)
+            mid, article = spotnet.build_spot(title, poster, tag, description, website, hcat, subcats, size,
+                                              (width, height, [m for m, _ in images]), [m for m, _ in nzbs],
+                                              key, NEWSREADER, now)
+            category = spotnet.categorize(hcat, spotnet.parse_subcats(subcats))
+            try:
+                if not self.demo:
+                    self._post_articles([a for _, a in images + nzbs] + [article], "spot")
+                    log.info("Spot geplaatst: %s (%d berichten met afbeelding en NZB)", mid, len(images) + len(nzbs))
+            except MaybePosted:  # misschien toch geplaatst: bewaren, zodat je hem kunt intrekken
+                self.db.add_own_spot(mid, title, poster, hcat, subcats, category, size, now)
+                raise
+            self.db.add_own_spot(mid, title, poster, hcat, subcats, category, size, now, demo=self.demo)
+        finally:
+            self._post_lock.release()
+        try:
+            self.db.save_settings({"spot_name": poster})
+        except sqlite3.OperationalError:
+            pass
+        return {"messageid": mid, "title": title, "demo": self.demo, "items": self.own_spots()}
+
+    def withdraw_spot(self, messageid: str) -> dict:
+        """Trekt een eigen spot in: een DISPOSE-bericht in free.pt, ondertekend met dezelfde sleutel, tot 5 dagen
+        na het plaatsen (later voeren andere programma's het niet meer uit). Hier meteen verborgen."""
+        mid = strip_angle(messageid)
+        own = self.db.own_spot(mid)
+        if not own:
+            raise LookupError(N_("Alleen spots die je met Spotvervanger hebt geplaatst, kun je intrekken"))
+        if own["withdrawn_at"]:
+            raise ValueError(N_("Deze spot is al ingetrokken"))
+        now = int(time.time())
+        if now >= own["posted_at"] + spotnet.WITHDRAW_DAYS * 86400 - self.WITHDRAW_MARGIN:
+            raise ValueError(N_("Intrekken kan tot 5 dagen na het plaatsen; die termijn is voorbij"))
+        if not self._post_lock.acquire(blocking=False):
+            raise ValueError(N_("Er wordt al een spot geplaatst of ingetrokken; wacht tot dat klaar is"))
+        try:
+            key = self.comment_key()
+            wmid, article = spotnet.build_withdrawal(mid, own["title"], own["poster"], own["hcat"], own["subcats"],
+                                                     key, NEWSREADER, now)
+            if not own["demo"]:
+                self._post_articles([article], "intrekking")
+                log.info("Spot ingetrokken: %s (%s)", mid, wmid)
+        finally:
+            self._post_lock.release()
+        self.db.add_withdrawals([Withdrawal(target=mid, messageid=wmid, stamp=now, spotter=spotnet.key_spotter(key))])
+        self.db.hide_withdrawn([mid])
+        self.db.mark_own_withdrawn(mid, wmid, now)
+        return {"withdrawn": wmid, "demo": bool(own["demo"]), "items": self.own_spots()}
 
     def send(self, messageids: list[str]) -> dict:
         """Stuurt spots naar SABnzbd. Geeft per spot het resultaat terug."""

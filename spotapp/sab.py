@@ -25,20 +25,27 @@ class Sab:
         try:
             r = self.client.get(self.url, params=params)
         except httpx.HTTPError as e:
-            raise SabError(N_("SABnzbd niet bereikbaar op {url}").replace("{url}", self.url) + f": {e}") from e
+            raise self._unreachable(e) from None
         return self._check(r)
 
-    @staticmethod
-    def _check(r: httpx.Response) -> dict:
+    def _mask(self, text: str) -> str:
+        """De API-key hoort nooit in een melding: die komt in beeld en mensen delen hem bij een vraag."""
+        return text.replace(self.apikey, "***") if len(self.apikey) >= 4 else text
+
+    def _unreachable(self, e: Exception) -> SabError:
+        return SabError(N_("SABnzbd niet bereikbaar op {url}").replace("{url}", self.url) + ": " + self._mask(str(e)))
+
+    def _check(self, r: httpx.Response) -> dict:
         if r.status_code in (401, 403):
             raise SabError(N_("SABnzbd weigert de API-key"))
-        r.raise_for_status()
+        if r.status_code >= 400:  # niet raise_for_status(): die melding bevat het hele adres, met de API-key
+            raise SabError(N_("SABnzbd gaf een fout (HTTP {status})").replace("{status}", str(r.status_code)))
         try:
             data = r.json()
         except ValueError:
-            raise SabError(N_("Onverwacht antwoord van SABnzbd") + ": " + r.text[:200])
+            raise SabError(N_("Onverwacht antwoord van SABnzbd") + ": " + self._mask(r.text)[:200]) from None
         if isinstance(data, dict) and data.get("status") is False:
-            raise SabError("SABnzbd: " + str(data.get("error", N_("onbekende fout"))))
+            raise SabError("SABnzbd: " + self._mask(str(data.get("error", N_("onbekende fout")))))
         return data
 
     def version(self) -> str:
@@ -69,7 +76,7 @@ class Sab:
             r = self.client.post(self.url, params=params,
                                  files={"name": (safe + ".nzb", nzb, "application/x-nzb")})
         except httpx.HTTPError as e:
-            raise SabError(N_("SABnzbd niet bereikbaar op {url}").replace("{url}", self.url) + f": {e}") from e
+            raise self._unreachable(e) from None
         data = self._check(r)
         ids = data.get("nzo_ids") or []
         return ids[0] if ids else ""

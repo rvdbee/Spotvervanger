@@ -146,9 +146,9 @@ def test_latin1_title_verifies():
     with NNTP("127.0.0.1", srv.port, use_ssl=False) as n:
         n.group("free.pt")
         h = n.xover(1, 10)[0]
-        assert "�" in h["subject"]  # leesbaar als UTF-8 lukt niet...
+        assert h["subject"] == title  # geen geldige UTF-8: dan leesbaar als ISO-8859-1 (sinds 9.1)
         w = parse_withdrawal(h["subject_raw"], h["from_raw"], h["date"], h["messageid"])
-        assert w.spotter == sid("bart")  # ...maar de onbewerkte bytes kloppen
+        assert w.spotter == sid("bart")  # en de handtekening klopt over de onbewerkte bytes
         assert [x and x["num"] for x in n.xover_each([5, 6])] == [5, None]
 
 

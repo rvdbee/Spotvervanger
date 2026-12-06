@@ -97,6 +97,22 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   moderator, of van de spotter zelf (dezelfde sleutel als de spot, binnen 5 dagen); zo kan niet iedereen spots laten
   verdwijnen. Het aantal staat bij Instellingen → *Afzenders*. Kom je van een versie van voor 9.0, dan ruimt de app
   de intrekberichten die al in je database staan één keer op de achtergrond op.
+- **Geschiedenis wissen**: bij *Verstuurd* wis je de lijst van wat je naar SABnzbd hebt gestuurd: alles, of één
+  categorie (bijvoorbeeld alleen series). De bewaarde NZB-bestanden gaan mee. Daarna weet de app niet meer wat je
+  verstuurde: geen vinkje meer, en iets kan opnieuw worden verstuurd. De geschiedenis in SABnzbd zelf wis je in SABnzbd.
+- **Zelf een spot plaatsen**: bij *Mijn spots* klik je op *Spot plaatsen…*. Je kiest de soort (film, serie, boek,
+  erotiek, muziek, spel of applicatie), vult titel, beschrijving en eventueel tag en website in, kiest formaat,
+  bron, taal en genre, en voegt een afbeelding (JPG, PNG of GIF, hooguit 1 MB) en een NZB-bestand toe. De app
+  plaatst eerst de afbeelding en de NZB in `alt.binaries.ftd` en daarna de spot in `free.pt`, via je eigen
+  Usenet-server en ondertekend met dezelfde eigen sleutel als je reacties. De spot is daarna te zien in Spotnet,
+  Spotweb en Spotvervanger. Een spot is openbaar: plaats alleen wat je zelf mag delen.
+- **Eigen spot intrekken**: bij *Mijn spots* staat *Intrekken* bij elke spot die je met de app hebt geplaatst, tot
+  5 dagen na het plaatsen. De app plaatst dan een ondertekend intrekbericht (*DISPOSE*); Spotvervanger, Spotweb en
+  de nieuwere Spotnet-clients verbergen de spot dan. Het oorspronkelijke Spotnet voert alleen intrekkingen van de
+  moderators uit, daar blijft hij dus staan.
+- **Snelkoppeling op het bureaublad** (Windows): bij Instellingen → *Windows-integratie* maak je met één klik een
+  snelkoppeling met het pictogram van Spotvervanger. Die start `start.bat` met het venster geminimaliseerd, en blijft
+  werken na bijwerken. Dit kan alleen op de pc zelf.
 - **Nederlands of Engels**: de app volgt de taal van je browser (een browser in een andere taal krijgt Engels).
   Bij Instellingen → *Taal / Language* kun je een vaste taal kiezen. Zelf een taal toevoegen kan ook,
   zie [Een taal toevoegen](#een-taal-toevoegen).
@@ -139,6 +155,10 @@ pc zelf, niet via een telefoon of laptop.
 - Elke versie staat in een eigen map onder `app`, met zijn eigen Python; `app\current.txt` zegt welke versie
   `start.bat` start. Een aanpassing in je eigen `start.bat` blijft bij bijwerken staan.
 - Wordt de database bij een nieuwe versie omgebouwd, dan maakt de app eerst een reservekopie in `data\backup`.
+- Vanaf 9.1: lost een nieuwe versie een belangrijk beveiligingsprobleem op, dan krijg je een melding midden in beeld,
+  met *Nu bijwerken* en *Later herinneren* (dan na 24 uur opnieuw). Bij een grote nieuwe versie (zoals 10.0) krijg je
+  één keer een melding over wat er nieuw is. Er wordt nooit iets gedwongen geïnstalleerd, en deze meldingen komen
+  alleen bij gewone versies, nooit bij een bèta.
 
 ### Van een versie van voor 9.0
 
@@ -159,7 +179,7 @@ in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
 ## Bestanden
 
 - `data/spots.db`: database met spots, instellingen (ook je wachtwoorden, alleen lokaal), geschiedenis en de sleutel
-  waarmee je reacties worden ondertekend.
+  waarmee je reacties en spots worden ondertekend (zonder die sleutel kun je een eigen spot niet meer intrekken).
   Verwijder je dit bestand, dan begint hij opnieuw (instellingen moet je dan ook opnieuw invullen).
 - `data/nzb-cache/`: opgehaalde NZB's.
 - `data/image-cache/`: afbeeldingen van spots die je hebt geopend.
@@ -187,6 +207,11 @@ daarin zoeken naar berichten die naar de spot verwijzen (XPAT, of anders XHDR/XO
 Een eigen reactie gaat naar `free.usenet`, opgemaakt zoals Spotnet het doet: ondertekend met een eigen
 RSA-sleutel (384 bits, zoals Spotnet) over het message-id, met een 'hashcash' in het message-id tegen spam
 (de SHA-1 ervan begint met 0000) en de tekst in ISO-8859-1.
+Een eigen spot gaat zoals Spotweb en de nieuwere Spotnet-clients hem plaatsen: eerst de afbeelding en de
+NZB (ingepakt met deflate) als losse berichten in `alt.binaries.ftd`, dan de spot in `free.pt`. De spot heeft
+sleutelnummer 7 (zelf ondertekend): de From-header bevat je publieke sleutel, een handtekening over het message-id
+en een over titel, categorie en afzender; de volledige spot staat als XML in de X-XML-headers, met nog een
+handtekening. Intrekken is een bericht `DISPOSE <message-id> - <titel>` met sleutelnummer 2 en dezelfde sleutel.
 De categorie komt uit de codes van de spot: type z3 of een erotisch genre (d23-d26, d72-d89) is erotiek,
 verder z0 film, z1 serie, z2 boek.
 "Nieuw" gaat op volgorde van binnenkomst op de server (artikelnummer), zodat ook een spot die wat later
@@ -214,6 +239,12 @@ probeert de zip op Windows uit (ook het bijwerken vanuit een vorige versie en we
 hem onder Releases. Een nummer met een letter, zoals `9.0b1`, wordt een bètaversie (*Pre-release*): die krijgt
 alleen wie bètaversies aanzet, en op GitHub blijft de vorige gewone versie *Latest*.
 
+Lost een versie een belangrijk beveiligingsprobleem op, zet dan in `update-notice.json` bij `security_below` dat
+versienummer (bijvoorbeeld `"9.1.1"`): iedereen met een oudere versie krijgt dan de melding midden in beeld, ook na
+latere versies, tot je het weer leegmaakt. Bij `major` zet je een grote versie (zoals `"10.0"`) voor de eenmalige
+melding over wat er nieuw is. Alleen gewone versienummers, niet nieuwer dan `VERSION`; de workflow zet ze in het
+ondertekende manifest en weigert iets anders.
+
 Ondertekenen gebeurt met de geheime sleutel in het secret `UPDATE_SIGNING_KEY` (Settings → Secrets and variables →
 Actions); zonder dat secret komt er geen release. De bijbehorende publieke sleutel staat in `UPDATE_KEYS` in
 `spotapp/update.py`. Een nieuwe sleutel nemen: zet de nieuwe publieke sleutel naast de oude in `UPDATE_KEYS` en
@@ -230,9 +261,10 @@ Daar staat ook hoe de app je beschermt en wat bewuste keuzes zijn (zoals: geen w
 
 ## Verantwoordelijkheid
 
-Spotvervanger host en verspreidt zelf niets. Het leest alleen spots die al op Usenet staan en stuurt NZB's door
-naar je eigen SABnzbd. Je bent zelf verantwoordelijk voor wat je downloadt: download alleen wat je volgens de wet
-mag downloaden. Spotvervanger is een los hobbyproject en niet verbonden aan Spotnet of Spotweb.
+Spotvervanger host en verspreidt zelf niets. Het leest spots die al op Usenet staan en stuurt NZB's door naar je
+eigen SABnzbd. Plaats je zelf een spot of reactie, dan gaat die via je eigen Usenet-provider, op jouw naam. Je bent
+zelf verantwoordelijk voor wat je downloadt en deelt: download alleen wat je volgens de wet mag downloaden, en deel
+alleen wat je mag delen. Spotvervanger is een los hobbyproject en niet verbonden aan Spotnet of Spotweb.
 
 ## Licentie
 

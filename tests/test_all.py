@@ -1,5 +1,7 @@
 import json
 import os
+import sqlite3
+import sys
 import time
 
 import httpx
@@ -195,6 +197,71 @@ def test_incremental_sync(env):
     client, svc, _ = env
     svc.sync()
     assert svc.sync() == 0  # niets nieuws
+
+
+def test_clear_history(env, tmp_path):
+    """Geschiedenis wissen (sinds 9.1): alles of één categorie, samen met de bewaarde NZB-bestanden."""
+    client, svc, _ = env
+    svc.sync()
+    assert client.post("/api/send", json={"messageids": ["e1@spot.net", "e2@spot.net", "w1@spot.net"]}).json()["sent"] == 3
+    h = client.get("/api/history").json()
+    assert h["counts"] == {"series": 2, "films": 1} and {i["category"] for i in h["items"]} == {"series", "films"}
+    assert len(list((tmp_path / "cache").glob("*.nzb"))) == 3
+    assert client.post("/api/history/clear", json={"category": "iets"}).status_code == 400
+    r = client.post("/api/history/clear", json={"category": "series"}).json()
+    assert r == {"deleted": 2, "counts": {"films": 1}} and list((tmp_path / "cache").glob("*.nzb")) == []
+    show = client.get("/api/series/show").json()
+    assert not show["seasons"][0]["episodes"][0]["downloaded"]  # de app weet niet meer wat er verstuurd is
+    films = client.get("/api/spots?category=films&hide_dl=true&group=false").json()["groups"]
+    assert [g["variants"][0]["messageid"] for g in films] == ["w2@spot.net"]  # films blijven staan
+    r = client.post("/api/history/clear", json={}).json()
+    assert r == {"deleted": 1, "counts": {}} and client.get("/api/history").json()["items"] == []
+    assert client.post("/api/send", json={"messageids": ["e1@spot.net"]}).json()["sent"] == 1  # kan opnieuw
+
+
+def test_history_category_for_older_database(env, tmp_path):
+    """Een database van voor 9.1 krijgt de categorie bij de geschiedenis erbij, ingevuld vanuit de spots."""
+    client, svc, _ = env
+    svc.sync()
+    client.post("/api/send", json={"messageids": ["e1@spot.net", "w1@spot.net"]})
+    with sqlite3.connect(tmp_path / "t.db") as c:
+        c.execute("ALTER TABLE downloads DROP COLUMN category")
+    db = DB(tmp_path / "t.db")
+    assert db.history_counts() == {"series": 1, "films": 1}
+
+
+def test_windows_integration_elsewhere(tmp_path):
+    """Op andere systemen (en in de demo) is er geen snelkoppeling; de knoppen staan dan niet in beeld."""
+    app = create_app(db_path=str(tmp_path / "w.db"), data_dir=str(tmp_path), start_scheduler=False, demo=True)
+    c = TestClient(app, base_url="http://127.0.0.1:8765")
+    info = c.get("/api/windows").json()
+    assert info["available"] is False and info["shortcut"] == "none"
+    assert c.post("/api/windows/shortcut").status_code == 404
+    assert c.delete("/api/windows/shortcut").status_code == 404
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="alleen onder Windows")
+def test_shortcut_on_windows(tmp_path):
+    from spotapp import winshortcut
+    root, desk, other = tmp_path / "Spotvervanger", tmp_path / "Bureaublad", tmp_path / "Ander"
+    for d in (root, desk, other):
+        d.mkdir()
+        (d / "start.bat").write_text("@echo off\r\n")
+    assert winshortcut.desktop().is_dir()
+    assert winshortcut.state(root, desk) == "none"
+    lnk = winshortcut.create(root, desk)
+    assert lnk == desk / "Spotvervanger.lnk" and lnk.is_file()
+    assert (root / "spotvervanger.ico").read_bytes() == winshortcut.ICON_SOURCE.read_bytes()
+    assert winshortcut.state(root, desk) == "ours" and winshortcut.create(root, desk) == lnk  # opnieuw goed zetten
+    assert winshortcut.state(other, desk) == "foreign"  # die van iemand anders blijft staan
+    for fn in (winshortcut.create, winshortcut.remove):
+        with pytest.raises(winshortcut.ShortcutError):
+            fn(other, desk)
+    assert lnk.is_file() and winshortcut.remove(root, desk) and not lnk.exists()
+    assert winshortcut.remove(root, desk) is False
+    (root / "start.bat").unlink()
+    with pytest.raises(winshortcut.ShortcutError):
+        winshortcut.create(root, desk)
 
 
 def test_wrong_password(env, tmp_path):
@@ -1284,7 +1351,7 @@ def _js_strings(src: str) -> list[tuple[str, str]]:
             i = j + 1
             continue
         if c == "/" and re.search(r"[(,=:!&|?]\s*$", src[:i]) and src[i + 1] not in "/*":
-            m = re.match(r"/(?:\\.|\[(?:\\.|[^\]])*\]|[^/\n])+/[a-z]*", src[i:])  # reguliere expressie
+            m = re.match(r"/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\n\\\[])+/[a-z]*", src[i:])  # reguliere expressie
             if m:
                 i += m.end()
                 continue
@@ -1344,6 +1411,12 @@ def _needed_keys() -> set[str]:
     for table in (spotnet.GENRE_D, spotnet.GENRE_D_MUSIC, spotnet.GENRE_D_GAMES):
         keys.update(table.values())
     keys.add("Compleet")  # serie zonder seizoen (series.ep_label)
+    for _, _, label, fields in spotnet.POST_KINDS.values():  # spot plaatsen (app.post_kinds)
+        keys.add(label)
+        for _, name, options, _, translate in fields:
+            keys.add(name)
+            if translate:
+                keys.update(options.values())
     return keys - NEUTRAL
 
 
