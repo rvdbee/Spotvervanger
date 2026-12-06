@@ -8,7 +8,7 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [x] Automatisch terugvallen op de vorige versie als een update niet start
 - [x] Stabiele en bèta-updatekanalen
 
-## Versie 9.1 – In bèta (9.1b1)
+## Versie 9.1 – Eigen spots, meldingen en Windows-integratie
 - [x] Optionele bureaubladsnelkoppeling met icoon (Instellingen > Windows-integratie)
 - [x] Meldingen bij belangrijke beveiligingsupdates: het ondertekende updatemanifest kan aangeven dat een update een beveiligingsupdate is voor alles ouder dan een bepaalde versie. Wie een oudere versie heeft, krijgt bij het opstarten een melding midden in beeld met *Nu bijwerken* en *Later herinneren* (na 24 uur opnieuw), en een link naar de release op GitHub met uitleg en eventuele CVE's. Er wordt nooit iets gedwongen geïnstalleerd. De melding blijft ook staan als er daarna een gewone release uitkomt. Deze melding komt alleen bij stabiele releases, nooit voor bèta's (ook niet met het bètakanaal aan); bèta's zie je alleen in de gewone updatemelding rechtsboven. Alleen voor echte risico's.
 - [x] Melding bij grote updates (zoals 10.0): het manifest kan een update als grote update markeren. Je krijgt dan één keer een rustige melding *Wat is er nieuw* met *Bekijk wat er nieuw is* en *Nu bijwerken*; daarna alleen de gewone updatemelding rechtsboven.
@@ -93,7 +93,7 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [x] Automatic fallback to the previous version if an update fails to start
 - [x] Stable and beta update channels
 
-### Version 9.1 – In beta (9.1b1)
+### Version 9.1 – Own spots, notices and Windows integration
 - [x] Optional desktop shortcut with icon (Settings > Windows integration)
 - [x] Notices for important security updates: the signed update manifest can mark an update as a security update for everything older than a given version. Users on an older version get a notice in the middle of the screen at startup with *Update now* and *Remind me later* (again after 24 hours), plus a link to the GitHub release with an explanation and any CVEs. Nothing is ever installed by force. The notice stays even if a regular release comes out afterwards. This notice is only for stable releases, never for betas (not even with the beta channel turned on); betas only show up in the regular update notice in the top right. Only for real risks.
 - [x] Notice for major updates (such as 10.0): the manifest can mark an update as a major update. You then get a calm one-time *What's new* notice with *See what's new* and *Update now*; after that only the regular update notice in the top right.
