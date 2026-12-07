@@ -82,7 +82,8 @@ Het ophalen van de volledige geschiedenis (ruim 16 jaar, miljoenen spots) duurt 
 - [ ] De export bevat standaard geen geheimen: geen Usenet-wachtwoord, geen SABnzbd-API-sleutel en niet je eigen spotsleutel.
 - [ ] Optioneel je eigen spotsleutel meenemen, alleen met een wachtwoord op het exportbestand.
 - [ ] Ingetrokken spots blijven na het overzetten verborgen en worden niet gewist; handtekeningen en intrekkingen blijven geldig.
-- [ ] Bij importeren controleert de app eerst de versie en de integriteit van het bestand en maakt een back-up van de huidige database.
+- [ ] Bij importeren controleert de app eerst de versie en de integriteit van het bestand.
+- [ ] Optioneel eerst een back-up van de huidige database maken: niet standaard, maar aan te vinken bij het importeren.
 - [ ] Na het importeren vult de app gewoon aan met de nieuwste spots.
 - [ ] Onderzoeken: op zwakke apparaten standaard een kortere periode ophalen (de app haalt nu al eerst de nieuwste spots op en vult daarna terug aan).
 
@@ -255,7 +256,8 @@ Fetching the full history (over 16 years, millions of spots) takes a long time, 
 - [ ] By default the export contains no secrets: no Usenet password, no SABnzbd API key and not your own spot key.
 - [ ] Optionally take your own spot key along, only with a password on the export file.
 - [ ] Withdrawn spots stay hidden after the move and are not deleted; signatures and withdrawals stay valid.
-- [ ] On import the app first checks the file's version and integrity and makes a backup of the current database.
+- [ ] On import the app first checks the file's version and integrity.
+- [ ] Optionally back up the current database first: not by default, but you can tick it when importing.
 - [ ] After importing, the app simply catches up with the newest spots.
 - [ ] To investigate: fetch a shorter period by default on low-power devices (the app already fetches the newest spots first and then fills in older ones).
 
