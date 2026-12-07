@@ -28,8 +28,10 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
   - [ ] Grenzen aan het geheugen voor geopende spots en aan de grootte van verzoeken.
   - [ ] SECURITY.md aangevuld met zwaktes die uit het Spotnet-protocol zelf komen.
 
-## Versie 9.3 – Zoeken in omschrijvingen (gepland)
-Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van.
+## Versie 9.3 – Zoeken in omschrijvingen en beveiliging van de webinterface (gepland)
+Twee onderdelen die los van elkaar worden ontwikkeld en getest (bijvoorbeeld in aparte bèta's), zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is.
+
+**Zoeken in omschrijvingen.** Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van.
 - [ ] Zoeken in de omschrijvingen van spots, niet alleen in titel, afzender en tag. Aan te zetten in Instellingen; daarna staat in de zoekbalk het vinkje *Ook zoeken in omschrijvingen*.
 - [ ] Eigen, aparte zoekdatabase. Die kun je los wissen zonder dat er iets uit de gewone database verdwijnt; de gewone database wordt er niet voor aangepast.
 - [ ] Zelf kiezen hoe ver terug: 30 dagen, 90 dagen (standaard bij aanzetten), 1, 3, 5 of 10 jaar, of alles. Bij een langere periode worden alleen de ontbrekende omschrijvingen opgehaald; bij een kortere periode worden de oudere uit de zoekdatabase gehaald.
@@ -39,19 +41,57 @@ Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er
 - [ ] Alleen tekst: afbeeldingen en NZB's worden niet opgehaald. Omschrijvingen die niet meer bij je Usenet-provider staan, worden onthouden en niet steeds opnieuw opgevraagd.
 - [ ] Technisch: SQLite FTS5 met accentongevoelig zoeken (bijvoorbeeld *cafe* vindt ook *café*) en zoeken op het begin van woorden.
 
-## Versie 10.0 – Officiële Linux-ondersteuning
-Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. macOS valt voorlopig buiten de scope.
+**Beveiliging van de webinterface.** Nodig voor veilig gebruik via het netwerk en voor Docker (9.4).
+- [ ] Optionele wachtwoordbeveiliging bij lokaal gebruik (alleen op deze pc), standaard uit.
+- [ ] Bij gebruik via het netwerk staat wachtwoordbeveiliging standaard aan; uitzetten kan, maar alleen na een duidelijke veiligheidswaarschuwing.
+- [ ] Veilige opslag van het wachtwoord met Argon2id.
+- [ ] Bescherming tegen brute-forceaanvallen.
+- [ ] Veilig sessiebeheer met veilige sessiecookies, en optioneel automatisch uitloggen.
+- [ ] CSRF-bescherming.
+- [ ] Alle relevante API-endpoints beveiligd zodra authenticatie aanstaat.
+- [ ] HTTPS: optioneel ingebouwd, of via een reverse proxy.
+- [ ] Uitgebreide beveiligings-, prestatie- en regressietests.
+
+## Versie 9.4 – Docker-ondersteuning (gepland)
+Naar aanleiding van gebruikersfeedback komt Docker vóór de native Linux-versie. 9.4 verschijnt tegelijk voor Windows en als eerste Docker-release, onder hetzelfde versienummer.
+
+**Images en platforms**
+- [ ] Docker-images voor AMD64 en ARM64.
+- [ ] Beoogde ondersteuning voor Synology, QNAP, Unraid, Proxmox en Raspberry Pi (64-bits).
+- [ ] Voorbeeldconfiguratie voor Docker Compose.
+- [ ] Verspreiding via GitHub Container Registry (GHCR).
+- [ ] Automatische multi-architecture builds met GitHub Actions.
+- [ ] Digitaal ondertekende containerimages.
+
+**Veilig draaien**
+- [ ] Persistente opslag voor databases, instellingen, cache en cryptografische sleutels (zoals je spotsleutel).
+- [ ] De container draait standaard als gewone gebruiker (non-root), met minimale rechten en zonder privileged mode.
+- [ ] Wachtwoordbeveiliging standaard aan, maar uit te zetten (zie 9.3).
+- [ ] Geen universeel standaardwachtwoord.
+- [ ] Optionele ondersteuning voor Docker secrets.
+- [ ] Healthchecks en netjes afsluiten.
+
+**Samenwerking en updates**
+- [ ] Werkt met een bestaande SABnzbd-installatie of SABnzbd-container.
+- [ ] De ingebouwde updater staat in Docker uit; bijwerken gaat door een nieuwe containerimage op te halen.
+- [ ] Getest: compatibiliteit van de database, migratie en terugdraaien naar een vorige image.
+
+**Documentatie**
+- [ ] Installatie en gebruik met Docker, in het Nederlands en Engels.
+
+## Versie 10.0 – Native Linux-ondersteuning
+Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
 
 **Platforms**
-- [ ] Windows x64, Linux x64 en Linux ARM64, met één gezamenlijke broncode.
+- [ ] Native Linux AMD64 (x64) en Linux ARM64, waaronder Raspberry Pi met een 64-bits besturingssysteem, naast Windows x64, met één gezamenlijke broncode.
 - [ ] Een kant-en-klaar pakket per platform, met Python erin (onder Linux bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
 - [ ] Startscripts `start.sh` en `start-demo.sh`.
 - [ ] Te gebruiken op een Linux-desktop en op een server zonder scherm (headless).
-- [ ] Onderzoeken: Raspberry Pi met een 64-bits besturingssysteem.
+- [ ] Integratie met SABnzbd.
 - [ ] Windows-instellingen alleen zichtbaar onder Windows.
 - [ ] Bestaande Windows-installaties werken zonder herinstallatie bij naar 10.0.
 
-**Updater voor alle platformen**, met behoud van de huidige beveiliging
+**Updater voor alle platformen**, met behoud van de huidige beveiliging (Docker blijft bijwerken via een nieuwe image)
 - [ ] Herkent zelf het besturingssysteem en de processor en kiest het juiste pakket.
 - [ ] Ondertekende releasemanifesten, met dezelfde vertrouwde publieke sleutel.
 - [ ] Voordat er nieuwe code draait: controle van platform, processor, bestandsgrootte, SHA-256 en handtekening.
@@ -80,21 +120,33 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. macOS valt voo
 - [ ] Bugfixes en prestatieverbeteringen
 - [ ] Verbeteringen op basis van gebruikersfeedback
 
-## Mogelijk later: gebruik via het netwerk
-Niet gepland, alleen als er vraag naar is. Lokaal gebruik blijft standaard eenvoudig, zonder verplichte login of HTTPS.
-- [ ] HTTPS met een eigen certificaat
-- [ ] Wachtwoordbeveiliging
+## Mogelijk later
+Niet gepland, alleen als er vraag naar is.
 - [ ] Optionele versleuteling van opgeslagen inloggegevens
 
+## Release- en versiebeleid
+Spotvervanger blijft één product met meerdere distributievormen.
+- Eén gezamenlijke broncode, één roadmap en één versienummer voor alle ondersteunde platformen.
+- Eén Git-tag per release en één gezamenlijke changelog, met waar nodig platformspecifieke wijzigingen.
+- Eén overzicht van GitHub Issues.
+- Beveiligingsupdates verschijnen voor alle platformen tegelijk.
+- Databases en instellingen blijven waar mogelijk platformonafhankelijk; platformspecifieke functies staan in aparte modules.
+- Updates: Windows houdt de ingebouwde, digitaal ondertekende updater; Docker werkt bij via een nieuwe containerimage; native Linux krijgt later een passende updatemethode.
+- Niet elke release hoeft voor elk platform nieuwe functies te bevatten. Zo verschijnt 9.4 zowel voor Windows als voor Docker.
+
 ## Blijvende uitgangspunten
-- Geen telemetrie of tracking.
-- Geen verplichte registratie.
+- Geen telemetrie, tracking of reclame.
+- Geen verplichte registratie en geen verplichte externe clouddiensten.
 - Geen administratorrechten nodig.
 - Geen aparte Python-installatie nodig.
 - Nederlandstalige en Engelstalige interface.
 - Veilige softwaredistributie.
-- Bestaande gebruikersgegevens blijven behouden.
-- Veilig ontworpen, zonder onnodige complexiteit.
+- Bestaande gebruikersgegevens blijven behouden, en bestaande Windows-gebruikers merken geen achteruitgang.
+- Security en privacy by design, zonder onnodige complexiteit: veilige standaardinstellingen, maar de gebruiker houdt de controle.
+- Geen verplichte MFA en geen uitgebreid gebruikers- en rechtenbeheer: Spotvervanger is en blijft een eenvoudige downloadapplicatie.
+- Python 3.14 blijft voorlopig de basis en krijgt beveiligingsupdates. Een overstap naar Python 3.15 wordt niet gecombineerd met de introductie van een nieuw platform.
+- macOS valt voorlopig buiten beschouwing; verdere platformen hangen af van de belangstelling van gebruikers.
+- Geen harde releasedatums.
 - Gratis en open source, met één broncode voor alle platformen en zonder onnodige afhankelijkheden.
 
 ---
@@ -128,8 +180,10 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
   - [ ] Limits on the memory for opened spots and on the size of requests.
   - [ ] SECURITY.md extended with weaknesses that come from the Spotnet protocol itself.
 
-### Version 9.3 – Search in descriptions (planned)
-Optional and off by default. Regular search on title, poster and tag never gets slower because of it.
+### Version 9.3 – Search in descriptions and web interface security (planned)
+Two parts that are developed and tested separately (for example in separate betas), so a problem in one part is easy to recognise and isolate.
+
+**Search in descriptions.** Optional and off by default. Regular search on title, poster and tag never gets slower because of it.
 - [ ] Search in spot descriptions, not just in title, poster and tag. Enable it in Settings; the search bar then shows the checkbox *Also search in descriptions*.
 - [ ] Its own, separate search database. You can clear it on its own without losing anything from the regular database; the regular database is not changed for it.
 - [ ] Choose how far back: 30 days, 90 days (default when enabled), 1, 3, 5 or 10 years, or everything. With a longer period only the missing descriptions are fetched; with a shorter period the older ones are removed from the search database.
@@ -139,19 +193,57 @@ Optional and off by default. Regular search on title, poster and tag never gets 
 - [ ] Text only: images and NZBs are not fetched. Descriptions no longer available at your Usenet provider are remembered and not requested again and again.
 - [ ] Technical: SQLite FTS5 with accent-insensitive search (for example *cafe* also finds *café*) and matching on the start of words.
 
-### Version 10.0 – Official Linux support
-Planned; the work follows when version 10.0 is developed. macOS is out of scope for now.
+**Web interface security.** Needed for safe use over the network and for Docker (9.4).
+- [ ] Optional password protection for local use (on this PC only), off by default.
+- [ ] For use over the network, password protection is on by default; it can be turned off, but only after a clear security warning.
+- [ ] Secure password storage with Argon2id.
+- [ ] Protection against brute-force attacks.
+- [ ] Secure session handling with secure session cookies, and optional automatic logout.
+- [ ] CSRF protection.
+- [ ] All relevant API endpoints protected when authentication is on.
+- [ ] HTTPS: optionally built in, or through a reverse proxy.
+- [ ] Extensive security, performance and regression tests.
+
+### Version 9.4 – Docker support (planned)
+Based on user feedback, Docker comes before the native Linux version. 9.4 comes out for Windows and as the first Docker release at the same time, under the same version number.
+
+**Images and platforms**
+- [ ] Docker images for AMD64 and ARM64.
+- [ ] Intended support for Synology, QNAP, Unraid, Proxmox and Raspberry Pi (64-bit).
+- [ ] Example Docker Compose configuration.
+- [ ] Distribution through GitHub Container Registry (GHCR).
+- [ ] Automated multi-architecture builds with GitHub Actions.
+- [ ] Digitally signed container images.
+
+**Running safely**
+- [ ] Persistent storage for databases, settings, cache and cryptographic keys (such as your spot key).
+- [ ] The container runs as a regular user (non-root) by default, with minimal rights and without privileged mode.
+- [ ] Password protection on by default, but can be turned off (see 9.3).
+- [ ] No universal default password.
+- [ ] Optional support for Docker secrets.
+- [ ] Health checks and clean shutdown.
+
+**Integration and updates**
+- [ ] Works with an existing SABnzbd installation or SABnzbd container.
+- [ ] The built-in updater is off in Docker; you update by pulling a new container image.
+- [ ] Tested: database compatibility, migration and rolling back to a previous image.
+
+**Documentation**
+- [ ] Installing and using with Docker, in Dutch and English.
+
+### Version 10.0 – Native Linux support
+Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.
 
 **Platforms**
-- [ ] Windows x64, Linux x64 and Linux ARM64, from one shared codebase.
+- [ ] Native Linux AMD64 (x64) and Linux ARM64, including Raspberry Pi with a 64-bit operating system, alongside Windows x64, from one shared codebase.
 - [ ] A ready-made package per platform with Python included (on Linux for example via Python Build Standalone). No separate Python installation or root rights needed.
 - [ ] Start scripts `start.sh` and `start-demo.sh`.
 - [ ] Usable on a Linux desktop and on a server without a screen (headless).
-- [ ] To investigate: Raspberry Pi with a 64-bit operating system.
+- [ ] SABnzbd integration.
 - [ ] Windows settings only shown on Windows.
 - [ ] Existing Windows installations update to 10.0 without reinstalling.
 
-**Updater for all platforms**, keeping the current security
+**Updater for all platforms**, keeping the current security (Docker keeps updating through a new image)
 - [ ] Detects the operating system and processor by itself and picks the right package.
 - [ ] Signed release manifests, with the same trusted public key.
 - [ ] Before any new code runs: checks of platform, processor, file size, SHA-256 and signature.
@@ -180,21 +272,33 @@ Planned; the work follows when version 10.0 is developed. macOS is out of scope 
 - [ ] Bug fixes and performance improvements
 - [ ] Improvements based on user feedback
 
-### Possibly later: network access
-Not planned, only if there is demand. Local use stays simple by default, without mandatory login or HTTPS.
-- [ ] HTTPS with your own certificate
-- [ ] Password protection
+### Possibly later
+Not planned, only if there is demand.
 - [ ] Optional encryption of stored credentials
 
+### Release and versioning policy
+Spotvervanger stays one product with several forms of distribution.
+- One shared codebase, one roadmap and one version number for all supported platforms.
+- One Git tag per release and one shared changelog, with platform-specific changes where needed.
+- One GitHub Issues list.
+- Security updates come out for all platforms at the same time.
+- Databases and settings stay platform-independent where possible; platform-specific features live in separate modules.
+- Updates: Windows keeps the built-in, digitally signed updater; Docker updates through a new container image; native Linux gets a suitable update method later.
+- Not every release has to bring new features for every platform. 9.4, for example, comes out for both Windows and Docker.
+
 ### Ongoing principles
-- No telemetry or tracking.
-- No mandatory registration.
+- No telemetry, tracking or advertising.
+- No mandatory registration and no mandatory external cloud services.
 - No administrator rights required.
 - No separate Python installation required.
 - Dutch and English interface.
 - Secure software distribution.
-- Existing user data is preserved.
-- Secure by design, without unnecessary complexity.
+- Existing user data is preserved, and existing Windows users see no regressions.
+- Security and privacy by design, without unnecessary complexity: secure defaults, but the user stays in control.
+- No mandatory MFA and no extensive user and permission management: Spotvervanger is and stays a simple download application.
+- Python 3.14 stays the base for now and receives security updates. A move to Python 3.15 is not combined with introducing a new platform.
+- macOS is out of scope for now; further platforms depend on user interest.
+- No fixed release dates.
 - Free and open source, with one codebase for all platforms and no unnecessary dependencies.
 
 ---
