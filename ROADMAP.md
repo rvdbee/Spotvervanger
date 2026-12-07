@@ -27,6 +27,7 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
   - [ ] Een gewone spot met een titel als "Delete iemand@... - uitleg" wordt niet meer als intrekbericht gezien.
   - [ ] Grenzen aan het geheugen voor geopende spots en aan de grootte van verzoeken.
   - [ ] SECURITY.md aangevuld met zwaktes die uit het Spotnet-protocol zelf komen.
+- [ ] SABnzbd sneller bereiken: bij `localhost` direct 127.0.0.1 gebruiken (Windows probeert eerst IPv6 en verliest daar 2 seconden per aanroep) en de verbinding hergebruiken. Een ander ingesteld adres of andere naam blijft ongewijzigd.
 
 ## Versie 9.3 – Zoeken in omschrijvingen en beveiliging van de webinterface (gepland)
 Twee onderdelen die los van elkaar worden ontwikkeld en getest, zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is: eerst 9.3b1 met zoeken in omschrijvingen, dan 9.3b2 met de beveiliging van de webinterface, zo nodig gevolgd door extra bèta's voor bugfixes en beveiligingstests. De stabiele 9.3 verschijnt pas als beide onderdelen volledig getest zijn.
@@ -190,6 +191,7 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
   - [ ] A regular spot with a title like "Delete someone@... - explanation" is no longer taken for a withdrawal.
   - [ ] Limits on the memory for opened spots and on the size of requests.
   - [ ] SECURITY.md extended with weaknesses that come from the Spotnet protocol itself.
+- [ ] Reach SABnzbd faster: use 127.0.0.1 directly for `localhost` (Windows tries IPv6 first and loses 2 seconds per call there) and reuse the connection. Any other configured address or name is left unchanged.
 
 ### Version 9.3 – Search in descriptions and web interface security (planned)
 Two parts that are developed and tested separately, so a problem in one part is easy to recognise and isolate: first 9.3b1 with search in descriptions, then 9.3b2 with web interface security, followed if needed by extra betas for bug fixes and security testing. The stable 9.3 only comes out once both parts have been fully tested.
