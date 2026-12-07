@@ -29,7 +29,7 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
   - [ ] SECURITY.md aangevuld met zwaktes die uit het Spotnet-protocol zelf komen.
 
 ## Versie 9.3 – Zoeken in omschrijvingen en beveiliging van de webinterface (gepland)
-Twee onderdelen die los van elkaar worden ontwikkeld en getest (bijvoorbeeld in aparte bèta's), zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is.
+Twee onderdelen die los van elkaar worden ontwikkeld en getest, zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is: eerst 9.3b1 met zoeken in omschrijvingen, dan 9.3b2 met de beveiliging van de webinterface, zo nodig gevolgd door extra bèta's voor bugfixes en beveiligingstests. De stabiele 9.3 verschijnt pas als beide onderdelen volledig getest zijn.
 
 **Zoeken in omschrijvingen.** Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van.
 - [ ] Zoeken in de omschrijvingen van spots, niet alleen in titel, afzender en tag. Aan te zetten in Instellingen; daarna staat in de zoekbalk het vinkje *Ook zoeken in omschrijvingen*.
@@ -41,7 +41,7 @@ Twee onderdelen die los van elkaar worden ontwikkeld en getest (bijvoorbeeld in 
 - [ ] Alleen tekst: afbeeldingen en NZB's worden niet opgehaald. Omschrijvingen die niet meer bij je Usenet-provider staan, worden onthouden en niet steeds opnieuw opgevraagd.
 - [ ] Technisch: SQLite FTS5 met accentongevoelig zoeken (bijvoorbeeld *cafe* vindt ook *café*) en zoeken op het begin van woorden.
 
-**Beveiliging van de webinterface.** Nodig voor veilig gebruik via het netwerk en voor Docker (9.4).
+**Beveiliging van de webinterface.** Nodig voor veilig gebruik via het netwerk en voor Docker (9.4). Lokaal gebruik onder Windows blijft net zo eenvoudig als nu. Bij netwerkgebruik en in Docker staat het wachtwoord standaard aan, maar het is nergens verplicht.
 - [ ] Optionele wachtwoordbeveiliging bij lokaal gebruik (alleen op deze pc), standaard uit.
 - [ ] Bij gebruik via het netwerk staat wachtwoordbeveiliging standaard aan; uitzetten kan, maar alleen na een duidelijke veiligheidswaarschuwing.
 - [ ] Veilige opslag van het wachtwoord met Argon2id.
@@ -111,7 +111,7 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op
 - [ ] README in het Nederlands en Engels, met installeren en starten onder Linux, ondersteunde distributies en minimale systeemeisen.
 - [ ] SECURITY.md en een beschrijving van de updater voor alle platformen.
 
-**SABnzbd (idee)**
+**SABnzbd (mogelijke uitbreidingen)**
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
 - [ ] Optioneel een ingebouwde SABnzbd: op verzoek haalt Spotvervanger de officiële portable versie op, stelt hem in met je Usenet-gegevens en houdt hem bij met updates. Eerst onder Windows; onder Linux volgt dit in een latere bèta van versie 10. Een bestaande SABnzbd blijft op alle platformen gewoon werken.
 
@@ -126,6 +126,17 @@ Niet gepland, alleen als er vraag naar is.
 
 ## Release- en versiebeleid
 Spotvervanger blijft één product met meerdere distributievormen.
+
+Releasevolgorde:
+1. 9.3b1: zoeken in omschrijvingen.
+2. 9.3b2: beveiliging van de webinterface.
+3. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
+4. 9.3 stabiel: beide onderdelen volledig getest.
+5. 9.4: Docker voor AMD64 en ARM64, naast de gewone Windows-release.
+6. 10.0: native Linux-ondersteuning.
+
+Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
+
 - Eén gezamenlijke broncode, één roadmap en één versienummer voor alle ondersteunde platformen.
 - Eén Git-tag per release en één gezamenlijke changelog, met waar nodig platformspecifieke wijzigingen.
 - Eén overzicht van GitHub Issues.
@@ -181,7 +192,7 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
   - [ ] SECURITY.md extended with weaknesses that come from the Spotnet protocol itself.
 
 ### Version 9.3 – Search in descriptions and web interface security (planned)
-Two parts that are developed and tested separately (for example in separate betas), so a problem in one part is easy to recognise and isolate.
+Two parts that are developed and tested separately, so a problem in one part is easy to recognise and isolate: first 9.3b1 with search in descriptions, then 9.3b2 with web interface security, followed if needed by extra betas for bug fixes and security testing. The stable 9.3 only comes out once both parts have been fully tested.
 
 **Search in descriptions.** Optional and off by default. Regular search on title, poster and tag never gets slower because of it.
 - [ ] Search in spot descriptions, not just in title, poster and tag. Enable it in Settings; the search bar then shows the checkbox *Also search in descriptions*.
@@ -193,7 +204,7 @@ Two parts that are developed and tested separately (for example in separate beta
 - [ ] Text only: images and NZBs are not fetched. Descriptions no longer available at your Usenet provider are remembered and not requested again and again.
 - [ ] Technical: SQLite FTS5 with accent-insensitive search (for example *cafe* also finds *café*) and matching on the start of words.
 
-**Web interface security.** Needed for safe use over the network and for Docker (9.4).
+**Web interface security.** Needed for safe use over the network and for Docker (9.4). Local use on Windows stays as simple as it is now. Over the network and in Docker the password is on by default, but it is never mandatory.
 - [ ] Optional password protection for local use (on this PC only), off by default.
 - [ ] For use over the network, password protection is on by default; it can be turned off, but only after a clear security warning.
 - [ ] Secure password storage with Argon2id.
@@ -263,7 +274,7 @@ Planned; the work follows when version 10.0 is developed. Builds on the platform
 - [ ] README in Dutch and English, with installing and starting on Linux, supported distributions and minimum system requirements.
 - [ ] SECURITY.md and a description of the updater for all platforms.
 
-**SABnzbd (idea)**
+**SABnzbd (possible extensions)**
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
 - [ ] Optional built-in SABnzbd: on request Spotvervanger fetches the official portable version, sets it up with your Usenet details and keeps it up to date. Windows first; on Linux this follows in a later beta of version 10. An existing SABnzbd keeps working on all platforms as it does now.
 
@@ -278,6 +289,17 @@ Not planned, only if there is demand.
 
 ### Release and versioning policy
 Spotvervanger stays one product with several forms of distribution.
+
+Release order:
+1. 9.3b1: search in descriptions.
+2. 9.3b2: web interface security.
+3. Extra betas for bug fixes and security testing where needed.
+4. 9.3 stable: both parts fully tested.
+5. 9.4: Docker for AMD64 and ARM64, alongside the regular Windows release.
+6. 10.0: native Linux support.
+
+Further development stays dependent on user feedback and interest.
+
 - One shared codebase, one roadmap and one version number for all supported platforms.
 - One Git tag per release and one shared changelog, with platform-specific changes where needed.
 - One GitHub Issues list.
