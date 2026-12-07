@@ -27,7 +27,7 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
   - [ ] Een gewone spot met een titel als "Delete iemand@... - uitleg" wordt niet meer als intrekbericht gezien.
   - [ ] Grenzen aan het geheugen voor geopende spots en aan de grootte van verzoeken.
   - [ ] SECURITY.md aangevuld met zwaktes die uit het Spotnet-protocol zelf komen.
-- [ ] SABnzbd sneller bereiken: bij `localhost` direct 127.0.0.1 gebruiken (Windows probeert eerst IPv6 en verliest daar 2 seconden per aanroep) en de verbinding hergebruiken.
+- [ ] SABnzbd sneller bereiken: bij `localhost` direct 127.0.0.1 gebruiken (Windows probeert eerst IPv6 en verliest daar 2 seconden per aanroep) en de verbinding hergebruiken. Een ander ingesteld adres of andere naam blijft ongewijzigd.
 
 ## Versie 9.3 – Zoeken in omschrijvingen (gepland)
 Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van.
@@ -128,7 +128,7 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
   - [ ] A regular spot with a title like "Delete someone@... - explanation" is no longer taken for a withdrawal.
   - [ ] Limits on the memory for opened spots and on the size of requests.
   - [ ] SECURITY.md extended with weaknesses that come from the Spotnet protocol itself.
-- [ ] Reach SABnzbd faster: use 127.0.0.1 directly for `localhost` (Windows tries IPv6 first and loses 2 seconds per call there) and reuse the connection.
+- [ ] Reach SABnzbd faster: use 127.0.0.1 directly for `localhost` (Windows tries IPv6 first and loses 2 seconds per call there) and reuse the connection. Any other configured address or name is left unchanged.
 
 ### Version 9.3 – Search in descriptions (planned)
 Optional and off by default. Regular search on title, poster and tag never gets slower because of it.
