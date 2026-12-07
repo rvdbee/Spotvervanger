@@ -77,6 +77,17 @@ Naar aanleiding van gebruikersfeedback komt Docker vóór de native Linux-versie
 - [ ] De ingebouwde updater staat in Docker uit; bijwerken gaat door een nieuwe containerimage op te halen.
 - [ ] Getest: compatibiliteit van de database, migratie en terugdraaien naar een vorige image.
 
+**Database overzetten (alle platformen)**
+Het ophalen van de volledige geschiedenis (ruim 16 jaar, miljoenen spots) duurt lang, zeker op een NAS of Raspberry Pi. Daarom kun je je bestaande spotdatabase overzetten, bijvoorbeeld van Windows naar Docker of van de ene Windows-pc naar de andere. Er komt geen kant-en-klare database mee met de download.
+- [ ] Eenvoudige knoppen Exporteren en Importeren onder Instellingen, voor Windows en Docker.
+- [ ] De export bevat standaard geen geheimen: geen Usenet-wachtwoord, geen SABnzbd-API-sleutel en niet je eigen spotsleutel.
+- [ ] Optioneel je eigen spotsleutel meenemen, alleen met een wachtwoord op het exportbestand.
+- [ ] Ingetrokken spots blijven na het overzetten verborgen en worden niet gewist; handtekeningen en intrekkingen blijven geldig.
+- [ ] Bij importeren controleert de app eerst de versie en de integriteit van het bestand.
+- [ ] Optioneel eerst een back-up van de huidige database maken: niet standaard, maar aan te vinken bij het importeren.
+- [ ] Na het importeren vult de app gewoon aan met de nieuwste spots.
+- [ ] Onderzoeken: op zwakke apparaten standaard een kortere periode ophalen (de app haalt nu al eerst de nieuwste spots op en vult daarna terug aan).
+
 **Documentatie**
 - [ ] Installatie en gebruik met Docker, in het Nederlands en Engels.
 
@@ -133,7 +144,7 @@ Releasevolgorde:
 2. 9.3b2: beveiliging van de webinterface.
 3. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 4. 9.3 stabiel: beide onderdelen volledig getest.
-5. 9.4: Docker voor AMD64 en ARM64, naast de gewone Windows-release.
+5. 9.4: Docker voor AMD64 en ARM64, naast de gewone Windows-release, met database exporteren en importeren.
 6. 10.0: native Linux-ondersteuning.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
@@ -241,6 +252,17 @@ Based on user feedback, Docker comes before the native Linux version. 9.4 comes 
 - [ ] The built-in updater is off in Docker; you update by pulling a new container image.
 - [ ] Tested: database compatibility, migration and rolling back to a previous image.
 
+**Moving your database (all platforms)**
+Fetching the full history (over 16 years, millions of spots) takes a long time, especially on a NAS or Raspberry Pi. So you can move your existing spot database, for example from Windows to Docker or from one Windows PC to another. No ready-made database is included in the download.
+- [ ] Simple Export and Import buttons under Settings, on Windows and Docker.
+- [ ] By default the export contains no secrets: no Usenet password, no SABnzbd API key and not your own spot key.
+- [ ] Optionally take your own spot key along, only with a password on the export file.
+- [ ] Withdrawn spots stay hidden after the move and are not deleted; signatures and withdrawals stay valid.
+- [ ] On import the app first checks the file's version and integrity.
+- [ ] Optionally back up the current database first: not by default, but you can tick it when importing.
+- [ ] After importing, the app simply catches up with the newest spots.
+- [ ] To investigate: fetch a shorter period by default on low-power devices (the app already fetches the newest spots first and then fills in older ones).
+
 **Documentation**
 - [ ] Installing and using with Docker, in Dutch and English.
 
@@ -297,7 +319,7 @@ Release order:
 2. 9.3b2: web interface security.
 3. Extra betas for bug fixes and security testing where needed.
 4. 9.3 stable: both parts fully tested.
-5. 9.4: Docker for AMD64 and ARM64, alongside the regular Windows release.
+5. 9.4: Docker for AMD64 and ARM64, alongside the regular Windows release, with database export and import.
 6. 10.0: native Linux support.
 
 Further development stays dependent on user feedback and interest.
