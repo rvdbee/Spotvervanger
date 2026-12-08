@@ -88,6 +88,18 @@ Het ophalen van de volledige geschiedenis (ruim 16 jaar, miljoenen spots) duurt 
 - [ ] Na het importeren vult de app gewoon aan met de nieuwste spots.
 - [ ] Onderzoeken: op zwakke apparaten standaard een kortere periode ophalen (de app haalt nu al eerst de nieuwste spots op en vult daarna terug aan).
 
+**Spotteridentiteit overzetten (alle platformen)**
+Je spotteridentiteit kun je ook los overzetten, zonder de hele database. Zo reageer en spot je op een ander apparaat, bijvoorbeeld een tweede pc, Docker of later native Linux, onder dezelfde spotternaam en met hetzelfde spotter-ID.
+- [ ] Twee eenvoudige knoppen onder Instellingen: Spotteridentiteit exporteren en Spotteridentiteit importeren.
+- [ ] De export bevat alleen je spotternaam, je spotter-ID en je volledige sleutelpaar: geen Usenet- of SABnzbd-inloggegevens en geen database.
+- [ ] Het exportbestand is altijd versleuteld met een wachtwoord dat je zelf kiest.
+- [ ] Bij importeren controleert de app of de publieke en private sleutel bij elkaar horen en of het spotter-ID klopt. Een ongeldig of beschadigd bestand wordt geweigerd en je huidige identiteit blijft dan ongewijzigd.
+- [ ] Heeft het apparaat al een eigen identiteit, dan krijg je eerst een waarschuwing en moet je bevestigen voordat die wordt vervangen, met de mogelijkheid die eerst te exporteren.
+- [ ] Eén bestandsformaat voor Windows, Docker en later native Linux, met een versienummer en het sleuteltype, zodat later ook langere sleutels, meerdere sleuteltypen of een nieuwere versie van het Spotnet-protocol passen.
+- [ ] De optionele spotsleutel in de database-export gebruikt dezelfde versleuteling en dezelfde controles.
+- [ ] Beveiligings- en regressietests, onder meer voor een fout wachtwoord, een gewijzigd bestand en sleutels die niet bij elkaar horen.
+- [ ] Onderzoeken: ook je eigen spots van de laatste 5 dagen meenemen, zodat je ze op het nieuwe apparaat nog kunt intrekken.
+
 **Documentatie**
 - [ ] Installatie en gebruik met Docker, in het Nederlands en Engels.
 
@@ -144,7 +156,7 @@ Releasevolgorde:
 2. 9.3b2: beveiliging van de webinterface.
 3. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 4. 9.3 stabiel: beide onderdelen volledig getest.
-5. 9.4: Docker voor AMD64 en ARM64, naast de gewone Windows-release, met database exporteren en importeren.
+5. 9.4: Docker voor AMD64 en ARM64, naast de gewone Windows-release, met database en spotteridentiteit exporteren en importeren.
 6. 10.0: native Linux-ondersteuning.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
@@ -263,6 +275,18 @@ Fetching the full history (over 16 years, millions of spots) takes a long time, 
 - [ ] After importing, the app simply catches up with the newest spots.
 - [ ] To investigate: fetch a shorter period by default on low-power devices (the app already fetches the newest spots first and then fills in older ones).
 
+**Moving your spotter identity (all platforms)**
+You can also move your spotter identity on its own, without the whole database. That way you comment and post spots on another device, such as a second PC, Docker or later native Linux, under the same spotter name and with the same spotter ID.
+- [ ] Two simple buttons under Settings: Export spotter identity and Import spotter identity.
+- [ ] The export only contains your spotter name, your spotter ID and your full key pair: no Usenet or SABnzbd login details and no database.
+- [ ] The export file is always encrypted with a password you choose.
+- [ ] On import the app checks that the public and private key belong together and that the spotter ID is correct. An invalid or damaged file is refused and your current identity stays unchanged.
+- [ ] If the device already has its own identity, you first get a warning and must confirm before it is replaced, with the option to export it first.
+- [ ] One file format for Windows, Docker and later native Linux, with a version number and the key type, so longer keys, multiple key types or a newer version of the Spotnet protocol can be added later.
+- [ ] The optional spot key in the database export uses the same encryption and the same checks.
+- [ ] Security and regression tests, including a wrong password, a modified file and keys that do not belong together.
+- [ ] To investigate: also take your own spots from the last 5 days along, so you can still withdraw them on the new device.
+
 **Documentation**
 - [ ] Installing and using with Docker, in Dutch and English.
 
@@ -319,7 +343,7 @@ Release order:
 2. 9.3b2: web interface security.
 3. Extra betas for bug fixes and security testing where needed.
 4. 9.3 stable: both parts fully tested.
-5. 9.4: Docker for AMD64 and ARM64, alongside the regular Windows release, with database export and import.
+5. 9.4: Docker for AMD64 and ARM64, alongside the regular Windows release, with database and spotter identity export and import.
 6. 10.0: native Linux support.
 
 Further development stays dependent on user feedback and interest.
