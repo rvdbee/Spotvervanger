@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import binascii
 import functools
+import inspect
 import ipaddress
 import json
 import logging
@@ -148,6 +149,18 @@ def secrets_to_forget(old: dict, new: dict) -> list[str]:
     if sab(old.get("sab_url")) != sab(new.get("sab_url")):
         out.append("sab_apikey")
     return out
+
+
+# Nieuwere FastAPI-versies kunnen zelf OpenTelemetry-gegevens bijhouden (verzoeken, foutmeldingen) en, met extra
+# pakketten en instellingen op de pc (FASTAPI_OTEL_AUTO_CONFIGURE, OTEL_EXPORTER_*), naar een server sturen.
+# Spotvervanger meet en verstuurt nooit iets: altijd uit, wat er ook op de pc is ingesteld of geïnstalleerd.
+NO_TELEMETRY = {"tracing": False, "metrics": False, "logs": False, "operation_spans": False,
+                "auto_configure": False}
+
+
+def _fastapi_options() -> dict:
+    """Extra opties voor FastAPI(); een oudere versie (vanaf de broncode) kent 'telemetry' nog niet."""
+    return {"telemetry": dict(NO_TELEMETRY)} if "telemetry" in inspect.signature(FastAPI).parameters else {}
 
 
 def fast_json(data) -> Response:
@@ -335,7 +348,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         upd.stop()
         svc.stop()
 
-    app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan)
+    app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan, **_fastapi_options())
     app.add_middleware(BodyLimit)  # als eerste: binnen 'guard' en 'language', zodat die ook hierbij werken
     app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
     extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}

@@ -215,6 +215,27 @@ def test_secrets_not_sent_to_a_changed_server(client):
     assert "password" in en["notice"].lower()
 
 
+# ---------- Geen telemetrie van FastAPI (sinds 9.2) ----------
+def test_fastapi_telemetry_always_off(tmp_path, monkeypatch):
+    """Nieuwere FastAPI-versies kunnen zelf meten en (met instellingen op de pc) naar een server sturen. Bij
+    Spotvervanger staat dat altijd uit, ook als iemand die instellingen op de pc heeft staan."""
+    from fastapi import FastAPI
+    monkeypatch.setenv("FASTAPI_OTEL_AUTO_CONFIGURE", "true")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://example.invalid:4318")
+    app = create_app(db_path=str(tmp_path / "t.db"), data_dir=str(tmp_path), start_scheduler=False)
+    if not hasattr(app, "_telemetry"):
+        pytest.skip("deze FastAPI-versie kent geen telemetrie")
+    assert {k: app._telemetry[k] for k in ("tracing", "metrics", "logs", "operation_spans", "auto_configure")} \
+        == dict.fromkeys(("tracing", "metrics", "logs", "operation_spans", "auto_configure"), False)
+    assert not app._native_telemetry.enabled()
+    with TestClient(app, base_url="http://127.0.0.1:8765") as c:  # opstarten probeert niets te verbinden
+        assert c.get("/api/status").status_code == 200
+    # Zonder die keuze zou FastAPI met deze instellingen bij het opstarten wél gaan exporteren (en hier,
+    # zonder de extra pakketten, een foutmelding loggen): de test hierboven bewijst dus echt iets
+    plain = FastAPI()
+    assert plain._telemetry["auto_configure"] is True and plain._telemetry["tracing"] is True
+
+
 # ---------- SABnzbd: de API-key nooit in een melding (CodeQL, sinds 9.1) ----------
 def test_sab_key_never_in_messages(tmp_path):
     import httpx
