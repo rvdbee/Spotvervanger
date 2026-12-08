@@ -142,6 +142,14 @@ De app is getest met 2,2 miljoen spots en 3 miljoen reacties: de lijst en het se
 interface ook tijdens het binnenhalen even snel blijft. De database wordt ruim 1 GB.
 Reacties ophalen bij een spot kost een paar steekproeven en één zoekopdracht op de server, meestal 1 tot 3 seconden.
 
+*Zoeken in omschrijvingen* (vanaf 9.3b1) is getest met 2,5 miljoen spots en testteksten van gemiddeld 100 woorden.
+De zoekdatabase werd zo'n 50 MB per 100.000 spots: 200 MB voor de 412.000 spots van de laatste 90 dagen in de test,
+1,2 GB voor alles. Hoe groot hij bij jou is, zie je bij Instellingen. Zoeken op hele woorden duurt ook met alles 0,01
+tot 0,03 seconde; met een sterretje (`seizoen*`) 0,1 tot 0,5 seconde, bij een heel kort begin (`ka*`) tot
+1,5 seconde. Vullen ging tegen een testserver op dezelfde pc met zo'n 1.350 spots per seconde (alles in een half uur)
+en kostte ongeveer een vijfde van één processorkern; via internet hangt het af van je provider en je verbinding.
+Het gewone zoeken bleef even snel, ook tijdens het vullen.
+
 ## Bijwerken naar een nieuwe versie
 
 Vanaf versie 9.0 werkt Spotvervanger zichzelf bij. Is er een nieuwe versie, dan staat dat rechtsboven in de app,

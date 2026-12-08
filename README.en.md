@@ -142,6 +142,14 @@ about 0.01 seconds, and searching for a word usually takes 0.01 to 0.15 seconds.
 process, so the interface stays just as fast while spots are coming in. The database grows to over 1 GB.
 Fetching the comments on a spot takes a few samples and one search on the server, usually 1 to 3 seconds.
 
+*Search in descriptions* (from 9.3b1) has been tested with 2.5 million spots and test texts of 100 words on average.
+The search database came to about 50 MB per 100,000 spots: 200 MB for the 412,000 spots of the last 90 days in the
+test, 1.2 GB for everything. Settings shows how big yours is. Searching for whole words takes 0.01 to 0.03 seconds,
+even with everything; with an asterisk (`season*`) 0.1 to 0.5 seconds, and up to 1.5 seconds for a very short
+start (`ka*`). Filling it ran at about 1,350 spots per second against a test server on the same PC (everything in
+half an hour) and took about a fifth of one CPU core; over the internet it depends on your provider and connection.
+Regular search stayed just as fast, also while filling.
+
 ## Updating to a new version
 
 From version 9.0 on, Spotvervanger updates itself. When a new version is available, the top right of the app says
