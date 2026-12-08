@@ -368,6 +368,7 @@ class Worker:
         self.counts: dict[int, int] = {}
         self.total = 0
         self.rate = 0.0
+        self._tick, self._tick_rows = 0.0, 0   # begin en grootte van de vorige ronde, voor de snelheid
         self.state = "starting"
         self.error = ""
         self.backoff = 0.0          # tot dit moment (monotonic) niets proberen na een fout
@@ -521,7 +522,13 @@ class Worker:
             "ORDER BY s.id DESC LIMIT ?", (self.hi, low, size)).fetchall()
         if not rows:
             return self._idle(low)
-        t0 = time.monotonic()
+        # Snelheid over de hele ronde (ophalen, verwerken, opslaan en rusten), zodat de resterende tijd klopt.
+        # Na een langere pauze (sync of download ging voor) begint de meting opnieuw.
+        now = time.monotonic()
+        if self._tick and now - self._tick < 60:
+            inst = self._tick_rows / (now - self._tick)
+            self.rate = inst if not self.rate else 0.8 * self.rate + 0.2 * inst
+        self._tick, self._tick_rows = now, len(rows)
         fetch = [r for r in rows if not r["hidden"] & HIDE_WITHDRAWN]
         marks = [(r["id"], WITHDRAWN) for r in rows if r["hidden"] & HIDE_WITHDRAWN]
         try:
@@ -553,8 +560,6 @@ class Worker:
             self.counts[status] = self.counts.get(status, 0) + 1
         self.hi = rows[-1]["id"]
         self.backoff = self.backoff_delay = 0.0
-        elapsed = max(time.monotonic() - t0, 1e-3)
-        self.rate = len(rows) / elapsed if not self.rate else 0.8 * self.rate + 0.2 * len(rows) / elapsed
         self.state, self.error = "running", ""
         self.last_written = time.monotonic()
         self.store.save(docs, marks, self.progress())
