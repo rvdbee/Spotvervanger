@@ -20,9 +20,15 @@ permissions:
   contents: read  # alleen de job 'release' mag schrijven
 
 env:
-  # De nieuwste Python 3.14 van python.org (met zijn OpenSSL, Expat en SQLite) gaat mee in de zip.
-  # 3.13 krijgt alleen nog beveiligingsfixes als broncode, zonder nieuwe Windows-versies.
+  # Python 3.14 voor de tests en om de pakketten te installeren (3.13 krijgt alleen nog beveiligingsfixes als
+  # broncode, zonder nieuwe Windows-versies).
   PYTHON_VERSION: "3.14"
+  # De losse (embeddable) Python van python.org die in de zip gaat, met zijn OpenSSL, Expat en SQLite.
+  # Vast nummer en vaste SHA-256, zodat elke pull request laat zien welke Python meegaat en een andere download
+  # wordt geweigerd. Bijwerken: beide overnemen van de releasepagina op python.org (Windows embeddable
+  # package (64-bit)) en VERSION ophogen. Zo hoeven we niet te wachten tot setup-python de nieuwe versie kent.
+  EMBED_PYTHON: "3.14.11"
+  EMBED_SHA256: "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}
@@ -84,12 +90,18 @@ jobs:
           echo "appver=$APPVER" >> "$GITHUB_OUTPUT"
       - name: Losse Python van python.org met de pakketten erin
         run: |
-          VER=$(python -c "import platform; print(platform.python_version())")
-          TAG=$(python -c "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]}')")
+          VER="$EMBED_PYTHON"
+          TAG=$(echo "$VER" | cut -d. -f1-2 | tr -d .)
+          # Pakketten met gecompileerde delen (pydantic-core) moeten bij dezelfde 3.x passen
+          HAVE=$(python -c "import sys; print(f'{sys.version_info[0]}{sys.version_info[1]}')")
+          if [ "$HAVE" != "$TAG" ]; then echo "::error::EMBED_PYTHON $VER past niet bij PYTHON_VERSION"; exit 1; fi
           APP="dist/$OUT"
           V="$APP/app/$APPVER"
           mkdir -p "$V/python"
           curl -fsSL -o embed.zip "https://www.python.org/ftp/python/$VER/python-$VER-embed-amd64.zip"
+          GOT=$(python -c "import hashlib; print(hashlib.sha256(open('embed.zip', 'rb').read()).hexdigest())")
+          echo "python-$VER-embed-amd64.zip SHA-256 $GOT"
+          if [ "$GOT" != "$EMBED_SHA256" ]; then echo "::error::SHA-256 van de losse Python klopt niet met EMBED_SHA256"; exit 1; fi
           python -m zipfile -e embed.zip "$V/python"
           python -m pip install --disable-pip-version-check -q --no-compile \
             --target "$V/python/Lib/site-packages" -r "$SRC/requirements.txt"
@@ -107,12 +119,19 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/parts.py" <<'PY'
           import pyexpat, sqlite3, ssl, sys
+          from importlib.metadata import distributions
           o = ssl.OPENSSL_VERSION.split()
           print(f"Python {sys.version.split()[0]}, OpenSSL {o[1]}, Expat {pyexpat.EXPAT_VERSION.split('_')[-1]}, "
                 f"SQLite {sqlite3.sqlite_version}")
+          print("Pakketten:", ", ".join(sorted(f"{d.metadata['Name']} {d.version}" for d in distributions())))
           PY
-          PARTS=$("dist/$OUT/app/$APPVER/python/python.exe" "$RUNNER_TEMP/parts.py" | tr -d '\r')
-          echo "$PARTS"
+          ALL=$("dist/$OUT/app/$APPVER/python/python.exe" "$RUNNER_TEMP/parts.py" | tr -d '\r')
+          echo "$ALL"
+          PARTS=$(echo "$ALL" | head -1)
+          case "$PARTS" in
+            "Python $EMBED_PYTHON,"*) ;;
+            *) echo "::error::In de zip zit niet Python $EMBED_PYTHON"; exit 1 ;;
+          esac
           echo "components=$PARTS" >> "$GITHUB_OUTPUT"
       - name: Bekende kwetsbaarheden in de meegeleverde pakketten (pip-audit)
         run: |
@@ -277,6 +296,12 @@ jobs:
           **Bètaversie** om nieuwe functies eerder te proberen. Liever een stabiele versie? Kies dan de nieuwste versie zonder *Pre-release*. / **Beta version** to try new features early. Prefer a stable version? Pick the newest release without *Pre-release*.
 
           EOF
+            fi
+            # Wat er nieuw is, uit release-notes/<versie>.md in de repository (als dat bestand er is)
+            if gh api "repos/$GITHUB_REPOSITORY/contents/release-notes/$APPVER.md?ref=$GITHUB_SHA" \
+                 -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/new.md" 2> /dev/null; then
+              cat "$RUNNER_TEMP/new.md" >> "$RUNNER_TEMP/notes.md"
+              printf '\n---\n\n' >> "$RUNNER_TEMP/notes.md"
             fi
             cat >> "$RUNNER_TEMP/notes.md" <<EOF
           Download $OUT-windows.zip, pak hem uit en dubbelklik op start.bat in de map $OUT. Python zit erin, je hoeft niets te installeren.

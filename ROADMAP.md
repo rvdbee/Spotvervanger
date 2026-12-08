@@ -18,16 +18,17 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [x] Beveiligingsverbeteringen uit de CodeQL-scan (onder meer: de SABnzbd API-key komt nooit meer in een foutmelding).
 - Beide meldingen gelden alleen voor stabiele releases en werken vanaf 9.1; versie 9.0 kent deze nieuwe velden in het manifest nog niet.
 
-## Versie 9.2 – Gepland
-- [ ] Nieuwe Python-versie met bijgewerkte componenten
-- [ ] Beveiligingsverbeteringen naar aanleiding van een externe review ([#23](https://github.com/rvdbee/Spotvervanger/issues/23) t/m [#27](https://github.com/rvdbee/Spotvervanger/issues/27)):
-  - [ ] Een spot wordt altijd echt naar SABnzbd gestuurd; alleen de demo-modus slaat dat over, niet de message-id van een spot.
-  - [ ] Bewaarde NZB's en afbeeldingen krijgen een unieke bestandsnaam, zodat spots elkaars bestanden niet kunnen krijgen.
-  - [ ] Afbeeldingen alleen ophalen voor spots die in de database staan.
-  - [ ] Een gewone spot met een titel als "Delete iemand@... - uitleg" wordt niet meer als intrekbericht gezien.
-  - [ ] Grenzen aan het geheugen voor geopende spots en aan de grootte van verzoeken.
-  - [ ] SECURITY.md aangevuld met zwaktes die uit het Spotnet-protocol zelf komen.
-- [ ] SABnzbd sneller bereiken: bij `localhost` direct 127.0.0.1 gebruiken (Windows probeert eerst IPv6 en verliest daar 2 seconden per aanroep) en de verbinding hergebruiken. Een ander ingesteld adres of andere naam blijft ongewijzigd.
+## Versie 9.2 – In bèta (9.2b1)
+- [x] Nieuwe Python-versie met bijgewerkte componenten: Python 3.14.11 met OpenSSL 3.5.10 en Expat 2.11.0, en de nieuwste versies van de pakketten.
+- [x] Beveiligingsverbeteringen naar aanleiding van een externe review ([#23](https://github.com/rvdbee/Spotvervanger/issues/23) t/m [#27](https://github.com/rvdbee/Spotvervanger/issues/27)):
+  - [x] Een spot wordt altijd echt naar SABnzbd gestuurd; alleen de demo-modus slaat dat over, niet de message-id van een spot.
+  - [x] Bewaarde NZB's en afbeeldingen krijgen een unieke bestandsnaam, zodat spots elkaars bestanden niet kunnen krijgen.
+  - [x] Afbeeldingen alleen ophalen voor spots die in de database staan.
+  - [x] Een gewone spot met een titel als "Delete iemand@... - uitleg" wordt niet meer als intrekbericht gezien.
+  - [x] Grenzen aan het geheugen voor geopende spots en aan de grootte van verzoeken.
+  - [x] SECURITY.md aangevuld met zwaktes die uit het Spotnet-protocol zelf komen.
+- [x] SABnzbd sneller bereiken: bij `localhost` direct 127.0.0.1 gebruiken (Windows probeert eerst IPv6 en verliest daar 2 seconden per aanroep) en de verbinding hergebruiken. Een ander ingesteld adres of andere naam blijft ongewijzigd.
+- [x] Sneller openen: de zoekbalk is meteen te gebruiken, taal, status en lijst worden tegelijk opgehaald, en een lange lijst wordt in stukjes getekend (eerst wat in beeld staat).
 
 ## Versie 9.3 – Zoeken in omschrijvingen en beveiliging van de webinterface (gepland)
 Twee onderdelen die los van elkaar worden ontwikkeld en getest, zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is: eerst 9.3b1 met zoeken in omschrijvingen, dan 9.3b2 met de beveiliging van de webinterface, zo nodig gevolgd door extra bèta's voor bugfixes en beveiligingstests. De stabiele 9.3 verschijnt pas als beide onderdelen volledig getest zijn.
@@ -205,16 +206,17 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [x] Security improvements from the CodeQL scan (among others: the SABnzbd API key never ends up in an error message).
 - Both notices are only for stable releases and work from 9.1 onwards; version 9.0 does not know these new manifest fields yet.
 
-### Version 9.2 – Planned
-- [ ] New Python version with updated components
-- [ ] Security improvements following an external review ([#23](https://github.com/rvdbee/Spotvervanger/issues/23) to [#27](https://github.com/rvdbee/Spotvervanger/issues/27)):
-  - [ ] A spot is always really sent to SABnzbd; only demo mode skips that, not the message-id of a spot.
-  - [ ] Saved NZBs and images get a unique file name, so spots cannot get each other's files.
-  - [ ] Images are only fetched for spots that are in the database.
-  - [ ] A regular spot with a title like "Delete someone@... - explanation" is no longer taken for a withdrawal.
-  - [ ] Limits on the memory for opened spots and on the size of requests.
-  - [ ] SECURITY.md extended with weaknesses that come from the Spotnet protocol itself.
-- [ ] Reach SABnzbd faster: use 127.0.0.1 directly for `localhost` (Windows tries IPv6 first and loses 2 seconds per call there) and reuse the connection. Any other configured address or name is left unchanged.
+### Version 9.2 – In beta (9.2b1)
+- [x] New Python version with updated components: Python 3.14.11 with OpenSSL 3.5.10 and Expat 2.11.0, and the newest versions of the packages.
+- [x] Security improvements following an external review ([#23](https://github.com/rvdbee/Spotvervanger/issues/23) to [#27](https://github.com/rvdbee/Spotvervanger/issues/27)):
+  - [x] A spot is always really sent to SABnzbd; only demo mode skips that, not the message-id of a spot.
+  - [x] Saved NZBs and images get a unique file name, so spots cannot get each other's files.
+  - [x] Images are only fetched for spots that are in the database.
+  - [x] A regular spot with a title like "Delete someone@... - explanation" is no longer taken for a withdrawal.
+  - [x] Limits on the memory for opened spots and on the size of requests.
+  - [x] SECURITY.md extended with weaknesses that come from the Spotnet protocol itself.
+- [x] Reach SABnzbd faster: use 127.0.0.1 directly for `localhost` (Windows tries IPv6 first and loses 2 seconds per call there) and reuse the connection. Any other configured address or name is left unchanged.
+- [x] Faster startup: the search bar can be used right away, language, status and list are fetched at the same time, and a long list is drawn in pieces (what is on screen first).
 
 ### Version 9.3 – Search in descriptions and web interface security (planned)
 Two parts that are developed and tested separately, so a problem in one part is easy to recognise and isolate: first 9.3b1 with search in descriptions, then 9.3b2 with web interface security, followed if needed by extra betas for bug fixes and security testing. The stable 9.3 only comes out once both parts have been fully tested.

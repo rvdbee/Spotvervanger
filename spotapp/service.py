@@ -192,6 +192,8 @@ class SpotService:
         self._sync_lock = threading.Lock()
         self._nntp_factory = nntp_factory
         self._sab_transport = sab_transport
+        self._sab: tuple[tuple[str, str], Sab] | None = None  # ((adres, API-key), koppeling), zie sab()
+        self._sab_lock = threading.Lock()
         self._stop = threading.Event()
         self._ctx = multiprocessing.get_context("spawn")
         self._proc = None
@@ -219,10 +221,17 @@ class SpotService:
         return NNTP(host or s["nntp_host"], int(s["nntp_port"]), bool(s["nntp_ssl"]), s["nntp_user"], s["nntp_pass"])
 
     def sab(self) -> Sab:
+        """De koppeling met SABnzbd. Zolang adres en API-key gelijk blijven steeds dezelfde, zodat de
+        verbinding wordt hergebruikt in plaats van elke keer (elke 10 seconden de wachtrij) opnieuw opgezet."""
         s = self.db.settings()
         if not s["sab_apikey"]:
             raise SabError(N_("Vul eerst de SABnzbd API-key in bij Instellingen"))
-        return Sab(s["sab_url"], s["sab_apikey"], transport=self._sab_transport)
+        key = (s["sab_url"], s["sab_apikey"])
+        with self._sab_lock:
+            if self._sab is None or self._sab[0] != key:
+                # De vorige niet sluiten: misschien loopt er nog een verzoek mee. Die ruimt Python zelf op.
+                self._sab = (key, Sab(s["sab_url"], s["sab_apikey"], transport=self._sab_transport))
+            return self._sab[1]
 
     def prefs(self) -> Prefs:
         s = self.db.settings()
