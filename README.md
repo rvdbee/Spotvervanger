@@ -56,6 +56,14 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Geen dubbele downloads**: wat je al verstuurd hebt krijgt een vinkje, en wordt bij een seizoen overgeslagen.
 - **Filters**: periode, minimale kwaliteit, alleen NL-ondertitels, verberg wat je al hebt.
   Zoeken met `-woord` sluit iets uit (bijv. `-cam`). Druk op `/` om te zoeken.
+- **Zoeken in omschrijvingen** (vanaf 9.3b1, standaard uit): zet het aan bij Instellingen → *Zoeken in
+  omschrijvingen* en kies hoe ver terug (30 dagen tot alles, standaard 90 dagen). De app haalt dan op de achtergrond
+  de omschrijvingen op, nieuwste eerst, via eigen verbindingen met je Usenet-server (standaard 2), en zet ze in een
+  aparte zoekdatabase. Het gewone ophalen van spots en downloads in SABnzbd gaan altijd voor. In de zoekbalk staat
+  dan het vinkje *Ook zoeken in omschrijvingen*; zonder dat vinkje zoekt hij zoals altijd op titel, afzender en tag,
+  en net zo snel. Accenten maken niet uit (*cafe* vindt *café*), en met een sterretje zoek je op het begin van een
+  woord (`seizoen*` vindt ook *seizoenen*). Bij Instellingen zie je de voortgang, kun je pauzeren (blijft na een
+  herstart gepauzeerd) en kun je de zoekdatabase wissen. Afbeeldingen en NZB's worden niet opgehaald.
 - **Wachtrij**: rechtsboven zie je hoeveel er in SABnzbd staat en hoe snel het gaat.
 - **Nieuw is dikgedrukt**: spots die erbij kwamen sinds je het programma de vorige keer open had, staan
   vetgedrukt (net als in Spotnet). Laat je het programma openstaan, dan komen er elk half uur nieuwe
@@ -182,6 +190,8 @@ in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
   Verwijder je dit bestand, dan begint hij opnieuw (instellingen moet je dan ook opnieuw invullen).
 - `data/nzb-cache/`: opgehaalde NZB's.
 - `data/image-cache/`: afbeeldingen van spots die je hebt geopend.
+- `data/descriptions.db`: de zoekdatabase voor *Zoeken in omschrijvingen* (alleen als je dat aanzet). Los te wissen
+  bij Instellingen; de spots zelf staan in `spots.db` en blijven gewoon staan.
 
 ## Een taal toevoegen
 

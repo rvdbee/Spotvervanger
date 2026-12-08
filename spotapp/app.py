@@ -25,6 +25,7 @@ from pydantic import BaseModel
 
 from . import i18n, spotnet, winshortcut
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS
+from .descindex import DescIndexer, norm_connections, norm_days
 from .i18n import N_, tr, tr_msg
 from .nntp import NNTPError
 from .releases import quality_label
@@ -186,6 +187,7 @@ def _slim(s: dict, prefs=None) -> dict:
         "hdr": rel.get("hdr", ""), "codec": rel.get("codec", ""), "source": rel.get("source", ""),
         "is_3d": rel.get("is_3d", False), "dutch": rel.get("dutch", False),
         "downloaded": bool(s.get("downloaded_at")),
+        "desc": bool(s.get("via_desc")),  # alleen gevonden in de omschrijving (Ook zoeken in omschrijvingen)
         "ep": ep_label(s.get("season"), s.get("episode"), s.get("episode_end"), s.get("season_end"))
         if s.get("kind") == "serie" else "",
     }
@@ -336,21 +338,26 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     if demo:
         svc.demo = True  # eigen spots en intrekkingen gaan dan niet naar de server
     upd = Updater(db, layout)
+    desc = DescIndexer(db, data, svc)  # zoeken in omschrijvingen: aparte zoekdatabase (zie descindex.py)
+    desc.demo = demo
 
     @asynccontextmanager
     async def lifespan(_app):
         if start_scheduler:
             threading.Thread(target=svc.drop_old_cache_files, name="cache-opruimen", daemon=True).start()
             svc.start_scheduler()
+            desc.start()
             if not demo:
                 upd.start()
         yield
         upd.stop()
+        desc.stop()
         svc.stop()
 
     app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan, **_fastapi_options())
     app.add_middleware(BodyLimit)  # als eerste: binnen 'guard' en 'language', zodat die ook hierbij werken
     app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
+    app.state.desc = desc
     extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
     images = {"v": image_mode(db.settings())}  # bijgewerkt bij het opslaan van de instellingen
 
@@ -471,24 +478,31 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "configured": {"nntp": bool(s["nntp_user"]), "sab": bool(s["sab_apikey"])},
             "hide_erotiek": s["hide_erotiek"],
             "hide_erotiek_all": s["hide_erotiek_all"],
+            "desc_search": desc.enabled(s),  # vinkje "Ook zoeken in omschrijvingen" in de zoekbalk
             "update": upd.brief(),
         }
 
     @app.get("/api/spots")
     def spots(category: str | None = None, q: str = "", days: int = 0, min_res: int = 0,
               nlsub: bool = False, hide_dl: bool = False, group: bool = True, limit: int = 1000,
-              only_new: bool = False):
+              only_new: bool = False, desc_q: bool = False):
         prefs = svc.prefs()
+        use_desc = desc_q and bool(q.strip()) and desc.enabled()  # vinkje "Ook zoeken in omschrijvingen"
         rows = db.query_spots(category or None, q, since_from_days(days), min_res, nlsub, hide_dl,
                               excluded_cats(category), min(max(limit, 1), 5000),
-                              new_after=seen["baseline"] if only_new else 0)
+                              new_after=seen["baseline"] if only_new else 0, desc=desc if use_desc else None)
         if not group:
             groups = [{"key": r["messageid"], "variants": [slim(r)], "count": 1,
                        "downloaded": bool(r.get("downloaded_at"))} for r in rows]
         else:
             groups = [{"key": g["key"], "variants": [slim(v) for v in g["variants"]], "count": g["count"],
                        "downloaded": g["downloaded"]} for g in group_variants(rows, prefs)]
-        return fast_json({"groups": groups, "total": len(rows), "limit": limit, "new_after": seen["baseline"]})
+        out = {"groups": groups, "total": len(rows), "limit": limit, "new_after": seen["baseline"]}
+        if use_desc:
+            st = desc.status()
+            out["desc"] = {"complete": st["complete"], "pct": st["pct"], "error": desc.error,
+                           "state": st["state"]}
+        return fast_json(out)
 
     @app.get("/api/series")
     def series_list(q: str = "", days: int = 0):
@@ -850,6 +864,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             clean["language"] = ""  # automatisch (taal van de browser)
         if "images" in clean:
             clean["images"] = image_mode(clean)
+        if "desc_days" in clean:
+            clean["desc_days"] = norm_days(clean["desc_days"])
+        if "desc_connections" in clean:
+            clean["desc_connections"] = norm_connections(clean["desc_connections"])
+        if clean.get("desc_search") in (True, "true", "on", "1") and not desc.available:
+            clean["desc_search"] = False  # deze SQLite kan het niet (zie /api/desc)
         old = db.settings()
         forgotten = [k for k in secrets_to_forget(old, {**old, **clean}) if old.get(k) and k not in clean]
         for k in forgotten:  # niet opnieuw ingevuld: wissen, niet meesturen naar de nieuwe server
@@ -859,6 +879,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         lang_choice["v"] = str(saved.get("language") or "")
         images["v"] = image_mode(saved)
         svc.server_changed()  # mogelijk andere server of inlog
+        desc.changed()        # zoeken in omschrijvingen aan of uit, andere periode of server
         try:  # 'nieuwe afzenders verbergen' meteen toepassen (of terugdraaien)
             if db.refresh_new_posters():
                 cache.clear()
@@ -916,6 +937,40 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise busy(e)
         cache.clear()
         return {"deleted": n, "counts": db.history_counts()}
+
+    # --- zoeken in omschrijvingen (zie descindex.py) ---
+    @app.get("/api/desc")
+    def desc_status():
+        return desc.status()
+
+    @app.post("/api/desc/pause")
+    def desc_pause():
+        try:
+            desc.set_paused(True)
+        except sqlite3.Error as e:
+            raise HTTPException(503, tr("Zoekdatabase niet bereikbaar: {err}", err=str(e)))
+        return desc.status()
+
+    @app.post("/api/desc/resume")
+    def desc_resume():
+        try:
+            desc.set_paused(False)
+        except sqlite3.Error as e:
+            raise HTTPException(503, tr("Zoekdatabase niet bereikbaar: {err}", err=str(e)))
+        return desc.status()
+
+    @app.post("/api/desc/wipe")
+    def desc_wipe():
+        """De zoekdatabase wissen (een apart bestand; de gewone database blijft zoals hij is). Zoeken in
+        omschrijvingen gaat daarbij uit."""
+        try:
+            ok = desc.wipe()
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        if not ok:
+            raise HTTPException(409, tr("De zoekdatabase kon niet helemaal worden gewist. Probeer het na een "
+                                        "herstart van Spotvervanger nog eens."))
+        return desc.status()
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

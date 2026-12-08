@@ -1,6 +1,8 @@
 # Maakt de Windows-zip met Python erin: uitpakken en start.bat dubbelklikken is genoeg.
 # Bij elke nieuwe versie (VERSION gewijzigd op main) komt de zip onder Releases; een versie met een
 # letter erin (9.0b1, 9.0rc1) wordt een pre-release (bèta) die gewone gebruikers niet krijgen.
+# Sinds 9.3b1 eerst als concept (draft, zie RELEASE_AS_DRAFT): onzichtbaar voor gebruikers en voor de updater
+# in de app, tot de release met de hand wordt gepubliceerd. De tag v<versie> ontstaat pas bij publiceren.
 # Opbouw van de zip: start.bat en de README's bovenin, het programma met Python in app/<versie>
 # (zie spotapp/update.py: zo kan de app zichzelf bijwerken).
 # Elke release krijgt Spotvervanger-<versie>-update.json: een manifest (versie, grootte, SHA-256 van de zip)
@@ -29,6 +31,10 @@ env:
   # package (64-bit)) en VERSION ophogen. Zo hoeven we niet te wachten tot setup-python de nieuwe versie kent.
   EMBED_PYTHON: "3.14.11"
   EMBED_SHA256: "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
+  # "true": een nieuwe release wordt een concept (draft). Dan eerst zelf de zip testen en daarna publiceren:
+  # Releases > het concept > Edit (potloodje) > Publish release. Pas dan zien gebruikers (en de updater in de
+  # app) hem. Bij een bèta blijft "Set as a pre-release" aangevinkt. "false": meteen publiceren, zoals tot 9.2.
+  RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}
@@ -312,6 +318,13 @@ jobs:
 
           Meegeleverd / included: $COMPONENTS. De app installeert een nieuwe versie alleen als de handtekening in $MAN klopt. / The app only installs a new version when the signature in $MAN is valid.
           EOF
-            gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE
+            DRAFT=""
+            if [ "$RELEASE_AS_DRAFT" = "true" ]; then DRAFT="--draft"; fi
+            # Bij een concept bestaat de tag nog niet: GitHub maakt hem bij publiceren op deze commit (--target)
+            URL=$(gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE $DRAFT)
+            echo "$URL"
+            if [ -n "$DRAFT" ]; then
+              echo "Concept-release (draft) $APPVER: $URL. Nog niet zichtbaar voor gebruikers en de updater; publiceren via Edit > Publish release." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi

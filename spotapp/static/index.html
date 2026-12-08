@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spotvervanger</title>
-<link rel="stylesheet" href="/static/style.css?v=16">
+<link rel="stylesheet" href="/static/style.css?v=17">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
 </head>
 <body class="i18n-wait">
@@ -12,6 +12,7 @@
   <div class="brand">Spot<span>vervanger</span></div>
   <div class="search">
     <input id="q" type="search" placeholder="Zoeken op titel, afzender of tag  ( / )   tip: -cam sluit uit" autocomplete="off">
+    <label id="q-desc-box" class="q-desc hidden" title="Ook in de omschrijvingen uit de zoekdatabase zoeken (Instellingen). Hele woorden; seizoen* vindt ook seizoenen."><input type="checkbox" id="q-desc"> Ook zoeken in omschrijvingen</label>
   </div>
   <div class="top-right">
     <div id="queue" class="queue" title="SABnzbd-wachtrij"></div>
@@ -141,6 +142,24 @@
           <option value="usenet">Alleen afbeeldingen van Usenet</option><option value="none">Geen afbeeldingen</option></select></label>
         <p class="hint">Een plaatje op een andere website haalt je browser daar rechtstreeks op: die website ziet dan je IP-adres en welke spot je opent. Plaatjes van Usenet komen via je eigen provider.</p>
       </fieldset>
+      <fieldset id="desc-box"><legend>Zoeken in omschrijvingen</legend>
+        <label class="chk"><input name="desc_search" type="checkbox"> Zoeken in omschrijvingen inschakelen</label>
+        <p class="hint">Spotvervanger haalt dan op de achtergrond de omschrijvingen van spots op en zet ze in een aparte zoekdatabase. Daarna staat in de zoekbalk het vinkje Ook zoeken in omschrijvingen. Het gewone ophalen van spots en je downloads in SABnzbd gaan altijd voor.</p>
+        <p class="hint hidden" id="desc-unavailable">Dit kan niet met deze versie van SQLite (nodig: 3.43 of nieuwer). In de Windows-zip zit een goede versie.</p>
+        <div class="row2"><label>Hoe ver terug <select name="desc_days"><option value="30">30 dagen</option><option value="90">90 dagen</option>
+          <option value="365">1 jaar</option><option value="1095">3 jaar</option><option value="1825">5 jaar</option>
+          <option value="3650">10 jaar</option><option value="0">Alles</option></select></label>
+        <label>Verbindingen met je Usenet-server <input name="desc_connections" type="number" min="1" max="8"></label></div>
+        <p class="hint">Elke verbinding telt mee voor het maximum van je provider, samen met SABnzbd. Een kortere periode haalt de oudere omschrijvingen uit de zoekdatabase.</p>
+        <div id="desc-panel" class="desc-panel hidden">
+          <div class="desc-bar"><span id="desc-fill"></span></div>
+          <p id="desc-state" class="desc-state"></p>
+          <p id="desc-numbers" class="hint"></p>
+          <div class="update-actions"><button type="button" class="btn small" id="desc-pause">Pauzeren</button>
+            <button type="button" class="btn small" id="desc-wipe">Zoekdatabase wissen</button></div>
+          <p class="hint">Wissen haalt alleen de aparte zoekdatabase weg, niet je spots. Zoeken in omschrijvingen gaat daarbij uit.</p>
+        </div>
+      </fieldset>
       <fieldset><legend>Afzenders</legend>
         <p class="hint">Klik in de lijst op 🚫 bij een afzender om hem te blokkeren. Zijn spots verdwijnen dan overal: lijst, zoeken, tellers en series.</p>
         <div id="blocked-list" class="blocked-list"></div>
@@ -218,6 +237,6 @@
 </div>
 
 <div id="toasts" class="toasts"></div>
-<script src="/static/app.js?v=16"></script>
+<script src="/static/app.js?v=17"></script>
 </body>
 </html>

@@ -44,7 +44,12 @@ const state = {
   groups: [], selected: new Set(), open: new Set(), lastIdx: null, show: null, shows: [], status: null,
   newAfter: Infinity,  // spots met een hoger artikelnummer zijn nieuw (dikgedrukt); komt van de server
   detail: null,        // de geopende spot: { mid, seq, cmts }
+  desc: false,         // vinkje "Ook zoeken in omschrijvingen" (bewaard in de browser)
 };
+const DESC_KEY = "spotapp-q-desc";
+try { state.desc = localStorage.getItem(DESC_KEY) === "1"; } catch { /* leeg */ }
+// Alleen als zoeken in omschrijvingen in Instellingen aanstaat
+const descOn = () => !!(state.desc && state.status?.desc_search);
 const isNew = (s) => (s.artnum || 0) > state.newAfter;
 
 async function api(path, opts = {}) {
@@ -103,6 +108,7 @@ function badges(s, { withEp = true } = {}) {
   if (s.is_3d) b.push('<span class="badge d3">3D</span>');
   if (s.source) b.push(`<span class="badge">${esc({ "web-dl": "WEB-DL", webrip: "WEB", bluray: "BluRay", remux: "Remux", hdtv: "HDTV", dvd: "DVD" }[s.source] || s.source)}</span>`);
   if (s.downloaded) b.push(`<span class="badge done">${esc(t("✓ verstuurd"))}</span>`);
+  if (s.desc) b.push(`<span class="badge desc" title="${esc(t("Gevonden in de omschrijving"))}">${esc(t("omschrijving"))}</span>`);
   return b.join("");
 }
 
@@ -111,6 +117,7 @@ function readFilters() {
   return new URLSearchParams({
     category: state.category, q: state.q, days: state.days, min_res: state.minRes,
     nlsub: state.nlsub, hide_dl: state.hideDl, group: state.group, only_new: state.onlyNew,
+    ...(descOn() && state.q ? { desc_q: true } : {}),
   });
 }
 
@@ -145,6 +152,7 @@ async function loadList() {
     ? t("{titles} titels ({n} spots)", { titles: data.groups.length, n: data.total })
     : t(data.total === 1 ? "{n} spot" : "{n} spots", { n: data.total });
   if (data.total >= data.limit) $("#list-count").textContent += " · " + t("de nieuwste {n}, zoek of filter om verder te kijken", { n: data.limit });
+  if (data.desc) $("#list-count").textContent += " · " + descNote(data.desc);
   renderRows();
 }
 
@@ -1023,6 +1031,10 @@ async function loadStatus(pending) {
     bar.textContent = sy.message;
   } else bar.classList.add("hidden");
   renderVersionButton(st.update);
+  const box = $("#q-desc-box"), wasOn = !box.classList.contains("hidden") && state.desc;
+  box.classList.toggle("hidden", !st.desc_search);
+  $("#q-desc").checked = state.desc;
+  if (wasOn !== descOn() && state.q && state.view === "list") loadList().catch(() => {});
   $("#btn-sync").disabled = sy.running;
   $("#btn-sync").textContent = sy.running ? t("Bezig…") : t("Vernieuwen");
   if (wasRunning && !sy.running) {
@@ -1086,6 +1098,7 @@ async function openSettings() {
   $("#block-name").value = "";
   loadBlocked();
   loadWindows();
+  loadDesc(true);
   $("#settings").classList.remove("hidden");
 }
 
@@ -1190,6 +1203,100 @@ for (const which of ["sab", "nntp"]) {
       : "✗ " + r.error;
   };
 }
+
+// ---------- Zoeken in omschrijvingen (aparte zoekdatabase, zie descindex.py) ----------
+$("#q-desc").onchange = (e) => {
+  state.desc = e.target.checked;
+  try { localStorage.setItem(DESC_KEY, state.desc ? "1" : "0"); } catch { /* leeg */ }
+  if (state.q) { if (state.view !== "list") setView("list"); loadList().catch(toastError); }
+};
+function descNote(d) {  // achter het aantal gevonden spots
+  if (d.error === "slow") return t("omschrijvingen overgeslagen (te traag)");
+  if (d.error) return t("omschrijvingen overgeslagen (zoekdatabase niet bereikbaar)");
+  return d.complete ? t("ook in omschrijvingen gezocht") : t("ook in omschrijvingen gezocht ({pct}% opgehaald)", { pct: fmtPct(d.pct) });
+}
+const fmtPct = (p) => (p >= 10 ? Math.floor(p) : Math.floor((p || 0) * 10) / 10).toLocaleString(L.locale);  // nooit 100 als het nog niet klaar is
+function fmtDuration(sec) {
+  if (sec < 60) return t("minder dan een minuut");
+  const m = Math.round(sec / 60);
+  if (m < 60) return t("{n} min", { n: m });
+  return t("{h} uur {m} min", { h: Math.floor(m / 60), m: m % 60 });
+}
+let descTimer = null;
+async function loadDesc(first = false) {
+  if ($("#settings").classList.contains("hidden") && !first) { clearInterval(descTimer); descTimer = null; return; }
+  let st;
+  try { st = await api("/api/desc"); } catch { return; }
+  renderDesc(st);
+  if (first && !descTimer) descTimer = setInterval(() => loadDesc(), 2000);
+}
+function renderDesc(st) {
+  const f = $("#settings-form");
+  $("#desc-unavailable").classList.toggle("hidden", st.available);
+  for (const n of ["desc_search", "desc_days", "desc_connections"]) f.elements[n].disabled = !st.available;
+  const panel = $("#desc-panel");
+  panel.classList.toggle("hidden", !st.available || !(st.enabled || st.exists));
+  panel.classList.toggle("done", st.state === "done");
+  $("#desc-fill").style.width = `${Math.min(st.pct || 0, 100)}%`;
+  const texts = {
+    off: t("Uit. De zoekdatabase blijft bewaard tot je hem wist."),
+    starting: t("Wordt gestart…"),
+    cleanup: t("Zoekdatabase bijwerken…"),
+    compacting: t("Zoekdatabase opruimen…"),
+    running: st.rate ? t("Omschrijvingen ophalen: {n} per seconde, nog ongeveer {eta}", { n: fmtNum(st.rate), eta: fmtDuration(st.eta) })
+      : t("Omschrijvingen ophalen…"),
+    wait_sync: t("Wacht tot het ophalen van spots klaar is"),
+    wait_sab: t("Wacht tot SABnzbd klaar is met downloaden"),
+    done: t("Klaar. Nieuwe spots worden vanzelf meegenomen."),
+    paused: t("Gepauzeerd. Ook na een herstart blijft het gepauzeerd tot je op Hervatten klikt."),
+    error: t("Probleem: {err}. Het wordt later vanzelf opnieuw geprobeerd.", { err: st.error }),
+    no_server: t("Vul eerst je Usenet-server en inloggegevens in bij Instellingen"),
+    demo: t("Niet in de demo: daar is geen Usenet-server."),
+  };
+  const line = $("#desc-state");
+  line.textContent = texts[st.state] || "";
+  line.classList.toggle("err", st.state === "error");
+  $("#desc-numbers").textContent = st.total || st.exists ? [
+    t("{done} van {total} spots verwerkt ({pct}%)", { done: fmtNum(st.done), total: fmtNum(st.total), pct: fmtPct(st.pct) }),
+    t("{n} doorzoekbaar", { n: fmtNum(st.indexed) }),
+    ...(st.missing ? [t("{n} niet meer bij je provider", { n: fmtNum(st.missing) })] : []),
+    t("zoekdatabase {size}", { size: fmtSize(st.size) || "0 MB" }),
+  ].join(" · ") : "";
+  const pause = $("#desc-pause");
+  pause.textContent = st.paused ? t("Hervatten") : t("Pauzeren");
+  pause.dataset.paused = st.paused ? "1" : "";
+  pause.disabled = !st.enabled && !st.paused;
+  $("#desc-wipe").disabled = !st.exists;
+}
+$("#desc-pause").onclick = async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try {
+    renderDesc(await api(b.dataset.paused ? "/api/desc/resume" : "/api/desc/pause", { method: "POST" }));
+  } catch (err) { toastError(err); b.disabled = false; }
+};
+const wipeLabel = () => t("Zoekdatabase wissen");
+$("#desc-wipe").onclick = async (e) => {
+  const b = e.currentTarget;
+  if (!b.dataset.sure) {  // eerst bevestigen
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) { delete b.dataset.sure; b.textContent = wipeLabel(); b.classList.remove("danger"); } }, 5000);
+    return;
+  }
+  delete b.dataset.sure;
+  b.classList.remove("danger");
+  b.disabled = true;
+  b.textContent = t("Bezig met wissen…");
+  try {
+    renderDesc(await api("/api/desc/wipe", { method: "POST" }));
+    $("#settings-form").elements.desc_search.checked = false;
+    toast(esc(t("Zoekdatabase gewist. Zoeken in omschrijvingen staat nu uit.")), "ok");
+    loadStatus().catch(() => {});
+  } catch (err) { toastError(err); }
+  b.textContent = wipeLabel();
+};
 
 // ---------- Versie en bijwerken (zie update.py) ----------
 const upd = { loaded: "", info: null, down: false };

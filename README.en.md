@@ -58,6 +58,14 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **No double downloads**: whatever you have sent gets a tick, and is skipped when you send a season.
 - **Filters**: period, minimum quality, Dutch subtitles only, hide what you already have.
   Searching with `-word` excludes something (e.g. `-cam`). Press `/` to search.
+- **Search in descriptions** (from 9.3b1, off by default): turn it on under Settings → *Search in descriptions*
+  and choose how far back (30 days up to everything, 90 days by default). The app then fetches the descriptions in
+  the background, newest first, over separate connections to your Usenet server (2 by default), and stores them in
+  a separate search database. Regular spot fetching and downloads in SABnzbd always come first. The search bar then
+  shows the checkbox *Also search in descriptions*; without that tick it searches title, poster and tag as always,
+  and just as fast. Accents don't matter (*cafe* finds *café*), and an asterisk matches the start of a word
+  (`season*` also finds *seasons*). Settings shows the progress, lets you pause (it stays paused after a restart)
+  and clear the search database. Images and NZBs are not fetched.
 - **Queue**: the top right shows how much is in SABnzbd and how fast it is going.
 - **New is bold**: spots that arrived since you last had the program open are shown in bold (just like in
   Spotnet). If you leave the program open, new bold spots are added every half hour, and everything stays bold
@@ -182,6 +190,8 @@ in the new folder creates a new `.venv` by itself the first time (about a minute
   If you delete this file, it starts from scratch (you then have to fill in the settings again too).
 - `data/nzb-cache/`: downloaded NZBs.
 - `data/image-cache/`: images of spots you have opened.
+- `data/descriptions.db`: the search database for *Search in descriptions* (only if you turn it on). Can be cleared
+  separately under Settings; the spots themselves are in `spots.db` and stay where they are.
 
 ## Adding a language
 

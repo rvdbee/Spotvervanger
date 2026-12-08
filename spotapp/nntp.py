@@ -229,12 +229,16 @@ class NNTP:
                 raise NNTPError(code, msg)
             return msg
 
-    def _pipelined(self, verb: str, ok_code: int, refs: list, batch: int = 40, arg=None) -> list[list[bytes] | None]:
+    def _pipelined(self, verb: str, ok_code: int, refs: list, batch: int = 40, arg=None,
+                   codes: list[int] | None = None) -> list[list[bytes] | None]:
         """Stuurt meerdere commando's tegelijk (pipelining) en leest daarna de antwoorden.
         Scheelt bij elk bericht een volledige heen-en-terugreis naar de server.
         refs: message-id's, of artikelnummers in de gekozen groep. Een ongeldig message-id wordt niet
-        verstuurd en geeft None, net als een bericht dat de server niet heeft."""
+        verstuurd en geeft None, net als een bericht dat de server niet heeft. Met een lijst 'codes'
+        komt daarin per bericht het antwoord van de server (0 = niet verstuurd)."""
         out: list[list[bytes] | None] = [None] * len(refs)
+        if codes is not None:
+            codes[:] = [0] * len(refs)
         todo = [(i, f"{verb} {(arg or _ref)(m)}") for i, m in enumerate(refs)
                 if isinstance(m, int) or valid_messageid(str(m))]
         total = 0
@@ -247,10 +251,19 @@ class NNTP:
                 self.sock.sendall(b"".join(f"{cmd}\r\n".encode() for _, cmd in part))
                 for i, _ in part:
                     code, _msg = self._resp()
+                    if codes is not None:
+                        codes[i] = code
                     if code == ok_code:
                         out[i] = self._multiline(min(MAX_ARTICLE, MAX_BATCH - total))
                         total += sum(len(x) + 2 for x in out[i])
         return out
+
+    def heads(self, messageids: list[str]) -> list[tuple[int, list[tuple[str, str]] | None]]:
+        """Headers van berichten op message-id, met per bericht het antwoord van de server:
+        (221, headers), of (code, None) als het er niet is (430) of de server iets anders zegt."""
+        codes: list[int] = []
+        lines = self._pipelined("HEAD", 221, messageids, codes=codes)
+        return [(code, parse_headers(h) if h is not None else None) for code, h in zip(codes, lines)]
 
     def bodies(self, messageids: list[str]) -> list[list[bytes] | None]:
         return self._pipelined("BODY", 222, messageids)

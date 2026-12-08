@@ -229,6 +229,9 @@ DEFAULT_SETTINGS = {
     "update_check": True,       # bij het opstarten en elke dag kijken of er een nieuwe versie is (update.py)
     "update_beta": False,       # ook bètaversies aanbieden
     "images": "usenet",         # afbeeldingen bij spots: "all", "usenet" (geen andere websites) of "none" (app.py)
+    "desc_search": False,       # zoeken in omschrijvingen (aparte zoekdatabase, zie descindex.py)
+    "desc_days": 90,            # ...zoveel dagen terug (30, 90, 365, 1095, 1825, 3650; 0 = alles)
+    "desc_connections": 2,      # ...met zoveel eigen verbindingen met de Usenet-server
 }
 
 SECRET_KEYS = {"nntp_pass", "sab_apikey"}
@@ -240,6 +243,19 @@ _FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
 def fold(name: str) -> str:
     """Naam vergelijkbaar maken zoals SQLite's NOCASE doet (alleen A-Z worden kleine letters)."""
     return (name or "").translate(_FOLD)
+
+
+def parse_settings(rows) -> dict:
+    """Instellingen uit rijen (key, value) van de tabel settings, aangevuld met de standaardwaarden."""
+    out = dict(DEFAULT_SETTINGS)
+    for key, value in rows:
+        if key not in DEFAULT_SETTINGS:
+            continue  # instelling uit een oudere versie
+        try:
+            out[key] = json.loads(value)
+        except Exception:
+            out[key] = value
+    return out
 
 
 def spot_id(stamp: int, messageid: str) -> int:
@@ -472,15 +488,7 @@ class DB:
 
     # --- instellingen ---
     def settings(self) -> dict:
-        out = dict(DEFAULT_SETTINGS)
-        for row in self.conn().execute("SELECT key, value FROM settings"):
-            if row["key"] not in DEFAULT_SETTINGS:
-                continue  # instelling uit een oudere versie
-            try:
-                out[row["key"]] = json.loads(row["value"])
-            except Exception:
-                out[row["key"]] = row["value"]
-        return out
+        return parse_settings((row["key"], row["value"]) for row in self.conn().execute("SELECT key, value FROM settings"))
 
     def save_settings(self, values: dict):
         c = self.conn()
@@ -803,7 +811,10 @@ class DB:
     def query_spots(self, category: str | None = None, q: str = "", since: int = 0,
                     min_res: int = 0, nlsub: bool = False, hide_downloaded: bool = False,
                     exclude_categories: list[str] | None = None,
-                    limit: int = 1000, new_after: int = 0) -> list[dict]:
+                    limit: int = 1000, new_after: int = 0, desc=None) -> list[dict]:
+        """Spots voor de lijst, nieuwste eerst. Met `desc` (zie descindex.DescIndexer: het vinkje "Ook zoeken in
+        omschrijvingen") komen er spots uit de aparte zoekdatabase bij; die krijgen via_desc = True. Zonder
+        `desc` is dit precies het gewone zoeken."""
         where: list[str] = ["s.hidden = 0"]  # geblokkeerde en (desgewenst) nieuwe afzenders niet
         args: list = []
         min_id = (int(since) << ID_BITS) if since else 0
@@ -833,6 +844,14 @@ class DB:
             where.append("d.messageid IS NULL")
         cols = ("s.*, d.sent_at AS downloaded_at, "
                 "(SELECT COUNT(*) FROM comments c WHERE c.spot_id = s.id) AS ncomments")
+        filters = (list(where), list(args))  # zonder de zoekwoorden: ook voor de omschrijvingen
+        rows = self._query_main(q, cols, where, args, min_id, limit)
+        if desc is not None and q.strip():
+            rows = self._with_desc(rows, desc, q, cols, *filters, min_id, limit)
+        return rows
+
+    def _query_main(self, q: str, cols: str, where: list[str], args: list, min_id: int, limit: int) -> list[dict]:
+        """Het gewone zoeken: in titel, afzender en tag (of zonder zoekwoorden: de nieuwste spots)."""
         exact = self.fts_match(q, prefix=False) if q.strip() else None
         if exact:
             # Zoekindex van nieuw naar oud doorlopen en stoppen zodra er genoeg zijn. Eerst op hele
@@ -850,11 +869,44 @@ class DB:
                 pass  # ongeldige zoekexpressie: val terug op LIKE
         if q.strip():
             ls, la = self._like_sql(q)
-            where += ls
-            args += la
+            where = where + ls
+            args = args + la
         sql = (f"SELECT {cols} FROM spots s LEFT JOIN downloads d ON d.messageid = s.messageid "
                f"{'WHERE ' + ' AND '.join(where) if where else ''} ORDER BY s.id DESC LIMIT ?")
         return [row_to_dict(r) for r in self.conn().execute(sql, args + [limit])]
+
+    def _with_desc(self, rows: list[dict], desc, q: str, cols: str, where: list[str], args: list,
+                   min_id: int, limit: int) -> list[dict]:
+        """Voegt spots toe waarvan de omschrijving (met titel, afzender en tag) alle zoekwoorden bevat. Met
+        dezelfde filters, nieuwste eerst; samen hooguit `limit`. Gaat er iets mis (geen zoekdatabase, kapot,
+        te traag), dan blijft het gewone resultaat staan en zegt desc.error wat er was."""
+        desc.error = ""
+        expr = desc.match(q)
+        if not expr:
+            return rows
+        sql = (f"SELECT {cols} FROM {desc.SCHEMA}.desc_fts f CROSS JOIN spots s ON s.id = f.rowid "
+               f"LEFT JOIN downloads d ON d.messageid = s.messageid "
+               f"WHERE f.desc_fts MATCH ? AND f.rowid >= ? {''.join(' AND ' + w for w in where)} "
+               f"ORDER BY f.rowid DESC LIMIT ?")
+        try:
+            found = desc.run(sql, [expr, min_id] + args + [limit])
+        except sqlite3.Error as e:
+            desc.error = "slow" if getattr(e, "too_slow", False) else "failed"
+            log.warning("Zoeken in omschrijvingen mislukt: %s", e)
+            return rows
+        if not found:
+            return rows
+        have = {r["messageid"] for r in rows}
+        skip = desc.negative_prefixes(q)
+        extra = []
+        for r in found:
+            d = row_to_dict(r)
+            if d["messageid"] not in have and not desc.excluded(d, skip):
+                d["via_desc"] = True
+                extra.append(d)
+        if not extra:
+            return rows
+        return sorted(rows + extra, key=lambda d: d["id"], reverse=True)[:limit]
 
     # --- nieuw sinds de vorige keer ---
     # 'Nieuw' gaat op volgorde van binnenkomst (artikelnummer), niet op de datum in de spot:
