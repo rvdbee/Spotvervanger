@@ -232,11 +232,13 @@ python3 -m venv .venv
 ## Nieuwe versie uitbrengen
 
 Verhoog het nummer in `VERSION` en zet de wijziging op `main`. GitHub Actions
-([windows-zip.yml](.github/workflows/windows-zip.yml)) draait dan de tests, maakt de zip met de nieuwste losse
-Python 3.14 van python.org en de pakketten erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
+([windows-zip.yml](.github/workflows/windows-zip.yml)) draait dan de tests, maakt de zip met de losse Python
+van python.org uit `EMBED_PYTHON` in die workflow (een nieuwe Python: daar het versienummer en de SHA-256 van de
+releasepagina op python.org invullen) en de nieuwste pakketten erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
 probeert de zip op Windows uit (ook het bijwerken vanuit een vorige versie en weer terug), ondertekent hem en zet
 hem onder Releases. Een nummer met een letter, zoals `9.0b1`, wordt een bètaversie (*Pre-release*): die krijgt
-alleen wie bètaversies aanzet, en op GitHub blijft de vorige gewone versie *Latest*.
+alleen wie bètaversies aanzet, en op GitHub blijft de vorige gewone versie *Latest*. Staat er een bestand
+`release-notes/<versie>.md` (bijvoorbeeld `release-notes/9.2b1.md`), dan komt die tekst bovenaan de release.
 
 Lost een versie een belangrijk beveiligingsprobleem op, zet dan in `update-notice.json` bij `security_below` dat
 versienummer (bijvoorbeeld `"9.1.1"`): iedereen met een oudere versie krijgt dan de melding midden in beeld, ook na

@@ -232,11 +232,13 @@ python3 -m venv .venv
 ## Releasing a new version
 
 Increase the number in `VERSION` and put the change on `main`. GitHub Actions
-([windows-zip.yml](.github/workflows/windows-zip.yml)) then runs the tests, builds the zip with the newest
-embeddable Python 3.14 from python.org and the packages included, checks those packages for known vulnerabilities
+([windows-zip.yml](.github/workflows/windows-zip.yml)) then runs the tests, builds the zip with the embeddable
+Python from python.org set in `EMBED_PYTHON` in that workflow (for a new Python, fill in the version number and the
+SHA-256 from the release page on python.org there) and the newest packages included, checks those packages for known vulnerabilities
 (pip-audit), tries the zip out on Windows (including updating from a previous version and going back), signs it
 and puts it under Releases. A number with a letter, such as `9.0b1`, becomes a beta version (*Pre-release*): only
-people who switch on beta versions get it, and on GitHub the previous regular version stays *Latest*.
+people who switch on beta versions get it, and on GitHub the previous regular version stays *Latest*. If there is
+a file `release-notes/<version>.md` (for example `release-notes/9.2b1.md`), its text goes at the top of the release.
 
 If a version fixes an important security problem, put that version number in `update-notice.json` under
 `security_below` (for example `"9.1.1"`): everyone on an older version then gets the notice in the middle of the

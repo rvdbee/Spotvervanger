@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -428,7 +428,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
 
     @app.get("/")
     def index():
-        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+        # De pagina is in het Nederlands geschreven. Alleen in een andere taal blijft hij onzichtbaar
+        # (i18n-wait) tot de vertalingen er zijn; in het Nederlands staat hij er meteen, met de zoekbalk.
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        if i18n.current() == i18n.BASE:
+            html = html.replace('<body class="i18n-wait">', "<body>", 1)
+        return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/lang")
     def lang():

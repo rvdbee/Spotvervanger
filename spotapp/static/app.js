@@ -115,6 +115,9 @@ function readFilters() {
 }
 
 let loadSeq = 0, listAbort = null;
+// Bij het starten worden taal, status en lijst tegelijk opgehaald. De lijst wordt pas getekend als taal en
+// status er zijn: translatePage moet klaar zijn voordat er spots op de pagina staan. Zie init().
+let booted = null;
 async function loadList() {
   const seq = ++loadSeq;
   if (listAbort) listAbort.abort();
@@ -128,6 +131,10 @@ async function loadList() {
     throw err;
   }
   if (seq !== loadSeq) return;
+  if (booted) {
+    await booted;
+    if (seq !== loadSeq) return;
+  }
   for (const g of data.groups) g.best = g.variants[0];
   state.groups = data.groups;
   if (data.new_after != null) state.newAfter = data.new_after;
@@ -162,14 +169,30 @@ function rowHtml(s, idx, g, isVariant = false) {
   </tr>`;
 }
 
-function renderRows() {
+// Een lange lijst in stukjes tekenen: eerst de rijen tot even onder het beeld (ook als je al naar beneden
+// gescrold was, zodat de lijst niet verspringt), daarna de rest per beeldje. Zo reageert de pagina meteen.
+const ROW_MIN_PX = 24;   // een rij is minstens zo hoog: liever iets te veel rijen in het eerste stuk
+const ROW_CHUNK = 300;
+let rowsJob = 0;
+function rowList() {
   const out = [];
-  let idx = 0;
   for (const g of state.groups) {
-    out.push(rowHtml(g.best, idx++, g));
-    if (state.open.has(g.key)) for (const v of g.variants.slice(1)) out.push(rowHtml(v, idx++, g, true));
+    out.push([g.best, g, false]);
+    if (state.open.has(g.key)) for (const v of g.variants.slice(1)) out.push([v, g, true]);
   }
-  $("#rows").innerHTML = out.join("");
+  return out;
+}
+function renderRows() {
+  const job = ++rowsJob, rows = rowList(), tbody = $("#rows");
+  const html = (a, b) => rows.slice(a, b).map(([s, g, isVariant], i) => rowHtml(s, a + i, g, isVariant)).join("");
+  let at = Math.max(100, Math.ceil((window.scrollY + 2 * window.innerHeight) / ROW_MIN_PX));
+  tbody.innerHTML = html(0, at);
+  const more = () => {
+    if (job !== rowsJob) return;  // intussen opnieuw getekend
+    tbody.insertAdjacentHTML("beforeend", html(at, at += ROW_CHUNK));
+    if (at < rows.length) requestAnimationFrame(more);
+  };
+  if (at < rows.length) requestAnimationFrame(more);
   const empty = $("#empty");
   if (!state.groups.length) {
     empty.classList.remove("hidden");
@@ -186,7 +209,8 @@ function renderRows() {
   updateBulk();
 }
 
-function visibleMids() { return $$("#rows tr").map((tr) => tr.dataset.mid); }
+// Alle rijen van de lijst, in volgorde (ook die nog getekend worden): data-idx wijst hierin
+function visibleMids() { return rowList().map(([s]) => s.messageid); }
 
 function updateBulk() {
   const n = state.selected.size;
@@ -971,8 +995,8 @@ document.addEventListener("click", (e) => {
 
 // ---------- Status, sync en wachtrij ----------
 let wasRunning = false;
-async function loadStatus() {
-  const st = await api("/api/status");
+async function loadStatus(pending) {
+  const st = await (pending || api("/api/status"));
   state.status = st;
   if (st.new_after !== state.newAfter) {  // bijv. programma opnieuw gestart terwijl dit tabblad openstond
     const first = state.newAfter === Infinity;
@@ -1320,12 +1344,22 @@ async function runUpdate(path, b) {
 }
 
 // ---------- Start ----------
+// Meteen typen in de zoekbalk, als je nog nergens anders bent begonnen
+function focusSearch() {
+  if (document.activeElement === document.body && state.view === "list") $("#q").focus({ preventScroll: true });
+}
 (async function init() {
-  await loadLanguage();
-  document.body.classList.remove("i18n-wait");
-  await loadStatus();
+  focusSearch();  // in het Nederlands staat de pagina er al (de server laat i18n-wait dan weg)
+  const status = api("/api/status");  // taal, status en lijst tegelijk ophalen
+  status.catch(() => {});  // een fout komt via loadStatus
+  booted = loadLanguage().then(() => {
+    document.body.classList.remove("i18n-wait");
+    focusSearch();
+    return loadStatus(status);
+  }).catch(toastError);
   await loadList().catch(toastError);
-  if (!state.status.configured.nntp || !state.status.configured.sab) {
+  await booted;
+  if (state.status && (!state.status.configured.nntp || !state.status.configured.sab)) {
     toast(esc(t("Welkom! Vul eerst je Usenet- en SABnzbd-gegevens in.")) + ` <a href="#" data-open-settings>${esc(t("Instellingen openen"))}</a>`, "", 15000);
   }
   loadQueue();

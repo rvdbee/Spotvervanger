@@ -1486,6 +1486,20 @@ def test_language_per_request(tmp_path):
     assert c.get("/api/lang").json()["lang"] == "nl"
 
 
+def test_page_visible_at_once_in_dutch(tmp_path):
+    """Sinds 9.2: in het Nederlands staat de pagina (met de zoekbalk) er meteen; alleen in een andere taal
+    blijft hij onzichtbaar tot de vertalingen er zijn, anders flitst eerst de Nederlandse tekst voorbij."""
+    app = create_app(db_path=str(tmp_path / "p.db"), data_dir=str(tmp_path), start_scheduler=False)
+    c = TestClient(app, base_url="http://127.0.0.1:8765")
+    nl = c.get("/", headers={"accept-language": "nl-NL,nl;q=0.9"})
+    assert nl.status_code == 200 and nl.headers["content-type"].startswith("text/html")
+    assert nl.headers["cache-control"] == "no-cache" and "content-security-policy" in nl.headers
+    assert "<body>" in nl.text and "i18n-wait" not in nl.text and 'id="q"' in nl.text
+    assert 'class="i18n-wait"' in c.get("/", headers={"accept-language": "en-GB,en;q=0.9"}).text
+    assert c.post("/api/settings", json={"language": "en"}).status_code == 200  # keuze in Instellingen
+    assert 'class="i18n-wait"' in c.get("/", headers={"accept-language": "nl"}).text
+
+
 def test_sync_message_in_language(env3):
     client, svc, db, srv = env3
     svc.sync()
