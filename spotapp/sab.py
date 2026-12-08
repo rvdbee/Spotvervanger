@@ -104,6 +104,7 @@ class Sab:
             "speed": q.get("speed", ""),
             "timeleft": q.get("timeleft", ""),
             "paused": q.get("paused", False),
+            "status": q.get("status", ""),   # Downloading, Paused of Idle (zoeken in omschrijvingen wacht dan)
             "slots": [{"name": s.get("filename"), "percentage": s.get("percentage"),
                        "timeleft": s.get("timeleft"), "status": s.get("status"),
                        "size": s.get("size")} for s in q.get("slots", [])],

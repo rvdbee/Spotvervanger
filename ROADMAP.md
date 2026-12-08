@@ -30,18 +30,18 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [x] SABnzbd sneller bereiken: bij `localhost` direct 127.0.0.1 gebruiken (Windows probeert eerst IPv6 en verliest daar 2 seconden per aanroep) en de verbinding hergebruiken. Een ander ingesteld adres of andere naam blijft ongewijzigd.
 - [x] Sneller openen: de zoekbalk is meteen te gebruiken, taal, status en lijst worden tegelijk opgehaald, en een lange lijst wordt in stukjes getekend (eerst wat in beeld staat).
 
-## Versie 9.3 – Zoeken in omschrijvingen en beveiliging van de webinterface (gepland)
+## Versie 9.3 – Zoeken in omschrijvingen en beveiliging van de webinterface (in ontwikkeling)
 Twee onderdelen die los van elkaar worden ontwikkeld en getest, zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is: eerst 9.3b1 met zoeken in omschrijvingen, dan 9.3b2 met de beveiliging van de webinterface, zo nodig gevolgd door extra bèta's voor bugfixes en beveiligingstests. De stabiele 9.3 verschijnt pas als beide onderdelen volledig getest zijn.
 
-**Zoeken in omschrijvingen.** Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van.
-- [ ] Zoeken in de omschrijvingen van spots, niet alleen in titel, afzender en tag. Aan te zetten in Instellingen; daarna staat in de zoekbalk het vinkje *Ook zoeken in omschrijvingen*.
-- [ ] Eigen, aparte zoekdatabase. Die kun je los wissen zonder dat er iets uit de gewone database verdwijnt; de gewone database wordt er niet voor aangepast.
-- [ ] Zelf kiezen hoe ver terug: 30 dagen, 90 dagen (standaard bij aanzetten), 1, 3, 5 of 10 jaar, of alles. Bij een langere periode worden alleen de ontbrekende omschrijvingen opgehaald; bij een kortere periode worden de oudere uit de zoekdatabase gehaald.
-- [ ] Ophalen gebeurt op de achtergrond, nieuwste spots eerst, via eigen verbindingen met je Usenet-server (standaard 2, instelbaar). Het gewone ophalen van spots en je downloads gaan altijd voor, en de belasting van processor en schijf wordt beperkt.
-- [ ] Voortgang zichtbaar: aantal verwerkte spots, snelheid, resterende tijd en grootte van de zoekdatabase. Pauzeren en hervatten kan, en na afsluiten en opnieuw starten gaat het vanzelf verder.
-- [ ] Nieuwe spots worden automatisch meegenomen; ingetrokken spots verdwijnen ook uit de zoekdatabase.
-- [ ] Alleen tekst: afbeeldingen en NZB's worden niet opgehaald. Omschrijvingen die niet meer bij je Usenet-provider staan, worden onthouden en niet steeds opnieuw opgevraagd.
-- [ ] Technisch: SQLite FTS5 met accentongevoelig zoeken (bijvoorbeeld *cafe* vindt ook *café*) en zoeken op het begin van woorden.
+**Zoeken in omschrijvingen.** Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van. Gebouwd in bèta 9.3b1.
+- [x] Zoeken in de omschrijvingen van spots, niet alleen in titel, afzender en tag. Aan te zetten in Instellingen; daarna staat in de zoekbalk het vinkje *Ook zoeken in omschrijvingen*.
+- [x] Eigen, aparte zoekdatabase. Die kun je los wissen zonder dat er iets uit de gewone database verdwijnt; de gewone database wordt er niet voor aangepast.
+- [x] Zelf kiezen hoe ver terug: 30 dagen, 90 dagen (standaard bij aanzetten), 1, 3, 5 of 10 jaar, of alles. Bij een langere periode worden alleen de ontbrekende omschrijvingen opgehaald; bij een kortere periode worden de oudere uit de zoekdatabase gehaald.
+- [x] Ophalen gebeurt op de achtergrond, nieuwste spots eerst, via eigen verbindingen met je Usenet-server (standaard 2, instelbaar). Het gewone ophalen van spots en je downloads gaan altijd voor, en de belasting van processor en schijf wordt beperkt.
+- [x] Voortgang zichtbaar: aantal verwerkte spots, snelheid, resterende tijd en grootte van de zoekdatabase. Pauzeren en hervatten kan, en na afsluiten en opnieuw starten gaat het vanzelf verder.
+- [x] Nieuwe spots worden automatisch meegenomen; ingetrokken spots verdwijnen ook uit de zoekdatabase.
+- [x] Alleen tekst: afbeeldingen en NZB's worden niet opgehaald. Omschrijvingen die niet meer bij je Usenet-provider staan, worden onthouden en niet steeds opnieuw opgevraagd.
+- [x] Technisch: SQLite FTS5 met accentongevoelig zoeken (bijvoorbeeld *cafe* vindt ook *café*) en zoeken op het begin van woorden.
 
 **Beveiliging van de webinterface.** Nodig voor veilig gebruik via het netwerk en voor Docker (9.4). Lokaal gebruik onder Windows blijft net zo eenvoudig als nu. Bij netwerkgebruik en in Docker staat het wachtwoord standaard aan, maar het is nergens verplicht.
 - [ ] Optionele wachtwoordbeveiliging bij lokaal gebruik (alleen op deze pc), standaard uit.
@@ -218,18 +218,18 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [x] Reach SABnzbd faster: use 127.0.0.1 directly for `localhost` (Windows tries IPv6 first and loses 2 seconds per call there) and reuse the connection. Any other configured address or name is left unchanged.
 - [x] Faster startup: the search bar can be used right away, language, status and list are fetched at the same time, and a long list is drawn in pieces (what is on screen first).
 
-### Version 9.3 – Search in descriptions and web interface security (planned)
+### Version 9.3 – Search in descriptions and web interface security (in development)
 Two parts that are developed and tested separately, so a problem in one part is easy to recognise and isolate: first 9.3b1 with search in descriptions, then 9.3b2 with web interface security, followed if needed by extra betas for bug fixes and security testing. The stable 9.3 only comes out once both parts have been fully tested.
 
-**Search in descriptions.** Optional and off by default. Regular search on title, poster and tag never gets slower because of it.
-- [ ] Search in spot descriptions, not just in title, poster and tag. Enable it in Settings; the search bar then shows the checkbox *Also search in descriptions*.
-- [ ] Its own, separate search database. You can clear it on its own without losing anything from the regular database; the regular database is not changed for it.
-- [ ] Choose how far back: 30 days, 90 days (default when enabled), 1, 3, 5 or 10 years, or everything. With a longer period only the missing descriptions are fetched; with a shorter period the older ones are removed from the search database.
-- [ ] Fetching happens in the background, newest spots first, over separate connections to your Usenet server (2 by default, adjustable). Regular spot fetching and your downloads always come first, and CPU and disk load are kept low.
-- [ ] Progress shown: number of spots processed, speed, time remaining and size of the search database. You can pause and resume, and after closing and restarting it continues by itself.
-- [ ] New spots are included automatically; withdrawn spots are also removed from the search database.
-- [ ] Text only: images and NZBs are not fetched. Descriptions no longer available at your Usenet provider are remembered and not requested again and again.
-- [ ] Technical: SQLite FTS5 with accent-insensitive search (for example *cafe* also finds *café*) and matching on the start of words.
+**Search in descriptions.** Optional and off by default. Regular search on title, poster and tag never gets slower because of it. Built in beta 9.3b1.
+- [x] Search in spot descriptions, not just in title, poster and tag. Enable it in Settings; the search bar then shows the checkbox *Also search in descriptions*.
+- [x] Its own, separate search database. You can clear it on its own without losing anything from the regular database; the regular database is not changed for it.
+- [x] Choose how far back: 30 days, 90 days (default when enabled), 1, 3, 5 or 10 years, or everything. With a longer period only the missing descriptions are fetched; with a shorter period the older ones are removed from the search database.
+- [x] Fetching happens in the background, newest spots first, over separate connections to your Usenet server (2 by default, adjustable). Regular spot fetching and your downloads always come first, and CPU and disk load are kept low.
+- [x] Progress shown: number of spots processed, speed, time remaining and size of the search database. You can pause and resume, and after closing and restarting it continues by itself.
+- [x] New spots are included automatically; withdrawn spots are also removed from the search database.
+- [x] Text only: images and NZBs are not fetched. Descriptions no longer available at your Usenet provider are remembered and not requested again and again.
+- [x] Technical: SQLite FTS5 with accent-insensitive search (for example *cafe* also finds *café*) and matching on the start of words.
 
 **Web interface security.** Needed for safe use over the network and for Docker (9.4). Local use on Windows stays as simple as it is now. Over the network and in Docker the password is on by default, but it is never mandatory.
 - [ ] Optional password protection for local use (on this PC only), off by default.

@@ -56,6 +56,14 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Geen dubbele downloads**: wat je al verstuurd hebt krijgt een vinkje, en wordt bij een seizoen overgeslagen.
 - **Filters**: periode, minimale kwaliteit, alleen NL-ondertitels, verberg wat je al hebt.
   Zoeken met `-woord` sluit iets uit (bijv. `-cam`). Druk op `/` om te zoeken.
+- **Zoeken in omschrijvingen** (vanaf 9.3b1, standaard uit): zet het aan bij Instellingen → *Zoeken in
+  omschrijvingen* en kies hoe ver terug (30 dagen tot alles, standaard 90 dagen). De app haalt dan op de achtergrond
+  de omschrijvingen op, nieuwste eerst, via eigen verbindingen met je Usenet-server (standaard 2), en zet ze in een
+  aparte zoekdatabase. Het gewone ophalen van spots en downloads in SABnzbd gaan altijd voor. In de zoekbalk staat
+  dan het vinkje *Ook zoeken in omschrijvingen*; zonder dat vinkje zoekt hij zoals altijd op titel, afzender en tag,
+  en net zo snel. Accenten maken niet uit (*cafe* vindt *café*), en met een sterretje zoek je op het begin van een
+  woord (`seizoen*` vindt ook *seizoenen*). Bij Instellingen zie je de voortgang, kun je pauzeren (blijft na een
+  herstart gepauzeerd) en kun je de zoekdatabase wissen. Afbeeldingen en NZB's worden niet opgehaald.
 - **Wachtrij**: rechtsboven zie je hoeveel er in SABnzbd staat en hoe snel het gaat.
 - **Nieuw is dikgedrukt**: spots die erbij kwamen sinds je het programma de vorige keer open had, staan
   vetgedrukt (net als in Spotnet). Laat je het programma openstaan, dan komen er elk half uur nieuwe
@@ -134,6 +142,14 @@ De app is getest met 2,2 miljoen spots en 3 miljoen reacties: de lijst en het se
 interface ook tijdens het binnenhalen even snel blijft. De database wordt ruim 1 GB.
 Reacties ophalen bij een spot kost een paar steekproeven en één zoekopdracht op de server, meestal 1 tot 3 seconden.
 
+*Zoeken in omschrijvingen* (vanaf 9.3b1) is getest met 2,5 miljoen spots en testteksten van gemiddeld 100 woorden.
+De zoekdatabase werd zo'n 50 MB per 100.000 spots: 200 MB voor de 412.000 spots van de laatste 90 dagen in de test,
+1,2 GB voor alles. Hoe groot hij bij jou is, zie je bij Instellingen. Zoeken op hele woorden duurt ook met alles 0,01
+tot 0,03 seconde; met een sterretje (`seizoen*`) 0,1 tot 0,5 seconde, bij een heel kort begin (`ka*`) tot
+1,5 seconde. Vullen ging tegen een testserver op dezelfde pc met zo'n 1.350 spots per seconde (alles in een half uur)
+en kostte ongeveer een vijfde van één processorkern; via internet hangt het af van je provider en je verbinding.
+Het gewone zoeken bleef even snel, ook tijdens het vullen.
+
 ## Bijwerken naar een nieuwe versie
 
 Vanaf versie 9.0 werkt Spotvervanger zichzelf bij. Is er een nieuwe versie, dan staat dat rechtsboven in de app,
@@ -182,6 +198,8 @@ in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
   Verwijder je dit bestand, dan begint hij opnieuw (instellingen moet je dan ook opnieuw invullen).
 - `data/nzb-cache/`: opgehaalde NZB's.
 - `data/image-cache/`: afbeeldingen van spots die je hebt geopend.
+- `data/descriptions.db`: de zoekdatabase voor *Zoeken in omschrijvingen* (alleen als je dat aanzet). Los te wissen
+  bij Instellingen; de spots zelf staan in `spots.db` en blijven gewoon staan.
 
 ## Een taal toevoegen
 
