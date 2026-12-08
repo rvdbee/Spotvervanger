@@ -18,7 +18,7 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [x] Beveiligingsverbeteringen uit de CodeQL-scan (onder meer: de SABnzbd API-key komt nooit meer in een foutmelding).
 - Beide meldingen gelden alleen voor stabiele releases en werken vanaf 9.1; versie 9.0 kent deze nieuwe velden in het manifest nog niet.
 
-## Versie 9.2 – In bèta (9.2b1)
+## Versie 9.2 – Nieuwe Python, beveiliging en snelheid
 - [x] Nieuwe Python-versie met bijgewerkte componenten: Python 3.14.11 met OpenSSL 3.5.10 en Expat 2.11.0, en de nieuwste versies van de pakketten.
 - [x] Beveiligingsverbeteringen naar aanleiding van een externe review ([#23](https://github.com/rvdbee/Spotvervanger/issues/23) t/m [#27](https://github.com/rvdbee/Spotvervanger/issues/27)):
   - [x] Een spot wordt altijd echt naar SABnzbd gestuurd; alleen de demo-modus slaat dat over, niet de message-id van een spot.
@@ -206,7 +206,7 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [x] Security improvements from the CodeQL scan (among others: the SABnzbd API key never ends up in an error message).
 - Both notices are only for stable releases and work from 9.1 onwards; version 9.0 does not know these new manifest fields yet.
 
-### Version 9.2 – In beta (9.2b1)
+### Version 9.2 – New Python, security and speed
 - [x] New Python version with updated components: Python 3.14.11 with OpenSSL 3.5.10 and Expat 2.11.0, and the newest versions of the packages.
 - [x] Security improvements following an external review ([#23](https://github.com/rvdbee/Spotvervanger/issues/23) to [#27](https://github.com/rvdbee/Spotvervanger/issues/27)):
   - [x] A spot is always really sent to SABnzbd; only demo mode skips that, not the message-id of a spot.
