@@ -86,6 +86,10 @@ Je spotteridentiteit kun je ook los overzetten, zonder de hele database. Zo reag
 - [x] Het zoekveld over de hele breedte, en een leesbare lijst: titel boven, afzender, grootte en datum eronder.
 - [x] Vensters (spot, instellingen) vullen op een telefoon het hele scherm.
 
+**Kleine verbeteringen.** Gebouwd in interne testversie 9.3b4, na het testen van 9.3b3.
+- [x] Thema kiezen bij Instellingen: automatisch (zoals Windows of je telefoon, standaard), altijd licht of altijd donker.
+- [x] Een andere periode bij *Geschiedenis ophalen* geldt meteen, ook als het ophalen al loopt: korter stopt en ruimt op, langer gaat meteen verder. Geen herstart meer nodig.
+
 **Windows: pictogram in het systeemvak**
 Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze instelling blijft alles zoals nu.
 - [ ] Optioneel een pictogram in het systeemvak (rechtsonder bij de klok), aan te zetten bij Instellingen > Windows-integratie. Het zwarte venster is dan uit beeld.
@@ -166,7 +170,7 @@ Niet gepland, alleen als er vraag naar is.
 Spotvervanger blijft één product met meerdere distributievormen.
 
 Releasevolgorde:
-1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface) en 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), zo nodig gevolgd door meer.
+1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface) en 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet) en 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), zo nodig gevolgd door meer.
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus het pictogram in het systeemvak onder Windows en Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 10.0: native Linux-ondersteuning.
@@ -285,6 +289,10 @@ You can also move your spotter identity on its own, without the whole database. 
 - [x] The search field spans the full width, and the list is readable: title on top, poster, size and date below.
 - [x] Windows (spot, settings) fill the whole screen on a phone.
 
+**Small improvements.** Built in internal test build 9.3b4, after testing 9.3b3.
+- [x] Choose a theme in Settings: automatic (like Windows or your phone, the default), always light or always dark.
+- [x] A different period for *History to fetch* applies right away, even while fetching is running: shorter stops and cleans up, longer carries on straight away. No restart needed any more.
+
 **Windows: system tray icon**
 Windows only, not in Docker. Optional and off by default; without it everything stays as it is now.
 - [ ] Optionally an icon in the system tray (bottom right, next to the clock), turned on under Settings > Windows integration. The black window is then out of sight.
@@ -365,7 +373,7 @@ Not planned, only if there is demand.
 Spotvervanger stays one product with several forms of distribution.
 
 Release order:
-1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security) and 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), followed by more if needed.
+1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security) and 9.3b3 (database and spotter identity export and import, and a view for phone and tablet) and 9.3b4 (choose a theme, history setting applies right away), followed by more if needed.
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus the system tray icon on Windows and Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 10.0: native Linux support.

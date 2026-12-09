@@ -5,14 +5,23 @@
   --link: #2f6fdb;  /* links en blauwe tekst */
   --shadow: 0 6px 24px rgba(20, 30, 50, .12);
 }
+/* Donker: zoals Windows of de telefoon (Thema: Automatisch), of altijd (data-theme="dark", zie Instellingen).
+   Dezelfde kleuren staan daarom twee keer hieronder. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #12151b; --panel: #1a1e26; --line: #2a303b; --text: #e3e7ee; --muted: #8d96a8;
     --accent: #5b8ff0; --accent-soft: #1f2b44; --ok: #3cc47c; --ok-soft: #173326; --warn: #e0a84a;
     --warn-soft: #3a2e17; --bad: #f07070; --row-hover: #20252f; --chip: #262c37;
     --link: #8ab4f8;  /* lichter blauw: goed leesbaar op donker */
     --shadow: 0 6px 24px rgba(0, 0, 0, .5);
   }
+}
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1e26; --line: #2a303b; --text: #e3e7ee; --muted: #8d96a8;
+  --accent: #5b8ff0; --accent-soft: #1f2b44; --ok: #3cc47c; --ok-soft: #173326; --warn: #e0a84a;
+  --warn-soft: #3a2e17; --bad: #f07070; --row-hover: #20252f; --chip: #262c37;
+  --link: #8ab4f8;  /* lichter blauw: goed leesbaar op donker */
+  --shadow: 0 6px 24px rgba(0, 0, 0, .5);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }

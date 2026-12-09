@@ -1345,10 +1345,17 @@ $("#settings-form").addEventListener("submit", async (e) => {
   const f = $("#settings-form");
   // Andere taal, of andere keuze voor afbeeldingen (die zit in de Content-Security-Policy van de pagina): opnieuw laden
   if ((f.elements.language.value || "") !== (L.choice || "") || saved.images !== f.dataset.images) return location.reload();
+  applyTheme(saved.theme);
   $("#settings").classList.add("hidden");
   toast(esc(t("Instellingen opgeslagen")), "ok");
   refreshCurrent();
 });
+// Thema: "auto" volgt Windows of de telefoon (style.css), "light" en "dark" altijd. De server zet het ook al in de
+// pagina (data-theme), zodat die meteen in de goede kleuren verschijnt.
+function applyTheme(theme) {
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+}
 async function saveSettings() {
   const body = {};
   for (const el of $("#settings-form").elements) {
