@@ -127,13 +127,38 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 ## Vanaf telefoon of laptop
 
 Standaard is de app alleen op je eigen pc bereikbaar. Start met `start.bat --host 0.0.0.0` en open
-`http://<ip-van-je-pc>:8765` om hem ook op je telefoon of laptop te gebruiken. Er zit geen wachtwoord op de app,
-dus doe dit alleen op je eigen thuisnetwerk.
+`http://<ip-van-je-pc>:8765` om hem ook op je telefoon of laptop te gebruiken.
+
+**Wachtwoord** (vanaf 9.3b2). Op de pc zelf (`127.0.0.1`) blijft alles zoals het was: geen wachtwoord. Via het
+netwerk vraagt de app standaard wel om een wachtwoord. Stel dat in op de pc zelf, bij Instellingen → *Beveiliging*;
+zolang er geen wachtwoord is, krijgen telefoon en laptop alleen te zien dat dat nog moet. Daarna log je op je
+telefoon één keer in en blijf je 30 dagen ingelogd (of korter: kies bij *Automatisch uitloggen* na hoe lang niet
+gebruikt). Bij *Beveiliging* kun je ook:
+- het wachtwoord ook op de pc zelf laten vragen (zet dit aan als je een reverse proxy op dezelfde pc gebruikt);
+- **Overal uitloggen**, bijvoorbeeld nadat je op het apparaat van iemand anders bent ingelogd;
+- het wachtwoord via het netwerk uitzetten. Dat kan alleen na een waarschuwing, want dan kan iedereen in je netwerk
+  alles wat jij kunt, ook reacties en spots plaatsen onder jouw naam. Nooit doen als de app vanaf internet bereikbaar is.
+
+Het wachtwoord wordt bewaard als Argon2id-hash in `data/auth.db`, nooit zelf. Te vaak een verkeerd wachtwoord: na 5
+pogingen moet dat apparaat even wachten (1 minuut, dan 2, 4, ... tot een uur). Wachtwoord vergeten? Op de pc zelf
+stel je bij *Beveiliging* een nieuw in zonder het oude (als daar geen wachtwoord gevraagd wordt). Anders: start op
+de pc één keer `start.bat --reset-password` (of stel er meteen een nieuw in met `start.bat --set-password`).
+
+**HTTPS** (vanaf 9.3b2, standaard uit). Zonder HTTPS gaat het wachtwoord onversleuteld door je thuisnetwerk. Zet bij
+*Beveiliging* het vinkje *HTTPS gebruiken* aan en start de app opnieuw. De app maakt dan zelf een certificaat (in
+`data\https`). Je browser kent de maker daarvan niet en waarschuwt de eerste keer; vergelijk dan de vingerafdruk
+(SHA-256) die bij *Beveiliging* staat en ga verder. Ook op de pc zelf open je de app dan via
+`https://127.0.0.1:8765`. Heb je een eigen certificaat, zet het dan als `cert.pem` met de sleutel `key.pem` in
+`data\https`; de app laat dat staan. Een reverse proxy met een eigen certificaat (Caddy, nginx, Nginx Proxy Manager)
+kan ook: laat de app dan gewoon HTTP gebruiken, en laat de proxy `X-Forwarded-For` meesturen (Caddy en Nginx Proxy
+Manager doen dat vanzelf, bij nginx met `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). Zet voor
+de zekerheid ook *Ook op deze pc om het wachtwoord vragen* aan. Gaat er met HTTPS iets mis, start dan één keer met
+`start.bat --no-https`.
 
 De app neemt alleen verzoeken aan via een IP-adres, `localhost` of de naam van je pc, en weigert opdrachten die
-van een andere website komen. Zo kan een website die je bezoekt de app niet stiekem bedienen of je instellingen
-uitlezen. Open je hem via een andere naam (bijvoorbeeld achter een reverse proxy), start dan met
-`--allow-host die-naam`.
+van een andere website komen (ook met een CSRF-token). Zo kan een website die je bezoekt de app niet stiekem bedienen
+of je instellingen uitlezen. Open je hem via een andere naam (bijvoorbeeld achter een reverse proxy), start dan met
+`--allow-host die-naam`. Updates installeren en de bureaubladsnelkoppeling maken kan alleen op de pc zelf.
 
 ## Snelheid
 
@@ -149,6 +174,9 @@ tot 0,03 seconde; met een sterretje (`seizoen*`) 0,1 tot 0,5 seconde, bij een he
 1,5 seconde. Vullen ging tegen een testserver op dezelfde pc met zo'n 1.350 spots per seconde (alles in een half uur)
 en kostte ongeveer een vijfde van één processorkern; via internet hangt het af van je provider en je verbinding.
 Het gewone zoeken bleef even snel, ook tijdens het vullen.
+Echte cijfers van een gebruiker met Eweka (*Alles*, 8 verbindingen): zo'n 200 spots per seconde (25 per verbinding;
+meer verbindingen is sneller), 2,3 miljoen spots in ongeveer 3 uur. Echte omschrijvingen zijn langer dan de
+testteksten: zo'n 95 MB per 100.000 spots, voor alles dus rond de 2 GB.
 
 ## Bijwerken naar een nieuwe versie
 
@@ -200,6 +228,10 @@ in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
 - `data/image-cache/`: afbeeldingen van spots die je hebt geopend.
 - `data/descriptions.db`: de zoekdatabase voor *Zoeken in omschrijvingen* (alleen als je dat aanzet). Los te wissen
   bij Instellingen; de spots zelf staan in `spots.db` en blijven gewoon staan.
+- `data/auth.db` (vanaf 9.3b2): het wachtwoord van de app (alleen als Argon2id-hash), de sessies van wie ingelogd is
+  (alleen als hash) en de instellingen bij *Beveiliging*. Weggooien (met de app gesloten) wist het wachtwoord en
+  logt iedereen uit.
+- `data/https/` (vanaf 9.3b2, alleen met HTTPS aan): `cert.pem` en `key.pem`, zelfgemaakt of je eigen.
 
 ## Een taal toevoegen
 
@@ -276,7 +308,7 @@ Wat er gepland staat en welke ideeën er zijn, lees je in [ROADMAP.md](ROADMAP.m
 ## Beveiliging
 
 Een beveiligingsprobleem gevonden? Meld het zoals in [SECURITY.md](SECURITY.md) staat, niet in een openbaar issue.
-Daar staat ook hoe de app je beschermt en wat bewuste keuzes zijn (zoals: geen wachtwoord op de app).
+Daar staat ook hoe de app je beschermt en wat bewuste keuzes zijn (zoals: op de pc zelf standaard geen wachtwoord).
 
 ## Verantwoordelijkheid
 

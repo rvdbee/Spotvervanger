@@ -1385,7 +1385,9 @@ def _t_keys(src: str) -> list[str]:
 
 
 def _needed_keys() -> set[str]:
-    keys = set(_t_keys((ROOT / "spotapp/static/app.js").read_text(encoding="utf-8")))
+    keys = set()
+    for js in ("app.js", "login.js"):  # login.js: de inlogpagina (sinds 9.3b2)
+        keys.update(_t_keys((ROOT / "spotapp/static" / js).read_text(encoding="utf-8")))
 
     class Page(HTMLParser):
         skip = 0
@@ -1401,7 +1403,8 @@ def _needed_keys() -> set[str]:
             if not self.skip and data.strip():
                 keys.add(data.strip())
 
-    Page().feed((ROOT / "spotapp/static/index.html").read_text(encoding="utf-8"))
+    for html in ("index.html", "login.html"):
+        Page().feed((ROOT / "spotapp/static" / html).read_text(encoding="utf-8"))
     for f in sorted((ROOT / "spotapp").glob("*.py")):
         for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("tr", "N_") and node.args:
@@ -1493,7 +1496,8 @@ def test_page_visible_at_once_in_dutch(tmp_path):
     c = TestClient(app, base_url="http://127.0.0.1:8765")
     nl = c.get("/", headers={"accept-language": "nl-NL,nl;q=0.9"})
     assert nl.status_code == 200 and nl.headers["content-type"].startswith("text/html")
-    assert nl.headers["cache-control"] == "no-cache" and "content-security-policy" in nl.headers
+    # no-store sinds 9.3b2: de pagina bevat het CSRF-token (zie auth.py)
+    assert nl.headers["cache-control"] == "no-store" and "content-security-policy" in nl.headers
     assert "<body>" in nl.text and "i18n-wait" not in nl.text and 'id="q"' in nl.text
     assert 'class="i18n-wait"' in c.get("/", headers={"accept-language": "en-GB,en;q=0.9"}).text
     assert c.post("/api/settings", json={"language": "en"}).status_code == 200  # keuze in Instellingen

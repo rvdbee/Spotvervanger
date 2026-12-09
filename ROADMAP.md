@@ -43,16 +43,18 @@ Twee onderdelen die los van elkaar worden ontwikkeld en getest, zodat een proble
 - [x] Alleen tekst: afbeeldingen en NZB's worden niet opgehaald. Omschrijvingen die niet meer bij je Usenet-provider staan, worden onthouden en niet steeds opnieuw opgevraagd.
 - [x] Technisch: SQLite FTS5 met accentongevoelig zoeken (bijvoorbeeld *cafe* vindt ook *café*) en zoeken op het begin van woorden.
 
-**Beveiliging van de webinterface.** Nodig voor veilig gebruik via het netwerk en voor Docker (9.4). Lokaal gebruik onder Windows blijft net zo eenvoudig als nu. Bij netwerkgebruik en in Docker staat het wachtwoord standaard aan, maar het is nergens verplicht.
-- [ ] Optionele wachtwoordbeveiliging bij lokaal gebruik (alleen op deze pc), standaard uit.
-- [ ] Bij gebruik via het netwerk staat wachtwoordbeveiliging standaard aan; uitzetten kan, maar alleen na een duidelijke veiligheidswaarschuwing.
-- [ ] Veilige opslag van het wachtwoord met Argon2id.
-- [ ] Bescherming tegen brute-forceaanvallen.
-- [ ] Veilig sessiebeheer met veilige sessiecookies, en optioneel automatisch uitloggen.
-- [ ] CSRF-bescherming.
-- [ ] Alle relevante API-endpoints beveiligd zodra authenticatie aanstaat.
-- [ ] HTTPS: optioneel ingebouwd, of via een reverse proxy.
-- [ ] Uitgebreide beveiligings-, prestatie- en regressietests.
+**Beveiliging van de webinterface.** Nodig voor veilig gebruik via het netwerk en voor Docker (9.4). Lokaal gebruik onder Windows blijft net zo eenvoudig als nu. Bij netwerkgebruik en in Docker staat het wachtwoord standaard aan, maar het is nergens verplicht. Gebouwd in bèta 9.3b2.
+- [x] Optionele wachtwoordbeveiliging bij lokaal gebruik (alleen op deze pc), standaard uit.
+- [x] Bij gebruik via het netwerk staat wachtwoordbeveiliging standaard aan; uitzetten kan, maar alleen na een duidelijke veiligheidswaarschuwing. Zolang er geen wachtwoord is, is het netwerk dicht.
+- [x] Veilige opslag van het wachtwoord met Argon2id.
+- [x] Bescherming tegen brute-forceaanvallen: per adres steeds langer wachten (tot een uur), en een grens voor alle adressen samen.
+- [x] Veilig sessiebeheer met veilige sessiecookies, en optioneel automatisch uitloggen. Ook: overal uitloggen.
+- [x] CSRF-bescherming.
+- [x] Alle relevante API-endpoints beveiligd zodra authenticatie aanstaat.
+- [x] HTTPS: optioneel ingebouwd (eigen certificaat of een zelfgemaakt), of via een reverse proxy.
+- [x] Uitgebreide beveiligings-, prestatie- en regressietests.
+- [x] Wachtwoord vergeten: op de pc zelf een nieuw instellen, of `--reset-password`.
+- [x] Een duidelijke melding als SABnzbd niet draait, in plaats van de foutmelding van Windows.
 
 ## Versie 9.4 – Docker-ondersteuning (gepland)
 Naar aanleiding van gebruikersfeedback komt Docker vóór de native Linux-versie. 9.4 verschijnt tegelijk voor Windows en als eerste Docker-release, onder hetzelfde versienummer.
@@ -231,16 +233,18 @@ Two parts that are developed and tested separately, so a problem in one part is 
 - [x] Text only: images and NZBs are not fetched. Descriptions no longer available at your Usenet provider are remembered and not requested again and again.
 - [x] Technical: SQLite FTS5 with accent-insensitive search (for example *cafe* also finds *café*) and matching on the start of words.
 
-**Web interface security.** Needed for safe use over the network and for Docker (9.4). Local use on Windows stays as simple as it is now. Over the network and in Docker the password is on by default, but it is never mandatory.
-- [ ] Optional password protection for local use (on this PC only), off by default.
-- [ ] For use over the network, password protection is on by default; it can be turned off, but only after a clear security warning.
-- [ ] Secure password storage with Argon2id.
-- [ ] Protection against brute-force attacks.
-- [ ] Secure session handling with secure session cookies, and optional automatic logout.
-- [ ] CSRF protection.
-- [ ] All relevant API endpoints protected when authentication is on.
-- [ ] HTTPS: optionally built in, or through a reverse proxy.
-- [ ] Extensive security, performance and regression tests.
+**Web interface security.** Needed for safe use over the network and for Docker (9.4). Local use on Windows stays as simple as it is now. Over the network and in Docker the password is on by default, but it is never mandatory. Built in beta 9.3b2.
+- [x] Optional password protection for local use (on this PC only), off by default.
+- [x] For use over the network, password protection is on by default; it can be turned off, but only after a clear security warning. As long as there is no password, the network is closed.
+- [x] Secure password storage with Argon2id.
+- [x] Protection against brute-force attacks: per address an ever longer wait (up to an hour), and a limit for all addresses together.
+- [x] Secure session handling with secure session cookies, and optional automatic logout. Also: log out everywhere.
+- [x] CSRF protection.
+- [x] All relevant API endpoints protected when authentication is on.
+- [x] HTTPS: optionally built in (your own certificate or a self-made one), or through a reverse proxy.
+- [x] Extensive security, performance and regression tests.
+- [x] Forgotten password: set a new one on the PC itself, or `--reset-password`.
+- [x] A clear message when SABnzbd is not running, instead of the Windows error message.
 
 ### Version 9.4 – Docker support (planned)
 Based on user feedback, Docker comes before the native Linux version. 9.4 comes out for Windows and as the first Docker release at the same time, under the same version number.

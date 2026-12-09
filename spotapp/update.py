@@ -398,9 +398,10 @@ def selftest_main() -> int:
     """python -m spotapp --selftest: kan deze versie (met zijn eigen Python) alles laden?"""
     import sqlite3
 
-    from . import app, service  # noqa: F401  alles wat de app en het ophaalproces nodig hebben
+    from . import app, auth, service, tlscert  # noqa: F401  alles wat de app en het ophaalproces nodig hebben
     sqlite3.connect(":memory:").execute("SELECT 1").fetchone()
     ssl.create_default_context()
+    auth.selftest()  # Argon2 (wachtwoord van de app) werkt met deze Python
     print(f"Spotvervanger {app_version()} OK")
     return 0
 

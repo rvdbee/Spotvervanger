@@ -42,8 +42,10 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 def call(method: str, path: str, body: dict | None = None):
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(API + path, data=data, method=method,
-                                 headers={"Content-Type": "application/json"} if data else {})
+    headers = {"Content-Type": "application/json"} if data else {}
+    if method != "GET":  # elke wijziging met het CSRF-token, zoals de browser (sinds 9.3b2)
+        headers["X-CSRF-Token"] = call("GET", "/auth")["csrf"]
+    req = urllib.request.Request(API + path, data=data, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read() or b"null")
 

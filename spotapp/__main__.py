@@ -1,16 +1,19 @@
 """Start de app:  python -m spotapp  [--port 8765] [--demo]"""
 import argparse
+import getpass
 import logging
 import os
 import socket
+import ssl
 import sys
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import uvicorn
 
-from . import i18n, update
+from . import auth, i18n, tlscert, update
 from .i18n import tr
 
 log = logging.getLogger("spotapp")
@@ -63,6 +66,11 @@ def main():
                     help=tr("extra naam waarmee je de app opent, bijv. via een reverse proxy "
                             "(127.0.0.1, localhost en de naam van deze pc mogen altijd)"))
     ap.add_argument("--selftest", action="store_true", help=tr("alleen nagaan of deze versie kan starten (bij bijwerken)"))
+    ap.add_argument("--https", action="store_true", help=tr("deze keer via HTTPS starten (zie Instellingen > Beveiliging)"))
+    ap.add_argument("--no-https", action="store_true", help=tr("deze keer zonder HTTPS starten, ook als het aanstaat"))
+    ap.add_argument("--set-password", action="store_true", help=tr("een wachtwoord voor de app instellen en stoppen"))
+    ap.add_argument("--reset-password", action="store_true",
+                    help=tr("het wachtwoord van de app wissen (vergeten) en stoppen"))
     args = ap.parse_args()
     if args.selftest:
         sys.exit(update.selftest_main())
@@ -71,6 +79,9 @@ def main():
     if args.allow_host:
         os.environ["SPOTAPP_ALLOW_HOSTS"] = ",".join(args.allow_host)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    data = Path(os.environ.get("SPOTAPP_DATA") or Path.cwd() / "data")
+    if args.set_password or args.reset_password:
+        sys.exit(_password_command(auth.Auth(data), args.set_password))
 
     # Uit de Windows-zip (app\<versie>): na bijwerken of terugvallen start start.bat ons opnieuw
     lay = None if args.demo else update.layout()
@@ -80,7 +91,15 @@ def main():
         lay.remove("restart.txt")
     trying = bool(lay and lay.read("pending.txt").lower() == lay.version.lower())  # net bijgewerkt
 
-    url = f"http://127.0.0.1:{args.port}"
+    try:
+        authz = auth.Auth(data)  # wachtwoord, sessies en HTTPS-instelling (data/auth.db)
+    except Exception as e:
+        if trying and update.revert(lay, f"{type(e).__name__}: {e}"):
+            log.exception(tr("Versie {v} start niet goed, terug naar de vorige versie", v=lay.version))
+            sys.exit(update.RESTART_CODE)
+        raise
+    https = _https(authz, data) if (authz.https or args.https) and not args.no_https else {"on": False}
+    url = f"{'https' if https['on'] else 'http'}://127.0.0.1:{args.port}"
     try:
         main_sock = _bind(args.host, args.port, wait=30 if restarted else 0)
     except OSError:
@@ -102,7 +121,12 @@ def main():
 
     try:
         from .app import create_app
-        app = create_app(demo=args.demo, layout=lay)
+        app = create_app(demo=args.demo, layout=lay, auth=authz)
+        app.state.https = https
+        ip = auth.ip_of(args.host)
+        app.state.listen = "local" if args.host == "localhost" or (ip and ip.is_loopback) else "network"
+        if app.state.listen == "network":
+            _network_warning(authz)
         if reason == "update":  # de pagina meldt na het herladen dat het gelukt is
             app.state.updater.updated_from = lay.read("previous.txt")
         choice = app.state.db.settings().get("language")
@@ -114,7 +138,7 @@ def main():
                  v=update.app_version(), url=url))
         if not args.no_browser and not restarted:  # na bijwerken laadt de open pagina zichzelf opnieuw
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
-        server = make_server(app)
+        server = make_server(app, https)
         app.state.updater.restart = lambda: _stop_for_restart(app, server)
         if lay:
             threading.Thread(target=_mark_started, args=(server, app.state.updater), daemon=True).start()
@@ -126,6 +150,55 @@ def main():
         raise
     if getattr(app.state, "exit_code", 0):
         sys.exit(app.state.exit_code)
+
+
+def _password_command(authz: auth.Auth, set_new: bool) -> int:
+    """python -m spotapp --set-password / --reset-password (start.bat --set-password): in het zwarte venster,
+    voor als je het wachtwoord vergeten bent of geen browser op deze pc hebt (een server zonder scherm)."""
+    if not set_new:
+        authz.remove_password()
+        print(tr("Wachtwoord gewist en iedereen uitgelogd. Op deze pc kun je Spotvervanger nu zonder wachtwoord "
+                 "openen en bij Instellingen > Beveiliging een nieuw instellen. Via het netwerk is er geen toegang "
+                 "tot je dat doet."))
+        return 0
+    try:
+        pw = getpass.getpass(tr("Nieuw wachtwoord (je ziet niet wat je typt): "))
+        again = getpass.getpass(tr("Nog een keer: "))
+    except (EOFError, KeyboardInterrupt):
+        return 1
+    if pw != again:
+        print(tr("De twee wachtwoorden zijn niet gelijk. Er is niets gewijzigd."))
+        return 1
+    try:
+        authz.set_password(pw)
+    except auth.AuthError as e:
+        print(tr(str(e)))
+        return 1
+    authz.end_all()
+    print(tr("Wachtwoord ingesteld; iedereen moet opnieuw inloggen."))
+    return 0
+
+
+def _https(authz: auth.Auth, data: Path) -> dict:
+    """Het certificaat klaarzetten (zie tlscert.py). Lukt dat niet, dan gewoon HTTP, met de fout in Instellingen
+    en hier in het venster: liever zonder HTTPS dan helemaal niet."""
+    try:
+        from .app import pc_names
+        info = tlscert.ensure(data / "https", authz, pc_names())
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(info["cert"], info["key"])  # klopt het paar?
+    except Exception as e:  # noqa: BLE001
+        log.error(tr("HTTPS kon niet worden gestart, de app draait nu zonder: {err}", err=f"{type(e).__name__}: {e}"))
+        return {"on": False, "error": f"{type(e).__name__}: {e}"[:300]}
+    return {"on": True, **info}
+
+
+def _network_warning(authz: auth.Auth):
+    if not authz.ask_network:
+        print(tr("Let op: via het netwerk kan iedereen Spotvervanger zonder wachtwoord gebruiken "
+                 "(Instellingen > Beveiliging)."))
+    elif not authz.has_password:
+        print(tr("Let op: er is nog geen wachtwoord ingesteld. Telefoon of laptop krijgen pas toegang als je op "
+                 "deze pc een wachtwoord instelt (Instellingen > Beveiliging)."))
 
 
 def _stop_for_restart(app, server):
@@ -159,8 +232,9 @@ def _nodelay(protocol_class):
     return NoDelay
 
 
-def make_server(app) -> uvicorn.Server:
-    config = uvicorn.Config(app, log_level="warning", timeout_keep_alive=120)
+def make_server(app, https: dict | None = None) -> uvicorn.Server:
+    tls = {"ssl_certfile": https["cert"], "ssl_keyfile": https["key"]} if https and https.get("on") else {}
+    config = uvicorn.Config(app, log_level="warning", timeout_keep_alive=120, **tls)
     config.load()
     config.http_protocol_class = _nodelay(config.http_protocol_class)
     return uvicorn.Server(config)

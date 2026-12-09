@@ -127,13 +127,38 @@ Want to look around first without setting anything up? Double-click **`start-dem
 ## From your phone or laptop
 
 By default the app can only be reached from your own PC. Start it with `start.bat --host 0.0.0.0` and open
-`http://<your-pc's-ip>:8765` to use it on your phone or laptop as well. The app has no password,
-so only do this on your own home network.
+`http://<your-pc's-ip>:8765` to use it on your phone or laptop as well.
+
+**Password** (from 9.3b2). On the PC itself (`127.0.0.1`) everything stays as it was: no password. Over the network,
+the app asks for a password by default. Set it on the PC itself, under Settings → *Security*; as long as there is no
+password, phones and laptops are only told that one still needs to be set. After that you log in once on your phone
+and stay logged in for 30 days (or shorter: choose after how long without use under *Log out automatically*).
+Under *Security* you can also:
+- ask for the password on the PC itself too (turn this on if you use a reverse proxy on the same PC);
+- **Log out everywhere**, for example after logging in on someone else's device;
+- turn off the password for the network. That is only possible after a warning, because then anyone on your network
+  can do everything you can, including posting comments and spots under your name. Never do this if the app can be
+  reached from the internet.
+
+The password is stored as an Argon2id hash in `data/auth.db`, never the password itself. Too many wrong passwords:
+after 5 attempts that device has to wait (1 minute, then 2, 4, ... up to an hour). Forgot your password? On the PC
+itself you can set a new one under *Security* without the old one (if no password is asked there). Otherwise, run
+`start.bat --reset-password` once on the PC (or set a new one straight away with `start.bat --set-password`).
+
+**HTTPS** (from 9.3b2, off by default). Without HTTPS the password travels unencrypted through your home network. Tick
+*Use HTTPS* under *Security* and restart the app. The app then creates its own certificate (in `data\https`). Your
+browser does not know who made it and warns you the first time; compare the fingerprint (SHA-256) shown under
+*Security* and continue. On the PC itself you then also open the app via `https://127.0.0.1:8765`. If you have your
+own certificate, put it as `cert.pem` with the key `key.pem` in `data\https`; the app leaves it alone. A reverse
+proxy with its own certificate (Caddy, nginx, Nginx Proxy Manager) works too: let the app use plain HTTP, and have
+the proxy send `X-Forwarded-For` (Caddy and Nginx Proxy Manager do so by themselves, for nginx add
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). To be safe, also turn on *Also ask for the password
+on this PC*. If something goes wrong with HTTPS, start once with `start.bat --no-https`.
 
 The app only accepts requests via an IP address, `localhost` or the name of your PC, and refuses commands
-that come from another website. That way, a website you visit cannot secretly control the app or read your
-settings. If you open it under a different name (for example behind a reverse proxy), start it with
-`--allow-host that-name`.
+that come from another website (also with a CSRF token). That way, a website you visit cannot secretly control the
+app or read your settings. If you open it under a different name (for example behind a reverse proxy), start it with
+`--allow-host that-name`. Installing updates and creating the desktop shortcut only work on the PC itself.
 
 ## Speed
 
@@ -149,6 +174,9 @@ even with everything; with an asterisk (`season*`) 0.1 to 0.5 seconds, and up to
 start (`ka*`). Filling it ran at about 1,350 spots per second against a test server on the same PC (everything in
 half an hour) and took about a fifth of one CPU core; over the internet it depends on your provider and connection.
 Regular search stayed just as fast, also while filling.
+Real figures from a user with Eweka (*All*, 8 connections): about 200 spots per second (25 per connection;
+more connections is faster), 2.3 million spots in about 3 hours. Real descriptions are longer than the test texts:
+about 95 MB per 100,000 spots, so around 2 GB for everything.
 
 ## Updating to a new version
 
@@ -200,6 +228,10 @@ in the new folder creates a new `.venv` by itself the first time (about a minute
 - `data/image-cache/`: images of spots you have opened.
 - `data/descriptions.db`: the search database for *Search in descriptions* (only if you turn it on). Can be cleared
   separately under Settings; the spots themselves are in `spots.db` and stay where they are.
+- `data/auth.db` (from 9.3b2): the app's password (only as an Argon2id hash), the sessions of whoever is logged in
+  (only as a hash) and the settings under *Security*. Deleting it (with the app closed) removes the password and logs
+  everyone out.
+- `data/https/` (from 9.3b2, only with HTTPS on): `cert.pem` and `key.pem`, self-made or your own.
 
 ## Adding a language
 
@@ -276,7 +308,8 @@ What is planned and which ideas there are: see [ROADMAP.md](ROADMAP.md#english).
 ## Security
 
 Found a security issue? Report it as described in [SECURITY.md](SECURITY.md), not in a public issue. That file
-also explains how the app protects you and which choices are deliberate (such as: no password on the app).
+also explains how the app protects you and which choices are deliberate (such as: no password on the PC itself by
+default).
 
 ## Responsibility
 
