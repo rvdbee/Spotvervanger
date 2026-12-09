@@ -176,7 +176,8 @@ CREATE TABLE IF NOT EXISTS own_spots (
     posted_at   INTEGER NOT NULL,
     demo        INTEGER NOT NULL DEFAULT 0,
     withdrawn_at INTEGER,                 -- NULL = niet ingetrokken
-    withdraw_id TEXT DEFAULT ''           -- message-id van het intrekbericht
+    withdraw_id TEXT DEFAULT '',          -- message-id van het intrekbericht
+    spotter     TEXT DEFAULT ''           -- sinds 9.3b3: spotter-ID van de sleutel waarmee hij geplaatst is
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS sync_state (grp TEXT PRIMARY KEY, last INTEGER DEFAULT 0);
@@ -365,6 +366,11 @@ class DB:
                 c.execute("ALTER TABLE downloads ADD COLUMN category TEXT DEFAULT ''")
                 c.execute("UPDATE downloads SET category = IFNULL((SELECT s.category FROM spots s "
                           "WHERE s.messageid = downloads.messageid), '')")
+            if "spotter" not in {r[1] for r in c.execute("PRAGMA table_info(own_spots)")}:
+                # 9.3b3: met welke sleutel een eigen spot geplaatst is. Na het overzetten van een andere
+                # spotteridentiteit kan een spot van de vorige sleutel niet meer worden ingetrokken. Leeg = de
+                # sleutel van dit apparaat (alles van vóór 9.3b3).
+                c.execute("ALTER TABLE own_spots ADD COLUMN spotter TEXT DEFAULT ''")
             try:
                 for stmt in _split_sql(FTS_SCHEMA):
                     c.execute(stmt)
@@ -1082,11 +1088,11 @@ class DB:
 
     # --- eigen spots (geplaatst vanuit de app) ---
     def add_own_spot(self, messageid: str, title: str, poster: str, hcat: int, subcats: str, category: str,
-                     size: int, posted_at: int, demo: bool = False):
+                     size: int, posted_at: int, demo: bool = False, spotter: str = ""):
         with self.conn() as c:
             c.execute("INSERT OR REPLACE INTO own_spots(messageid, title, poster, hcat, subcats, category, size, "
-                      "posted_at, demo) VALUES (?,?,?,?,?,?,?,?,?)",
-                      (messageid, title, poster, hcat, subcats, category, size, posted_at, int(demo)))
+                      "posted_at, demo, spotter) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                      (messageid, title, poster, hcat, subcats, category, size, posted_at, int(demo), spotter))
 
     def own_spots(self) -> list[dict]:
         return [dict(r) for r in self.conn().execute("SELECT * FROM own_spots ORDER BY posted_at DESC")]

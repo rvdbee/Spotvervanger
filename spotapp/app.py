@@ -19,8 +19,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
@@ -35,6 +36,7 @@ from .sab import SabError, SabNotRunning
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
 from .service import SpotService, post_host
 from .spotnet import CATEGORY_LABELS, SPOT_GROUP, genre_of
+from .transfer import NeedConfirm, Transfer, TransferError, apply_pending
 from .update import Layout, UpdateError, Updater
 
 log = logging.getLogger("spotapp")
@@ -215,6 +217,8 @@ NO_PASSWORD_YET = N_("Op deze Spotvervanger is nog geen wachtwoord ingesteld. St
 MAX_BODY = 1 << 20                       # 1 MB voor een gewoon verzoek
 MAX_BODY_POST_SPOT = 48 << 20            # eigen spot: NZB tot 32 MB + afbeelding tot 1 MB, in base64
 MAX_SEND = 5000                          # spots in één keer naar SABnzbd
+MAX_UPLOAD = 256 << 30                   # database importeren (zie transfer.py): vooral de vrije schijfruimte telt
+BODY_LIMITS = {"/api/own-spots": MAX_BODY_POST_SPOT, "/api/transfer/upload": MAX_UPLOAD}
 MAX_COMMENT_IN = 20_000                  # tekens in een reactie vóór het opschonen (daarna hooguit 900)
 
 
@@ -227,7 +231,7 @@ class BodyLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        limit = MAX_BODY_POST_SPOT if scope["path"] == "/api/own-spots" else MAX_BODY
+        limit = BODY_LIMITS.get(scope["path"], MAX_BODY)
         length = dict(scope.get("headers") or []).get(b"content-length")
         if length is not None and (not length.isdigit() or int(length) > limit):
             return await self._refuse(send)
@@ -310,6 +314,28 @@ class WithdrawReq(BaseModel):
     messageid: str
 
 
+class ExportReq(BaseModel):
+    history: bool = True                           # downloadgeschiedenis meenemen
+    password: str = Field("", max_length=4096)     # alleen met spotteridentiteit (versleuteld)
+
+
+class ImportReq(BaseModel):
+    backup: bool = False                           # eerst een reservekopie van de huidige database
+    identity: bool = False                         # ook de spotteridentiteit uit het bestand
+    password: str = Field("", max_length=4096)
+    replace: bool = False                          # een andere identiteit op dit apparaat vervangen (bevestigd)
+
+
+class IdentityExportReq(BaseModel):
+    password: str = Field("", max_length=4096)
+
+
+class IdentityImportReq(BaseModel):
+    file: str = Field(..., max_length=2 << 20)     # de inhoud van het bestand
+    password: str = Field("", max_length=4096)
+    replace: bool = False
+
+
 class LoginReq(BaseModel):
     password: str = Field("", max_length=4096)
 
@@ -357,6 +383,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     data = Path(data_dir or os.environ.get("SPOTAPP_DATA", Path.cwd() / "data"))
     data.mkdir(parents=True, exist_ok=True)
     authz = auth or Auth(data)  # wachtwoord en sessies: data/auth.db (zie auth.py)
+    apply_pending(data, Path(db_path) if db_path else None)  # klaargezette import inzetten (zie transfer.py)
     db = DB(db_path or data / "spots.db")
     demo_added = 0
     if demo:
@@ -368,6 +395,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     upd = Updater(db, layout)
     desc = DescIndexer(db, data, svc)  # zoeken in omschrijvingen: aparte zoekdatabase (zie descindex.py)
     desc.demo = demo
+    xfer = Transfer(db, data, svc)     # database en spotteridentiteit overzetten (zie transfer.py)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -385,7 +413,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan, **_fastapi_options())
     app.add_middleware(BodyLimit)  # als eerste: binnen 'guard' en 'language', zodat die ook hierbij werken
     app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
-    app.state.desc, app.state.auth = desc, authz
+    app.state.desc, app.state.auth, app.state.transfer = desc, authz, xfer
     # HTTPS en waarop de app luistert: ingevuld door __main__ (zie tlscert.py), voor Instellingen > Beveiliging
     app.state.https = {"on": False}
     app.state.listen = "local"
@@ -639,6 +667,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "desc_search": desc.enabled(s),  # vinkje "Ook zoeken in omschrijvingen" in de zoekbalk
             "update": upd.brief(),
             "login": bool(request.state.sid),  # knop Uitloggen
+            "imported": xfer.last_result(),   # na een herstart: de database is geïmporteerd (of niet)
         }
 
     @app.get("/api/spots")
@@ -1130,6 +1159,116 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise HTTPException(409, tr("De zoekdatabase kon niet helemaal worden gewist. Probeer het na een "
                                         "herstart van Spotvervanger nog eens."))
         return desc.status()
+
+    # --- database en spotteridentiteit overzetten (zie transfer.py) ---
+    def transfer_allowed(request: Request) -> None:
+        """Alleen op de pc zelf of na inloggen: nooit via het netwerk zonder wachtwoord. Een export bevat je
+        downloadgeschiedenis en misschien je sleutel; importeren vervangt je database."""
+        if not (request.state.here or request.state.sid):
+            raise HTTPException(403, tr("Overzetten kan alleen op de pc waar Spotvervanger draait, of na inloggen "
+                                        "(Instellingen > Beveiliging)"))
+
+    def transfer_error(e: TransferError) -> JSONResponse:
+        out = {"detail": tr(str(e), **{k: (i18n.num(v) if isinstance(v, int) else v) for k, v in e.values.items()})}
+        if isinstance(e, NeedConfirm):
+            out.update(confirm=True, current=e.values.get("current", ""), new=e.values.get("new", ""))
+        return JSONResponse(out, status_code=e.status)
+
+    def transfer_view() -> dict:
+        out = xfer.status()
+        job = out["job"]
+        if job:
+            job["phase"] = i18n.fmt(*job["phase"])
+            job["error"] = i18n.fmt(*job["error"]) if job["error"] else ""
+        return out
+
+    @app.get("/api/transfer")
+    def transfer_status(request: Request):
+        transfer_allowed(request)
+        return transfer_view()
+
+    @app.post("/api/transfer/export")
+    def transfer_export(req: ExportReq, request: Request):
+        transfer_allowed(request)
+        try:
+            xfer.start_export(req.history, req.password)
+        except TransferError as e:
+            return transfer_error(e)
+        return transfer_view()
+
+    @app.get("/api/transfer/export/file")
+    def transfer_export_file(request: Request):
+        transfer_allowed(request)
+        f = xfer.export_file()
+        if not f:
+            raise HTTPException(404, tr("Er is (nog) geen export"))
+        return FileResponse(f, media_type="application/zip", filename=f.name)
+
+    @app.post("/api/transfer/upload")
+    async def transfer_upload(request: Request):
+        """Een database-export uploaden (het bestand zelf als body); daarna controleert de app hem."""
+        transfer_allowed(request)
+        try:
+            path = xfer.upload_path()
+        except TransferError as e:
+            return transfer_error(e)
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) * 4 + (500 << 20) > xfer.free_space():
+            return JSONResponse({"detail": tr("Te weinig vrije schijfruimte om te importeren: er is ongeveer {size} "
+                                              "nodig", size=f"{(int(length) * 4 + (500 << 20)) / 1024 ** 3:.1f} GB")},
+                                status_code=507)
+        size = 0
+        try:
+            with open(path, "wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    await run_in_threadpool(f.write, chunk)
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
+        if not size:
+            path.unlink(missing_ok=True)
+            raise HTTPException(400, tr("Het bestand is leeg"))
+        try:
+            xfer.start_check(path)
+        except TransferError as e:
+            return transfer_error(e)
+        return transfer_view()
+
+    @app.post("/api/transfer/import")
+    def transfer_import(req: ImportReq, request: Request):
+        transfer_allowed(request)
+        try:
+            xfer.start_import(req.backup, req.identity, req.password, req.replace)
+        except TransferError as e:
+            return transfer_error(e)
+        return transfer_view()
+
+    @app.post("/api/transfer/cancel")
+    def transfer_cancel(request: Request):
+        transfer_allowed(request)
+        xfer.cancel()
+        return transfer_view()
+
+    @app.post("/api/transfer/identity/export")
+    def identity_export(req: IdentityExportReq, request: Request):
+        transfer_allowed(request)
+        try:
+            name, content = xfer.export_identity(req.password)
+        except TransferError as e:
+            return transfer_error(e)
+        return {"name": name, "content": content}
+
+    @app.post("/api/transfer/identity/import")
+    def identity_import(req: IdentityImportReq, request: Request):
+        transfer_allowed(request)
+        try:
+            out = xfer.import_identity(req.file, req.password, req.replace)
+        except TransferError as e:
+            return transfer_error(e)
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        return out
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

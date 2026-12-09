@@ -48,6 +48,17 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   van de nieuwste gewone versie, nooit van een bèta. Er wordt niets gedwongen geïnstalleerd.
 - **Geschiedenis wissen** (vanaf 9.1): wat je wist, wordt ook in het databasebestand overschreven (SQLite
   `secure_delete`), samen met de bewaarde NZB-bestanden.
+- **Overzetten naar een ander apparaat** (vanaf 9.3b3): een database-export bevat nooit je Usenet- en
+  SABnzbd-gegevens of het wachtwoord van de app. Je spotteridentiteit (sleutelpaar) gaat alleen mee als je dat
+  kiest, en altijd versleuteld met een wachtwoord van minstens 8 tekens: Argon2id (128 MiB, 3 rondes, 4 sporen, een
+  nieuwe salt van 16 bytes per bestand) maakt daaruit twee sleutels van 256 bits, één om te versleutelen (XOR met
+  HMAC-SHA256 in tellermodus) en één voor de controle (HMAC-SHA256 over de kop en de versleutelde tekst,
+  encrypt-then-MAC, in constante tijd vergeleken). Er wordt niets ontsleuteld voordat de controle klopt. Een
+  database uit een bestand wordt eerst nagekeken (formaat, versie, SHA-256, `PRAGMA quick_check`, alleen bekende
+  tabellen met precies de verwachte opbouw, geen views, triggers of indexen) en daarna opnieuw opgebouwd met het
+  schema van de app zelf, met een vast type per kolom; uit het bestand wordt niets uitgevoerd. Een sleutelpaar wordt
+  nagerekend (priemgetallen, n = p·q, e·d, een proefhandtekening) en het spotter-ID moet erbij horen. Overzetten kan
+  alleen op de pc zelf of na inloggen, ook als het wachtwoord via het netwerk uit staat.
 
 ## Bewuste keuzes
 
@@ -62,6 +73,12 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   of een reverse proxy met een eigen certificaat).
 - Je Usenet-wachtwoord en SABnzbd API-key staan onversleuteld in `data/spots.db`, zoals bij de meeste
   downloadprogramma's. Wie bij je bestanden kan, kan ze lezen.
+- Exportbestanden worden niet met AES versleuteld: Python heeft dat niet zelf en het zou een extra pakket kosten.
+  HMAC-SHA256 als pseudowillekeurige functie in tellermodus, met een aparte sleutel voor de controle, is een
+  bekende en eenvoudige opbouw. Omdat de salt per bestand nieuw is, wordt dezelfde sleutelstroom nooit twee keer
+  gebruikt.
+- Een database-export zonder spotteridentiteit is niet versleuteld. Er staan geen geheimen in, maar wel welke
+  afzenders je hebt geblokkeerd en (uit te vinken) je downloadgeschiedenis.
 - Je reacties en eigen spots worden ondertekend met een RSA-sleutel van 384 bits, zoals bij Spotnet. Zo'n sleutel
   is met genoeg rekenkracht te kraken; hij laat alleen zien dat berichten van dezelfde afzender komen. Wie hem kraakt,
   kan een eigen spot van jou in de eerste 5 dagen laten intrekken.
@@ -122,6 +139,16 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   the newest regular version, never from a beta. Nothing is ever installed by force.
 - **Clear history** (from 9.1): what you clear is also overwritten in the database file (SQLite `secure_delete`),
   together with the saved NZB files.
+- **Transferring to another device** (from 9.3b3): a database export never contains your Usenet and SABnzbd
+  details or the app's password. Your spotter identity (key pair) only goes along if you choose so, and always
+  encrypted with a password of at least 8 characters: Argon2id (128 MiB, 3 passes, 4 lanes, a new 16-byte salt per
+  file) turns it into two 256-bit keys, one to encrypt (XOR with HMAC-SHA256 in counter mode) and one to check
+  (HMAC-SHA256 over the header and the ciphertext, encrypt-then-MAC, compared in constant time). Nothing is decrypted
+  before the check passes. A database from a file is first checked (format, version, SHA-256, `PRAGMA quick_check`,
+  only known tables with exactly the expected layout, no views, triggers or indexes) and then rebuilt with the app's
+  own schema, with a fixed type per column; nothing from the file is executed. A key pair is verified (primes,
+  n = p·q, e·d, a test signature) and the spotter ID has to match it. Transferring only works on the PC itself or
+  after logging in, even when the password for the network is turned off.
 
 ## Deliberate choices
 
@@ -137,6 +164,11 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   or a reverse proxy with its own certificate).
 - Your Usenet password and SABnzbd API key are stored unencrypted in `data/spots.db`, as with most download
   programs. Anyone who can read your files can read them.
+- Export files are not encrypted with AES: Python does not have it built in and it would take an extra package.
+  HMAC-SHA256 as a pseudorandom function in counter mode, with a separate key for the check, is a well-known and
+  simple construction. Because the salt is new for every file, the same keystream is never used twice.
+- A database export without a spotter identity is not encrypted. It contains no secrets, but it does contain which
+  posters you have blocked and (can be unticked) your download history.
 - Your comments and own spots are signed with a 384-bit RSA key, like Spotnet does. With enough computing power
   such a key can be cracked; it only shows that messages come from the same poster. Whoever cracks it can withdraw
   a spot of yours during its first 5 days.

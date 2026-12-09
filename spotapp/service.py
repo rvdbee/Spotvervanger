@@ -254,8 +254,9 @@ class SpotService:
             with self.nntp() as n:
                 _, first, last = n.group(SPOT_GROUP)
                 done_upto = self.db.get_last(SPOT_GROUP)
-                if not done_upto or done_upto < first:
-                    # Eerste keer: vanaf de nieuwste spot achteruit werken
+                if not done_upto or done_upto < first or done_upto > last:
+                    # Eerste keer: vanaf de nieuwste spot achteruit werken. Ook als de stand niet bij deze
+                    # server past (hoger dan zijn nieuwste bericht): anders zou er nooit meer iets nieuws komen.
                     self.db.set_last(SPOT_GROUP, last)
                     self.db.set_last(LOW_KEY, last + 1)
                     self.db.set_last(LOW_STAMP_KEY, 0)
@@ -669,6 +670,17 @@ class SpotService:
                 self.db.runtime_set("comment_key", signing.key_to_json(key))
             return key
 
+    def current_key(self) -> dict | None:
+        """De eigen sleutel als die er al is (zonder er een te maken), voor Overzetten (transfer.py)."""
+        with self._key_lock:
+            return signing.key_from_json(self.db.runtime_get("comment_key"))
+
+    def replace_key(self, install) -> None:
+        """Een andere spotteridentiteit op dit apparaat zetten (transfer.py). `install(oude sleutel)` schrijft
+        de nieuwe sleutel; zolang dat bezig is, kan comment_key() er niet tussendoor een nieuwe maken."""
+        with self._key_lock, self._post_lock:
+            install(signing.key_from_json(self.db.runtime_get("comment_key")))
+
     def post_comment(self, messageid: str, text: str, name: str) -> dict:
         """Plaatst een reactie op een spot in free.usenet, opgemaakt en ondertekend zoals Spotnet, en
         bewaart hem meteen bij de reacties van die spot."""
@@ -850,12 +862,16 @@ class SpotService:
         """De spots die met deze app geplaatst zijn, nieuwste eerst, met of ze nog in te trekken zijn."""
         rows = self.db.own_spots()
         known = self.db.spots_by_messageid([r["messageid"] for r in rows])
+        key = self.current_key()
+        mine = spotnet.key_spotter(key) if key else ""
         now = int(time.time())
         out = []
         for r in rows:
             until = r["posted_at"] + spotnet.WITHDRAW_DAYS * 86400 - self.WITHDRAW_MARGIN
-            out.append({**r, "demo": bool(r["demo"]), "withdraw_until": until,
-                        "can_withdraw": not r["withdrawn_at"] and now < until, "known": r["messageid"] in known})
+            other = bool(r.get("spotter")) and r["spotter"] != mine  # met een andere spotteridentiteit geplaatst
+            out.append({**r, "demo": bool(r["demo"]), "withdraw_until": until, "other_key": other,
+                        "can_withdraw": not r["withdrawn_at"] and now < until and not other,
+                        "known": r["messageid"] in known})
         return out
 
     def _post_articles(self, articles: list[bytes], what: str) -> None:
@@ -900,14 +916,16 @@ class SpotService:
                                               (width, height, [m for m, _ in images]), [m for m, _ in nzbs],
                                               key, NEWSREADER, now)
             category = spotnet.categorize(hcat, spotnet.parse_subcats(subcats))
+            spotter = spotnet.key_spotter(key)  # met welke spotteridentiteit (zie transfer.py)
             try:
                 if not self.demo:
                     self._post_articles([a for _, a in images + nzbs] + [article], "spot")
                     log.info("Spot geplaatst: %s (%d berichten met afbeelding en NZB)", mid, len(images) + len(nzbs))
             except MaybePosted:  # misschien toch geplaatst: bewaren, zodat je hem kunt intrekken
-                self.db.add_own_spot(mid, title, poster, hcat, subcats, category, size, now)
+                self.db.add_own_spot(mid, title, poster, hcat, subcats, category, size, now, spotter=spotter)
                 raise
-            self.db.add_own_spot(mid, title, poster, hcat, subcats, category, size, now, demo=self.demo)
+            self.db.add_own_spot(mid, title, poster, hcat, subcats, category, size, now, demo=self.demo,
+                                 spotter=spotter)
         finally:
             self._post_lock.release()
         try:
@@ -932,6 +950,11 @@ class SpotService:
             raise ValueError(N_("Er wordt al een spot geplaatst of ingetrokken; wacht tot dat klaar is"))
         try:
             key = self.comment_key()
+            if own.get("spotter") and own["spotter"] != spotnet.key_spotter(key):
+                # Geplaatst met een andere spotteridentiteit (vóór het overzetten van een andere): een intrekking
+                # met deze sleutel zou niemand uitvoeren, en hier zou de spot ten onrechte verdwijnen.
+                raise ValueError(N_("Deze spot is geplaatst met een andere spotteridentiteit. Intrekken kan alleen "
+                                    "op het apparaat met die identiteit"))
             wmid, article = spotnet.build_withdrawal(mid, own["title"], own["poster"], own["hcat"], own["subcats"],
                                                      key, NEWSREADER, now)
             if not own["demo"]:

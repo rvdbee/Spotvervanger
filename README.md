@@ -127,7 +127,8 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 ## Vanaf telefoon of laptop
 
 Standaard is de app alleen op je eigen pc bereikbaar. Start met `start.bat --host 0.0.0.0` en open
-`http://<ip-van-je-pc>:8765` om hem ook op je telefoon of laptop te gebruiken.
+`http://<ip-van-je-pc>:8765` om hem ook op je telefoon of laptop te gebruiken. Op een telefoon (vanaf 9.4) zit het
+menu met categorieën achter de knop ☰ linksboven en staat het zoekveld over de hele breedte.
 
 **Wachtwoord** (vanaf 9.4). Op de pc zelf (`127.0.0.1`) blijft alles zoals het was: geen wachtwoord. Via het
 netwerk vraagt de app standaard wel om een wachtwoord. Stel dat in op de pc zelf, bij Instellingen → *Beveiliging*;
@@ -219,6 +220,36 @@ de nieuwe versie, dus opnieuw instellen is niet nodig.
 Werkt alles, dan kun je de oude map weggooien. Gebruik je de broncode met je eigen Python, dan maakt `start.bat`
 in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
 
+## Naar een ander apparaat overzetten
+
+Vanaf 9.4 neem je je spotdatabase mee naar een andere pc (later ook Docker), zodat je daar niet de hele
+geschiedenis opnieuw hoeft op te halen. Of alleen je spotteridentiteit: dan reageer en spot je op het andere
+apparaat onder dezelfde naam en met hetzelfde spotter-ID. Je vindt het bij Instellingen → *Overzetten naar een
+ander apparaat*. Dat kan op de pc zelf, of via het netwerk na inloggen.
+
+- **Database exporteren** maakt een zip met je spots, ingetrokken spots (die blijven verborgen en worden niet
+  gewist), geblokkeerde afzenders, opgehaalde reacties, je voorkeuren en je downloadgeschiedenis (uit te vinken).
+  Je Usenet- en SABnzbd-gegevens en het wachtwoord van de app gaan nooit mee. Vink je *Ook mijn spotteridentiteit
+  meenemen* aan, dan gaat je sleutel versleuteld mee, met een wachtwoord dat je zelf kiest. Klik daarna op
+  *Downloaden* en zet het bestand op het andere apparaat.
+- **Database importeren**: kies het bestand en laat het controleren. De app kijkt of het een export van
+  Spotvervanger is, van welke versie, of er niets aan veranderd is (SHA-256) en of de database in orde is, en laat
+  zien wat erin zit. Daarna vervangt hij de spotdatabase en start hij zichzelf opnieuw. Wat bij het apparaat hoort,
+  blijft: je Usenet- en SABnzbd-gegevens, het wachtwoord van de app, de zoekdatabase voor omschrijvingen en je
+  spotteridentiteit (tenzij je die uit het bestand kiest). Wil je de huidige database bewaren, vink dan *Eerst een
+  reservekopie* aan; die komt in `data\backup`. Is op dit apparaat nog niets ingesteld, dan neemt de app ook de
+  Usenet-server over (zonder gebruikersnaam en wachtwoord). Daarna haalt hij gewoon de nieuwste spots op.
+- **Spotteridentiteit exporteren** maakt een klein bestand met je spotternaam, je spotter-ID en je sleutelpaar,
+  plus je eigen spots van de laatste 5 dagen (zodat je die ook op het andere apparaat kunt intrekken). Altijd
+  versleuteld met een wachtwoord dat je zelf kiest. Met dat bestand en het wachtwoord kan iemand onder jouw naam
+  reageren en spots plaatsen, dus bewaar het goed.
+- **Spotteridentiteit importeren** controleert of de sleutels bij elkaar horen en of het spotter-ID klopt. Staat er
+  al een andere identiteit op dit apparaat, dan vraagt de app eerst of je die wilt vervangen (exporteer hem eerst
+  als je hem wilt houden). Een spot die je met de oude identiteit hebt geplaatst, kun je daarna alleen nog intrekken
+  op een apparaat met die oude identiteit.
+
+Gemeten met testdata (300.000 spots): exporteren duurt 2 seconden en importeren 6 seconden, plus het controleren.
+
 ## Bestanden
 
 - `data/spots.db`: database met spots, instellingen (ook je wachtwoorden, alleen lokaal), geschiedenis en de sleutel
@@ -232,6 +263,10 @@ in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
   (alleen als hash) en de instellingen bij *Beveiliging*. Weggooien (met de app gesloten) wist het wachtwoord en
   logt iedereen uit.
 - `data/https/` (vanaf 9.4, alleen met HTTPS aan): `cert.pem` en `key.pem`, zelfgemaakt of je eigen.
+- `data/transfer/` (vanaf 9.4): je laatste database-export (na een dag opgeruimd) en tijdelijke bestanden bij
+  importeren.
+- `data/backup/`: reservekopieën van de database, van vóór een nieuwe versie die hem ombouwt, of van vóór
+  importeren (als je dat aanvinkt).
 
 ## Een taal toevoegen
 

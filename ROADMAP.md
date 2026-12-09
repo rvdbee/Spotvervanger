@@ -59,27 +59,32 @@ De onderdelen worden los van elkaar ontwikkeld en intern getest, zodat een probl
 - [x] Een duidelijke melding als SABnzbd niet draait, in plaats van de foutmelding van Windows.
 
 **Database overzetten (alle platformen)**
-Het ophalen van de volledige geschiedenis (ruim 16 jaar, miljoenen spots) duurt lang, zeker op een NAS of Raspberry Pi. Daarom kun je je bestaande spotdatabase overzetten, bijvoorbeeld van Windows naar Docker of van de ene Windows-pc naar de andere. Er komt geen kant-en-klare database mee met de download. Wordt gebouwd als interne testversie 9.3b3, samen met het overzetten van je spotteridentiteit.
-- [ ] Eenvoudige knoppen Exporteren en Importeren onder Instellingen, voor Windows en Docker.
-- [ ] De export bevat standaard geen geheimen: geen Usenet-wachtwoord, geen SABnzbd-API-sleutel en niet je eigen spotsleutel.
-- [ ] Optioneel je eigen spotsleutel meenemen, alleen met een wachtwoord op het exportbestand.
-- [ ] Ingetrokken spots blijven na het overzetten verborgen en worden niet gewist; handtekeningen en intrekkingen blijven geldig.
-- [ ] Bij importeren controleert de app eerst de versie en de integriteit van het bestand.
-- [ ] Optioneel eerst een back-up van de huidige database maken: niet standaard, maar aan te vinken bij het importeren.
-- [ ] Na het importeren vult de app gewoon aan met de nieuwste spots.
+Het ophalen van de volledige geschiedenis (ruim 16 jaar, miljoenen spots) duurt lang, zeker op een NAS of Raspberry Pi. Daarom kun je je bestaande spotdatabase overzetten, bijvoorbeeld van Windows naar Docker of van de ene Windows-pc naar de andere. Er komt geen kant-en-klare database mee met de download. Gebouwd als interne testversie 9.3b3, samen met het overzetten van je spotteridentiteit.
+- [x] Eenvoudige knoppen Exporteren en Importeren onder Instellingen, voor Windows en Docker.
+- [x] De export bevat standaard geen geheimen: geen Usenet-wachtwoord, geen SABnzbd-API-sleutel en niet je eigen spotsleutel.
+- [x] Optioneel je eigen spotsleutel meenemen, alleen met een wachtwoord op het exportbestand.
+- [x] Ingetrokken spots blijven na het overzetten verborgen en worden niet gewist; handtekeningen en intrekkingen blijven geldig.
+- [x] Bij importeren controleert de app eerst de versie en de integriteit van het bestand.
+- [x] Optioneel eerst een back-up van de huidige database maken: niet standaard, maar aan te vinken bij het importeren.
+- [x] Na het importeren vult de app gewoon aan met de nieuwste spots.
 - [ ] Onderzoeken: op zwakke apparaten standaard een kortere periode ophalen (de app haalt nu al eerst de nieuwste spots op en vult daarna terug aan).
 
 **Spotteridentiteit overzetten (alle platformen)**
 Je spotteridentiteit kun je ook los overzetten, zonder de hele database. Zo reageer en spot je op een ander apparaat, bijvoorbeeld een tweede pc, Docker of later native Linux, onder dezelfde spotternaam en met hetzelfde spotter-ID.
-- [ ] Twee eenvoudige knoppen onder Instellingen: Spotteridentiteit exporteren en Spotteridentiteit importeren.
-- [ ] De export bevat alleen je spotternaam, je spotter-ID en je volledige sleutelpaar: geen Usenet- of SABnzbd-inloggegevens en geen database.
-- [ ] Het exportbestand is altijd versleuteld met een wachtwoord dat je zelf kiest.
-- [ ] Bij importeren controleert de app of de publieke en private sleutel bij elkaar horen en of het spotter-ID klopt. Een ongeldig of beschadigd bestand wordt geweigerd en je huidige identiteit blijft dan ongewijzigd.
-- [ ] Heeft het apparaat al een eigen identiteit, dan krijg je eerst een waarschuwing en moet je bevestigen voordat die wordt vervangen, met de mogelijkheid die eerst te exporteren.
-- [ ] Eén bestandsformaat voor Windows, Docker en later native Linux, met een versienummer en het sleuteltype, zodat later ook langere sleutels, meerdere sleuteltypen of een nieuwere versie van het Spotnet-protocol passen.
-- [ ] De optionele spotsleutel in de database-export gebruikt dezelfde versleuteling en dezelfde controles.
-- [ ] Beveiligings- en regressietests, onder meer voor een fout wachtwoord, een gewijzigd bestand en sleutels die niet bij elkaar horen.
-- [ ] Onderzoeken: ook je eigen spots van de laatste 5 dagen meenemen, zodat je ze op het nieuwe apparaat nog kunt intrekken.
+- [x] Twee eenvoudige knoppen onder Instellingen: Spotteridentiteit exporteren en Spotteridentiteit importeren.
+- [x] De export bevat alleen je spotternaam, je spotter-ID en je volledige sleutelpaar: geen Usenet- of SABnzbd-inloggegevens en geen database.
+- [x] Het exportbestand is altijd versleuteld met een wachtwoord dat je zelf kiest.
+- [x] Bij importeren controleert de app of de publieke en private sleutel bij elkaar horen en of het spotter-ID klopt. Een ongeldig of beschadigd bestand wordt geweigerd en je huidige identiteit blijft dan ongewijzigd.
+- [x] Heeft het apparaat al een eigen identiteit, dan krijg je eerst een waarschuwing en moet je bevestigen voordat die wordt vervangen, met de mogelijkheid die eerst te exporteren.
+- [x] Eén bestandsformaat voor Windows, Docker en later native Linux, met een versienummer en het sleuteltype, zodat later ook langere sleutels, meerdere sleuteltypen of een nieuwere versie van het Spotnet-protocol passen.
+- [x] De optionele spotsleutel in de database-export gebruikt dezelfde versleuteling en dezelfde controles.
+- [x] Beveiligings- en regressietests, onder meer voor een fout wachtwoord, een gewijzigd bestand en sleutels die niet bij elkaar horen.
+- [x] Ook je eigen spots van de laatste 5 dagen gaan mee, zodat je ze op het nieuwe apparaat nog kunt intrekken.
+
+**Telefoon en tablet.** Gebouwd in interne testversie 9.3b3. Op een computerscherm blijft alles zoals het was.
+- [x] Op een smal scherm zit het menu met categorieën achter een knop (☰) en schuift het over de lijst, in plaats van de lijst weg te duwen.
+- [x] Het zoekveld over de hele breedte, en een leesbare lijst: titel boven, afzender, grootte en datum eronder.
+- [x] Vensters (spot, instellingen) vullen op een telefoon het hele scherm.
 
 **Windows: pictogram in het systeemvak**
 Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze instelling blijft alles zoals nu.
@@ -161,7 +166,7 @@ Niet gepland, alleen als er vraag naar is.
 Spotvervanger blijft één product met meerdere distributievormen.
 
 Releasevolgorde:
-1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface) en 9.3b3 (database en spotteridentiteit exporteren en importeren), zo nodig gevolgd door meer.
+1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface) en 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), zo nodig gevolgd door meer.
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus het pictogram in het systeemvak onder Windows en Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 10.0: native Linux-ondersteuning.
@@ -253,27 +258,32 @@ The parts are developed and tested internally on their own, so a problem in one 
 - [x] A clear message when SABnzbd is not running, instead of the Windows error message.
 
 **Moving your database (all platforms)**
-Fetching the full history (over 16 years, millions of spots) takes a long time, especially on a NAS or Raspberry Pi. So you can move your existing spot database, for example from Windows to Docker or from one Windows PC to another. No ready-made database is included in the download. To be built as internal test build 9.3b3, together with moving your spotter identity.
-- [ ] Simple Export and Import buttons under Settings, on Windows and Docker.
-- [ ] By default the export contains no secrets: no Usenet password, no SABnzbd API key and not your own spot key.
-- [ ] Optionally take your own spot key along, only with a password on the export file.
-- [ ] Withdrawn spots stay hidden after the move and are not deleted; signatures and withdrawals stay valid.
-- [ ] On import the app first checks the file's version and integrity.
-- [ ] Optionally back up the current database first: not by default, but you can tick it when importing.
-- [ ] After importing, the app simply catches up with the newest spots.
+Fetching the full history (over 16 years, millions of spots) takes a long time, especially on a NAS or Raspberry Pi. So you can move your existing spot database, for example from Windows to Docker or from one Windows PC to another. No ready-made database is included in the download. Built as internal test build 9.3b3, together with moving your spotter identity.
+- [x] Simple Export and Import buttons under Settings, on Windows and Docker.
+- [x] By default the export contains no secrets: no Usenet password, no SABnzbd API key and not your own spot key.
+- [x] Optionally take your own spot key along, only with a password on the export file.
+- [x] Withdrawn spots stay hidden after the move and are not deleted; signatures and withdrawals stay valid.
+- [x] On import the app first checks the file's version and integrity.
+- [x] Optionally back up the current database first: not by default, but you can tick it when importing.
+- [x] After importing, the app simply catches up with the newest spots.
 - [ ] To investigate: fetch a shorter period by default on low-power devices (the app already fetches the newest spots first and then fills in older ones).
 
 **Moving your spotter identity (all platforms)**
 You can also move your spotter identity on its own, without the whole database. That way you comment and post spots on another device, such as a second PC, Docker or later native Linux, under the same spotter name and with the same spotter ID.
-- [ ] Two simple buttons under Settings: Export spotter identity and Import spotter identity.
-- [ ] The export only contains your spotter name, your spotter ID and your full key pair: no Usenet or SABnzbd login details and no database.
-- [ ] The export file is always encrypted with a password you choose.
-- [ ] On import the app checks that the public and private key belong together and that the spotter ID is correct. An invalid or damaged file is refused and your current identity stays unchanged.
-- [ ] If the device already has its own identity, you first get a warning and must confirm before it is replaced, with the option to export it first.
-- [ ] One file format for Windows, Docker and later native Linux, with a version number and the key type, so longer keys, multiple key types or a newer version of the Spotnet protocol can be added later.
-- [ ] The optional spot key in the database export uses the same encryption and the same checks.
-- [ ] Security and regression tests, including a wrong password, a modified file and keys that do not belong together.
-- [ ] To investigate: also take your own spots from the last 5 days along, so you can still withdraw them on the new device.
+- [x] Two simple buttons under Settings: Export spotter identity and Import spotter identity.
+- [x] The export only contains your spotter name, your spotter ID and your full key pair: no Usenet or SABnzbd login details and no database.
+- [x] The export file is always encrypted with a password you choose.
+- [x] On import the app checks that the public and private key belong together and that the spotter ID is correct. An invalid or damaged file is refused and your current identity stays unchanged.
+- [x] If the device already has its own identity, you first get a warning and must confirm before it is replaced, with the option to export it first.
+- [x] One file format for Windows, Docker and later native Linux, with a version number and the key type, so longer keys, multiple key types or a newer version of the Spotnet protocol can be added later.
+- [x] The optional spot key in the database export uses the same encryption and the same checks.
+- [x] Security and regression tests, including a wrong password, a modified file and keys that do not belong together.
+- [x] Your own spots from the last 5 days come along too, so you can still withdraw them on the new device.
+
+**Phone and tablet.** Built in internal test build 9.3b3. On a computer screen everything stays as it was.
+- [x] On a narrow screen the category menu sits behind a button (☰) and slides over the list, instead of pushing the list away.
+- [x] The search field spans the full width, and the list is readable: title on top, poster, size and date below.
+- [x] Windows (spot, settings) fill the whole screen on a phone.
 
 **Windows: system tray icon**
 Windows only, not in Docker. Optional and off by default; without it everything stays as it is now.
@@ -355,7 +365,7 @@ Not planned, only if there is demand.
 Spotvervanger stays one product with several forms of distribution.
 
 Release order:
-1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security) and 9.3b3 (database and spotter identity export and import), followed by more if needed.
+1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security) and 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), followed by more if needed.
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus the system tray icon on Windows and Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 10.0: native Linux support.
