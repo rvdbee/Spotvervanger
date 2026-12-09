@@ -360,6 +360,24 @@ document.addEventListener("error", (e) => {
 
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ""; } };
 
+// Spotter-ID en handtekening (sinds 9.3b5). In de lijst zit dit nog niet: pas bij het openen van de spot.
+function spotterRow(s) {
+  if (s.sig === undefined) return "";
+  let txt;
+  if (s.spotter) {
+    const mark = s.sig === 1 ? `<span class="sig ok" title="${esc(t("De handtekening klopt: deze spot komt van de eigenaar van deze sleutel"))}">✓</span>`
+      : s.sig === 2 ? `<span class="sig bad" title="${esc(t("De handtekening klopt niet: iemand kan zich als deze spotter voordoen"))}">⚠ ${esc(t("handtekening klopt niet"))}</span>` : "";
+    const n = s.spotter_spots ? ` <span class="muted">· ${esc(t(s.spotter_spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(s.spotter_spots) }))}</span>` : "";
+    const btn = s.spotter_blocked ? ` <span class="muted">${esc(t("geblokkeerd"))}</span>`
+      : ` <button class="btn small ghost" data-block-key="${esc(s.fingerprint)}" data-name="${esc(s.poster || "")}" title="${esc(t("Al zijn spots verbergen, ook onder een andere naam"))}">🚫 ${esc(t("Blokkeren"))}</button>`;
+    txt = `<code title="${esc(t("Vingerafdruk (SHA-256): {fp}", { fp: s.fingerprint }))}">${esc(s.spotter)}</code> ${mark}${n}${btn}`;
+  } else {
+    txt = esc({ 0: t("Nog niet nagekeken"), 1: t("Geen eigen sleutel (oudere spot), handtekening klopt"),
+      2: t("Handtekening klopt niet"), 3: t("Niet na te kijken") }[s.sig] || "");
+  }
+  return `<div>${esc(t("Spotter-ID"))}</div><div>${txt}</div>`;
+}
+
 // external: een plaatje op een andere website dat niet vanzelf geladen wordt (instelling 'Alleen afbeeldingen
 // van Usenet'). Alleen een link: wie erop klikt, kiest er zelf voor die website te bezoeken.
 function detailHead(s, image, external = "") {
@@ -369,7 +387,7 @@ function detailHead(s, image, external = "") {
       <a href="${esc(external)}" target="_blank" rel="noopener noreferrer">${esc(t("Toch bekijken"))}</a></p>` : "";
   return `<h3>${esc(s.title)}</h3><div>${badges(s)}</div>
     <div class="d-top ${image ? "" : "noimg"}">${img}<div>
-      <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div><div>${esc(t("Genre"))}</div><div>${esc(tGenre(s.genre)) || "-"}</div>
+      <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div>${spotterRow(s)}<div>${esc(t("Genre"))}</div><div>${esc(tGenre(s.genre)) || "-"}</div>
       <div>${esc(t("Grootte"))}</div><div>${fmtSize(s.size) || "-"}</div><div>${esc(t("Geplaatst"))}</div><div>${fmtFull(s.stamp)}</div>
       ${s.tag ? `<div>${esc(t("Tag"))}</div><div>${esc(s.tag)}</div>` : ""}</div>
       <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ ${esc(t("Naar SABnzbd"))}</button>
@@ -555,6 +573,7 @@ $("#drawer").addEventListener("click", (e) => {
   if (e.target.dataset.sendD) sendSpots([e.target.dataset.sendD]);
   if (e.target.dataset.showD) { $("#drawer").classList.add("hidden"); openShowFromSpot(e.target.dataset.showD); }
   if (e.target.dataset.blockD) { $("#drawer").classList.add("hidden"); blockPoster(e.target.dataset.blockD); }
+  if (e.target.dataset.blockKey) { $("#drawer").classList.add("hidden"); blockKey(e.target.dataset.blockKey, e.target.dataset.name); }
 });
 $("#drawer").addEventListener("submit", (e) => {
   if (e.target.id !== "d-post") return;
@@ -598,6 +617,25 @@ async function blockPoster(name) {
   };
   afterBlockChange();
 }
+// Spotter blokkeren op zijn sleutel (sinds 9.3b5): werkt ook als hij een andere afzendernaam gebruikt
+async function blockKey(fingerprint, name) {
+  let r;
+  try { r = await api("/api/blocked/key", { method: "POST", body: { fingerprint, name } }); } catch (err) { return toastError(err); }
+  const who = `<b>${esc(name || t("Spotter"))}</b>`;
+  const msg = t(r.hidden === 1 ? "Spotter {name} geblokkeerd, {n} spot verborgen." : "Spotter {name} geblokkeerd, {n} spots verborgen.",
+    { name: who, n: fmtNum(r.hidden) });
+  const note = toast(`🚫 ${msg}
+    <div class="actions"><button class="btn small" data-undo>${esc(t("Ongedaan maken"))}</button></div>`, "ok", 10000);
+  $("[data-undo]", note).onclick = async () => {
+    note.remove();
+    try {
+      await api("/api/unblock/key", { method: "POST", body: { fingerprint } });
+      toast(t("{name} is weer zichtbaar", { name: who }), "ok");
+    } catch (err) { toastError(err); }
+    afterBlockChange();
+  };
+  afterBlockChange();
+}
 function afterBlockChange() {
   refreshCurrent();
   if (!$("#settings").classList.contains("hidden")) loadBlocked();
@@ -609,6 +647,8 @@ async function loadBlocked() {
     const d = await api("/api/blocked");
     box.innerHTML = d.items.map((b) => `<div class="blocked-item"><span>🚫 <b>${esc(b.name)}</b><span class="muted">${esc(t(b.spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(b.spots) }))}</span></span>
         <button type="button" class="btn small ghost" data-unblock="${esc(b.name)}">${esc(t("Verwijderen"))}</button></div>`).join("")
+      + (d.keys || []).map((k) => `<div class="blocked-item"><span>🚫 ${esc(t("Spotter-ID"))} <code title="${esc(k.fingerprint)}">${esc(k.spotter)}</code>${k.name ? ` <b>${esc(k.name)}</b>` : ""}<span class="muted">${esc(t(k.spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(k.spots) }))}</span></span>
+        <button type="button" class="btn small ghost" data-unblock-key="${esc(k.fingerprint)}">${esc(t("Verwijderen"))}</button></div>`).join("")
       || `<p class="hint">${esc(t("Nog niemand geblokkeerd."))}</p>`;
     const h = d.hidden;
     $("#hidden-info").textContent = [
@@ -620,10 +660,13 @@ async function loadBlocked() {
   } catch (err) { box.innerHTML = `<p class="err-text">${esc(err.message)}</p>`; }
 }
 $("#blocked-list").addEventListener("click", async (e) => {
-  const name = e.target.dataset.unblock;
-  if (name === undefined) return;
+  const name = e.target.dataset.unblock, fingerprint = e.target.dataset.unblockKey;
+  if (name === undefined && fingerprint === undefined) return;
   e.target.disabled = true;
-  try { await api("/api/unblock", { method: "POST", body: { name } }); } catch (err) { toastError(err); }
+  try {
+    if (fingerprint !== undefined) await api("/api/unblock/key", { method: "POST", body: { fingerprint } });
+    else await api("/api/unblock", { method: "POST", body: { name } });
+  } catch (err) { toastError(err); }
   afterBlockChange();
 });
 async function addBlocked() {
@@ -1410,6 +1453,7 @@ async function loadDesc(first = false) {
   let st;
   try { st = await api("/api/desc", { background: !first }); } catch { return; }
   renderDesc(st);
+  loadIdentity();  // het aanvullen van de spotteridentiteit (zelfde ritme)
   if (first && !descTimer) descTimer = setInterval(() => loadDesc(), 2000);
 }
 function renderDesc(st) {
@@ -1457,6 +1501,33 @@ $("#desc-pause").onclick = async (e) => {
     renderDesc(await api(b.dataset.paused ? "/api/desc/resume" : "/api/desc/pause", { method: "POST" }));
   } catch (err) { toastError(err); b.disabled = false; }
 };
+// Spotteridentiteit van oudere spots aanvullen (sinds 9.3b5): alleen te zien zolang er iets te doen is
+async function loadIdentity() {
+  let st;
+  try { st = await api("/api/identity", { background: true }); } catch { return; }
+  renderIdentity(st);
+}
+function renderIdentity(st) {
+  $("#id-box").classList.toggle("hidden", st.done);
+  if (st.done) return;
+  $("#id-fill").style.width = `${Math.min(st.pct || 0, 100)}%`;
+  $("#id-state").textContent = !st.enabled ? t("Uit. Spots van vóór 9.3b5 houden dan 'nog niet nagekeken'.")
+    : st.paused ? t("Gepauzeerd tot je op Hervatten klikt of Spotvervanger opnieuw start.")
+    : st.running ? t("Bezig: {done} van {total} spots ({pct}%)", { done: fmtNum(st.checked), total: fmtNum(st.todo), pct: fmtPct(st.pct) })
+    : st.todo ? t("{done} van {total} spots ({pct}%). Gaat verder na het volgende ophalen van spots.", { done: fmtNum(st.checked), total: fmtNum(st.todo), pct: fmtPct(st.pct) })
+    : t("Begint na het volgende ophalen van spots.");
+  const b = $("#id-pause");
+  b.textContent = st.paused ? t("Hervatten") : t("Pauzeren");
+  b.dataset.paused = st.paused ? "1" : "";
+  b.disabled = !st.enabled;
+}
+$("#id-pause").onclick = async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try { renderIdentity(await api(b.dataset.paused ? "/api/identity/resume" : "/api/identity/pause", { method: "POST" })); }
+  catch (err) { toastError(err); b.disabled = false; }
+};
+
 const wipeLabel = () => t("Zoekdatabase wissen");
 $("#desc-wipe").onclick = async (e) => {
   const b = e.currentTarget;

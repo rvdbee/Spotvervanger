@@ -96,6 +96,11 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   spots verdwijnen dan overal: lijst, zoeken, tellers en series, ook spots die hij later nog plaatst. Mis geklikt?
   Kies *Ongedaan maken* in de melding. Bij Instellingen → *Afzenders* staat de lijst, met *Verwijderen* om iemand
   terug te halen. Blokkeren gaat op naam (hoofdletters maken niet uit).
+- **Spotter-ID en spotter blokkeren** (sinds 9.3b5): in een geopende spot staat het spotter-ID, met ✓ als de
+  handtekening klopt (de spot komt dan echt van de eigenaar van die sleutel) of een waarschuwing als die niet klopt.
+  Met *Blokkeren* naast het spotter-ID verberg je al zijn spots, ook als hij een andere afzendernaam gebruikt. Voor
+  spots die er al stonden, vult de app het spotter-ID één keer op de achtergrond aan (Instellingen → *Spotteridentiteit
+  van oudere spots*, uit te zetten en te pauzeren).
 - **Nieuwe afzenders verbergen**: een vinkje bij Instellingen → *Afzenders*, standaard uit. Spam komt meestal van
   wegwerpnamen; met het vinkje aan verdwijnen spots van afzenders met minder dan 10 spots of die korter dan een
   maand actief zijn. Zodra iemand dat niet meer is, komen zijn spots vanzelf terug.

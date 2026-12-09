@@ -682,7 +682,7 @@ class DescIndexer:
         """Het gewone ophalen van spots en downloads in SABnzbd gaan voor."""
         if self.svc is None:
             return HOLD_NONE
-        if self.svc.sync_running():
+        if self.svc.sync_running() and self.svc.sync_phase() != "backfill":  # aanvullen (9.3b5) mag tegelijk
             return HOLD_SYNC
         if s.get("sab_apikey"):
             if time.monotonic() - self._sab_checked > 20:

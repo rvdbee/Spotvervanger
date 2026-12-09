@@ -96,6 +96,11 @@ Want to look around first without setting anything up? Double-click **`start-dem
   disappear everywhere: list, search, counters and series, including spots they post later. Clicked by mistake?
   Choose *Undo* in the message. Settings → *Posters* has the list, with *Remove* to bring someone back.
   Blocking works by name (upper and lower case don't matter).
+- **Spotter ID and blocking a spotter** (since 9.3b5): an opened spot shows the spotter ID, with ✓ when the
+  signature matches (the spot really comes from the owner of that key) or a warning when it does not. *Block* next to
+  the spotter ID hides all their spots, also when they use a different poster name. For spots that were already
+  there, the app fills in the spotter ID once in the background (Settings → *Spotter identity of older spots*, can be
+  switched off and paused).
 - **Hide new posters**: a tick box in Settings → *Posters*, off by default. Spam usually comes from throwaway
   names; with the box ticked, spots from posters with fewer than 10 spots, or active for less than a month,
   disappear. As soon as a poster no longer meets that, their spots come back by themselves.

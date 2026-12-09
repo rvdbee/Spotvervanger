@@ -55,12 +55,12 @@ import zipfile
 from pathlib import Path
 
 from . import signing, spotnet
-from .db import DB, DEFAULT_SETTINGS, SCHEMA_VERSION, SECRET_KEYS, parse_settings
+from .db import DB, DEFAULT_SETTINGS, HIDE_KEY, HIDE_MASK, SCHEMA_VERSION, SECRET_KEYS, parse_settings
 from .i18n import N_
 
 log = logging.getLogger("spotapp")
 
-DB_FORMAT, DB_FORMAT_VERSION = "spotvervanger-database", 1
+DB_FORMAT, DB_FORMAT_VERSION = "spotvervanger-database", 2  # 2 (9.3b5): spotteridentiteit per spot + spot_keys
 ID_FORMAT, ID_FORMAT_VERSION = "spotvervanger-identity", 1
 CIPHER = "argon2id-hmac-sha256-ctr-etm"
 KEY_TYPE = "rsa"                       # Spotnet: RSA van 384 bits (signing.KEY_BITS)
@@ -95,7 +95,10 @@ TABLES: dict[str, list[tuple[str, str]]] = {
               ("name", "TEXT"), ("namekey", "TEXT"), ("year", "INTEGER?"), ("kind", "TEXT"),
               ("season", "INTEGER?"), ("season_end", "INTEGER?"), ("episode", "INTEGER?"),
               ("episode_end", "INTEGER?"), ("is_pack", "INTEGER"), ("resolution", "INTEGER"),
-              ("nlsub", "INTEGER"), ("rel", "TEXT"), ("hidden", "INTEGER")],
+              ("nlsub", "INTEGER"), ("rel", "TEXT"), ("hidden", "INTEGER"), ("key_id", "INTEGER?"), ("sig", "INTEGER")],
+    # Sinds 9.3b5: sleutels van spotters (zonder het aantal spots: dat tellen de triggers bij het importeren)
+    "spot_keys": [("id", "INTEGER"), ("fingerprint", "TEXT"), ("spotter", "TEXT"), ("modulus", "TEXT"),
+                  ("first", "INTEGER"), ("last", "INTEGER"), ("name", "TEXT"), ("blocked", "INTEGER")],
     "withdrawn": [("messageid", "TEXT"), ("spotter", "TEXT"), ("stamp", "INTEGER")],
     "blocked": [("name", "TEXT"), ("at", "INTEGER?")],
     "comments": [("spot_id", "INTEGER"), ("id", "INTEGER"), ("artnum", "INTEGER"), ("rating", "INTEGER"),
@@ -111,6 +114,9 @@ TABLES: dict[str, list[tuple[str, str]]] = {
     "state": [("key", "TEXT"), ("value", "TEXT?")],   # runtime-waarden over de spots zelf (DATA_RUNTIME)
 }
 REQUIRED = ("spots", "withdrawn", "blocked", "settings", "state")
+# Een export van 9.3b3/9.3b4 (formaat 1): spots zonder spotteridentiteit, geen spot_keys. Die blijft te importeren;
+# de spots krijgen dan hun spotter-ID bij het aanvullen (service.SpotService._backfill).
+V1_SPOT_COLUMNS = [c for c in TABLES["spots"] if c[0] not in ("key_id", "sig")]
 
 
 class TransferError(Exception):
@@ -378,11 +384,36 @@ def _select(table: str, src: str, extra: dict | None = None) -> str:
     return ", ".join(cols)
 
 
-def create_sql(table: str, schema: str = "") -> str:
+def create_sql(table: str, schema: str = "", columns: list[tuple[str, str]] | None = None) -> str:
     """De tabel zoals de export hem maakt. Bij importeren moet sqlite_master precies dit bevatten: geen
     standaardwaarden, controles of berekende kolommen die SQLite zelf zou uitvoeren."""
-    cols = ", ".join(f"{c} {typ.rstrip('?')}" for c, typ in TABLES[table])
+    cols = ", ".join(f"{c} {typ.rstrip('?')}" for c, typ in (columns or TABLES[table]))
     return f"CREATE TABLE {schema + '.' if schema else ''}{table} ({cols})"
+
+
+def _known_table(name: str, sql: str) -> bool:
+    return name in TABLES and (sql == create_sql(name) or (name == "spots" and sql == create_sql(name, columns=V1_SPOT_COLUMNS)))
+
+
+def _import_keys(c: sqlite3.Connection) -> int:
+    """Sleutels uit het bestand, elk opnieuw nagerekend: vingerafdruk en spotter-ID komen uit de sleutel zelf,
+    niet uit het bestand. Een kapotte of dubbele sleutel valt weg (de spots ervan worden later opnieuw nagekeken)."""
+    rows = []
+    for kid, modulus, first, last, name, blocked in c.execute(
+            "SELECT CAST(id AS INTEGER), CAST(modulus AS TEXT), IFNULL(CAST(first AS INTEGER), 0), "
+            "IFNULL(CAST(last AS INTEGER), 0), IFNULL(CAST(name AS TEXT), ''), IFNULL(CAST(blocked AS INTEGER), 0) "
+            "FROM imp.spot_keys WHERE typeof(id) = 'integer'"):
+        try:
+            key = base64.b64decode(modulus or "", validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        if not 64 <= int.from_bytes(key, "big").bit_length() <= spotnet.MAX_KEY_BITS:
+            continue
+        rows.append((kid, spotnet.key_fingerprint(key), spotnet.spotter_id(key), base64.b64encode(key).decode("ascii"),
+                     first, last, name[:200], blocked))
+    c.executemany("INSERT OR IGNORE INTO main.spot_keys(id, fingerprint, spotter, modulus, first, last, name, blocked) "
+                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    return len(rows)
 
 
 def _columns(table: str) -> str:
@@ -760,7 +791,8 @@ class Transfer:
             keep = {k for k in DEFAULT_SETTINGS if k not in DEVICE_SETTINGS and k not in IDENTITY_SETTINGS}
             src.executemany("INSERT INTO x.settings(key, value) VALUES (?, ?)",
                             [(k, v) for k, v in settings_rows if k in keep])
-            for t in ("withdrawn", "blocked", "comments", "comment_scans", "downloads", "sync_state", "own_spots"):
+            for t in ("spot_keys", "withdrawn", "blocked", "comments", "comment_scans", "downloads", "sync_state",
+                      "own_spots"):
                 if t not in tables:
                     continue
                 where = f" WHERE grp IN ({','.join('?' * len(SYNC_KEYS))})" if t == "sync_state" else ""
@@ -943,7 +975,7 @@ class Transfer:
                 raise TransferError(N_("Het bestand is beschadigd: de database is niet in orde"))
             names = set()
             for typ, name, sql in objects:
-                if typ != "table" or name not in TABLES or sql != create_sql(name):
+                if typ != "table" or not _known_table(name, sql):
                     raise TransferError(N_("Deze database is niet door Spotvervanger geëxporteerd (onbekend onderdeel: "
                                            "{name})"), name=str(name)[:60])
                 names.add(name)
@@ -986,6 +1018,22 @@ class Transfer:
             _defensive(c)
             c.execute("ATTACH DATABASE ? AS imp", (str(check),))
             have = {r[0] for r in c.execute("SELECT name FROM imp.sqlite_master WHERE type = 'table'")}
+            if "spot_keys" in have:  # eerst de sleutels: de spots verwijzen ernaar
+                with c:
+                    _import_keys(c)
+            # Spotteridentiteit: alleen met een sleutel die er (nagerekend) is; anders later opnieuw nakijken.
+            # Verborgen omdat de spotter geblokkeerd is: volgt uit de geblokkeerde sleutels, niet uit het bestand.
+            if "key_id" in {r[1] for r in c.execute("PRAGMA imp.table_info(spots)")}:
+                known = "CAST(key_id AS INTEGER) IN (SELECT id FROM main.spot_keys)"
+                id_cols = {"key_id": f"CASE WHEN {known} THEN CAST(key_id AS INTEGER) END",
+                         "sig": f"CASE WHEN key_id IS NULL OR {known} THEN (CASE WHEN CAST(sig AS INTEGER) BETWEEN 0 AND 3 "
+                                "THEN CAST(sig AS INTEGER) ELSE 0 END) ELSE 0 END",
+                         "hidden": f"(IFNULL(CAST(hidden AS INTEGER), 0) & {HIDE_MASK & ~HIDE_KEY}) | CASE WHEN "
+                                   "CAST(key_id AS INTEGER) IN (SELECT id FROM main.spot_keys WHERE blocked != 0) "
+                                   f"THEN {HIDE_KEY} ELSE 0 END"}
+            else:
+                id_cols = {"key_id": "NULL", "sig": "0",
+                         "hidden": f"IFNULL(CAST(hidden AS INTEGER), 0) & {HIDE_MASK & ~HIDE_KEY}"}
             total = c.execute("SELECT COUNT(*) FROM imp.spots").fetchone()[0]
             done, last = 0, None
             while True:
@@ -1000,7 +1048,7 @@ class Transfer:
                     args.append(upper)
                 with c:
                     n = c.execute(f"INSERT OR IGNORE INTO main.spots({_columns('spots')}) "
-                                  f"SELECT {_select('spots', 'imp.spots', {'hidden': 'IFNULL(CAST(hidden AS INTEGER), 0) & 7'})} "
+                                  f"SELECT {_select('spots', 'imp.spots', id_cols)} "
                                   f"FROM imp.spots WHERE typeof(id) = 'integer' AND {cond} "
                                   "AND messageid IS NOT NULL AND title IS NOT NULL ORDER BY id", args).rowcount
                 done += max(n, 0)

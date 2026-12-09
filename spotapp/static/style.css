@@ -352,3 +352,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
 .login-card #login-setup { color: var(--text); font-size: 14px; }
 /* Tot de vertalingen geladen zijn (een paar milliseconden): geen Nederlandse tekst laten flitsen */
 .i18n-wait { visibility: hidden; }
+
+/* Spotter-ID bij een spot (sinds 9.3b5) */
+.sig.ok { color: var(--ok); font-weight: 600; }
+.sig.bad { color: var(--bad); }

@@ -18,8 +18,8 @@ from .nntp import NNTP, NNTPError
 from .releases import Prefs
 from .sab import Sab, SabError
 from . import signing, spotnet
-from .spotnet import (SPOT_GROUP, COMMENT_GROUP, MODERATOR, Withdrawal, genre_of, owner_of,
-                      parse_withdrawal, parse_xover_header, strip_angle, withdraw_target, within_window)
+from .spotnet import (SPOT_GROUP, COMMENT_GROUP, MODERATOR, Withdrawal, check_header, genre_of, owner_of,
+                      parse_withdrawal, parse_xover_header, spotter_id, strip_angle, withdraw_target, within_window)
 
 log = logging.getLogger("spotapp")
 LOW_KEY = SPOT_GROUP + ":low"
@@ -27,6 +27,11 @@ LOW_STAMP_KEY = SPOT_GROUP + ":lowstamp"
 _HASH_NAME = re.compile(r"[0-9a-f]{64}")  # naam van een bewaarde NZB of afbeelding sinds 9.2 (zie _safe)
 FULL_CACHE_BYTES = 64 << 20  # geheugen voor de laatst geopende spots (omschrijving, NZB-verwijzingen)
 SWEEP_KEY = "withdraw_sweep"  # eenmalig opruimen van intrekberichten die als spot zijn opgeslagen
+# Spotteridentiteit van oudere spots aanvullen (sinds 9.3b5, zie SpotService._backfill)
+BACKFILL_KEY = "id_backfill"        # voortgang; alleen het ophaalproces schrijft hierin
+BACKFILL_PAUSE = "id_backfill_pause"  # gepauzeerd (tot Hervatten of de volgende start); alleen de interface
+SYNC_NOW = "sync_now"               # op Vernieuwen geklikt terwijl het aanvullen loopt: eerst nieuwe spots
+BACKFILL_FORWARD = 300              # ...en anders zo vaak (seconden) tussendoor kijken naar nieuwe spots
 # Reacties worden alleen op verzoek opgehaald, per spot: we zoeken in free.usenet naar berichten
 # die naar de spot verwijzen, van een dag voor tot zoveel dagen na het plaatsen van de spot.
 COMMENT_DAYS = 30
@@ -140,6 +145,7 @@ class SyncStatus:
         self.last_run = 0
         self.added = 0
         self.error = ""
+        self.phase = ""        # "backfill" tijdens het aanvullen: dan mag het ophalen van omschrijvingen gewoon door
         self.on_change = on_change
         self._last_push = 0.0
 
@@ -159,7 +165,7 @@ class SyncStatus:
 
     def to_dict(self):
         return dict(running=self.running, message=self.message, msg=list(self.msg), last_run=self.last_run,
-                    added=self.added, error=self.error)
+                    added=self.added, error=self.error, phase=self.phase)
 
 
 def _sync_child(db_path: str, cache_dir: str, stop_event) -> None:
@@ -294,12 +300,16 @@ class SpotService:
                         _, _, last2 = n.group(SPOT_GROUP)
                         self._forward(n, self.db.get_last(SPOT_GROUP), last2, chunk)
                         self._refresh_hidden()
-            if days and self.db.prune(days + 7):
-                # Teruggezette markering, zodat een latere langere periode weer aansluit
-                low, low_stamp = self.db.oldest()
-                if low:
-                    self.db.set_last(LOW_KEY, low)
-                    self.db.set_last(LOW_STAMP_KEY, low_stamp)
+                history_done = not self._stop.is_set()  # de lus stopt alleen eerder als de app afsluit
+                if days and self.db.prune(days + 7):
+                    # Teruggezette markering, zodat een latere langere periode weer aansluit
+                    low, low_stamp = self.db.oldest()
+                    if low:
+                        self.db.set_last(LOW_KEY, low)
+                        self.db.set_last(LOW_STAMP_KEY, low_stamp)
+                if history_done:  # geschiedenis compleet: nu de spotteridentiteit van oudere spots aanvullen
+                    self._refresh_hidden()
+                    self._backfill(n, first, last, chunk)
             self._refresh_hidden()
             done = N_("Gestopt: {n} nieuwe spots") if self._stop.is_set() else N_("Klaar: {n} nieuwe spots")
             st.update(msg=(done, {"n": st.added}))
@@ -309,7 +319,7 @@ class SpotService:
             st.update(error=str(e), msg=(N_("Synchroniseren mislukt: {err}"), {"err": str(e)}))
             return st.added
         finally:
-            st.update(force=True, running=False, last_run=int(time.time()))
+            st.update(force=True, running=False, phase="", last_run=int(time.time()))
             self._sync_lock.release()
 
     def _history_cutoff(self) -> tuple[int, int]:
@@ -352,7 +362,8 @@ class SpotService:
             sp = parse_xover_header(h["subject"], h["from"], h["date"], h["messageid"], h["num"])
             if sp is None:
                 continue
-            sp.owner = owner_of(from_)
+            sp.key, sp.sig = check_header(subject, from_, h["messageid"])
+            sp.owner = spotter_id(sp.key) if sp.key else ""
             spots.append(sp)
             if sp.stamp and (not oldest or sp.stamp < oldest):
                 oldest = sp.stamp
@@ -382,7 +393,12 @@ class SpotService:
             elif within_window(w, t["stamp"]):
                 check.setdefault(w.target, []).append(w)
         if check:
-            owners = self._owners(n, {mid: targets[mid]["artnum"] for mid in check if mid not in hide})
+            # Wie de spot plaatste, staat sinds 9.3b5 bij de spot; alleen voor spots die nog niet nagekeken zijn
+            # (sig 0, van een oudere versie) vragen we de From-header opnieuw aan de server.
+            owners = {mid: targets[mid]["spotter"] for mid in check if targets[mid]["sig"]}
+            ask = {mid: targets[mid]["artnum"] for mid in check if mid not in hide and mid not in owners}
+            if ask:
+                owners.update(self._owners(n, ask))
             hide |= {mid for mid, lst in check.items() if any(w.spotter == owners.get(mid) for w in lst)}
         return self.db.hide_withdrawn(sorted(hide))
 
@@ -447,13 +463,134 @@ class SpotService:
             pct = 100 * (after - lo) / max(1, hi - lo)
             self.status.update(msg=(N_("Ingetrokken spots opruimen (eenmalig): {pct}%"), {"pct": float(pct)}))
 
+    # --- spotteridentiteit van oudere spots aanvullen (sinds 9.3b5) ---
+    # Spots van vóór 9.3b5 hebben nog geen spotter-ID en status. Alles wat ervoor nodig is, staat in de From-header,
+    # en die geeft XOVER al: geen HEAD per spot. Na het gewone ophalen (nieuwe spots en geschiedenis gaan voor) loopt
+    # het ophaalproces free.pt nog één keer door, van nieuw naar oud, in porties van `chunk` berichten, met dezelfde
+    # ene verbinding. Elke portie is één korte schrijfactie. Tussendoor komen nieuwe spots binnen (op Vernieuwen
+    # meteen, anders elke paar minuten). Het ophalen van omschrijvingen hoeft er niet op te wachten. Uit te zetten
+    # (Instellingen) en te pauzeren; de voortgang blijft bewaard. Wat niet meer op de server staat, wordt
+    # "niet na te kijken". Daarna kijkt elke ronde alleen nog of er spots zonder status bij zijn gekomen.
+    def backfill_wanted(self) -> bool:
+        return bool(self.db.settings().get("id_backfill")) and not self.db.runtime_get(BACKFILL_PAUSE)
+
+    def _backfill(self, n: NNTP, first: int, last: int, chunk: int) -> None:
+        state = self.db.runtime_get(BACKFILL_KEY) or {}
+        if state.get("done"):
+            top = int(state.get("top") or 0)
+            if not self.db.identity_todo_after(top):
+                newest = self.db.newest_artnum()
+                if newest > top:
+                    self.db.runtime_set(BACKFILL_KEY, {**state, "top": newest})
+                return
+            state = {}  # spots zonder status bijgekomen (bijv. na terugvallen op een oudere versie): opnieuw
+        if not self.backfill_wanted():
+            return
+        st = self.status
+        if not state.get("todo"):
+            st.update(force=True, phase="backfill", msg=(N_("Spotteridentiteit aanvullen: tellen…"), {}))
+            todo, oldest = self.db.identity_backlog()
+            if not todo:
+                self.db.runtime_set(BACKFILL_KEY, {"done": True, "top": self.db.newest_artnum(), "at": int(time.time())})
+                return
+            # Vanaf het nieuwste bericht op de server, niet vanaf het hoogste artikelnummer in de database: een
+            # geïmporteerde database kan van een andere server komen, met andere nummers. Het herkennen gaat op
+            # message-id; de oudste datum zegt wanneer we klaar zijn.
+            state = {"todo": todo, "oldest": oldest, "low": last + 1, "checked": 0, "started": int(time.time())}
+            self.db.runtime_set(BACKFILL_KEY, state)
+        st.update(force=True, phase="backfill")  # meteen: het ophalen van omschrijvingen hoeft niet meer te wachten
+        low = min(int(state["low"]), last + 1)  # (een andere server kan lagere nummers hebben)
+        last_forward = time.monotonic()
+        try:
+            while low > first and not self._stop.is_set():
+                if not self.backfill_wanted():
+                    return
+                ask = self.db.runtime_get(SYNC_NOW) or 0
+                if ask or time.monotonic() - last_forward > BACKFILL_FORWARD:
+                    if ask:
+                        self.db.runtime_set(SYNC_NOW, 0)
+                    _, _, last2 = n.group(SPOT_GROUP)
+                    self._forward(n, self.db.get_last(SPOT_GROUP), last2, chunk)
+                    self._refresh_hidden()
+                    last_forward = time.monotonic()
+                start = max(first, low - chunk)
+                hdrs = n.xover(start, low - 1)
+                todo = self.db.identity_todo([strip_angle(h["messageid"]) for h in hdrs])
+                found: dict[str, tuple[bytes, int, int, str]] = {}
+                newest = 0
+                for h in hdrs:
+                    stamp = spotnet.parse_date(h["date"]) if h["date"] else 0
+                    newest = max(newest, stamp)
+                    mid = strip_angle(h["messageid"])
+                    if mid not in todo:
+                        continue
+                    key, sig = check_header(h.get("subject_raw", h["subject"]), h.get("from_raw", h["from"]), mid)
+                    found[mid] = (key, sig, stamp, spotnet.poster_name(h["from"]))
+                items = list(found.items())
+                for i in range(0, len(items), 2500):  # korte schrijfacties, net als bij het ophalen
+                    state["checked"] = int(state.get("checked") or 0) + self.db.set_identity(dict(items[i:i + 2500]))
+                low = state["low"] = start
+                self.db.runtime_set(BACKFILL_KEY, state)
+                pct = 100.0 * state["checked"] / max(1, state["todo"])
+                st.update(phase="backfill", msg=(N_("Spotteridentiteit aanvullen: {n} van {total} spots ({pct}%)"),
+                                                 {"n": state["checked"], "total": state["todo"], "pct": min(pct, 99.9)}))
+                if newest and state.get("oldest") and newest < int(state["oldest"]) - 86400:
+                    break  # alles hieronder is ouder dan de oudste spot die nog moest
+            if self._stop.is_set():
+                return
+            unknown = self.db.identity_finish()
+            log.info(tr("Spotteridentiteit aangevuld: {n} spots nagekeken, {u} niet meer op de server",
+                        n=state.get("checked", 0), u=unknown))
+            self.db.runtime_set(BACKFILL_KEY, {"done": True, "top": self.db.newest_artnum(), "at": int(time.time()),
+                                               "checked": state.get("checked", 0), "unknown": unknown})
+        except (NNTPError, OSError, sqlite3.OperationalError) as e:  # verbinding weg of database even bezet:
+            log.warning("Aanvullen van spotteridentiteit onderbroken: %s", e)  # de volgende keer verder
+        except Exception:  # noqa: BLE001 - een fout hierin mag het ophalen van spots nooit tegenhouden
+            log.exception("Aanvullen van spotteridentiteit mislukt")
+        finally:
+            st.update(force=True, phase="")
+
+    def backfill_status(self) -> dict:
+        """Voor Instellingen: is er (nog) iets aan te vullen, en hoe ver is het?"""
+        s = self.db.settings()
+        state = self.db.runtime_get(BACKFILL_KEY) or {}
+        sync = self.db.runtime_get("sync") or {}
+        out = {"enabled": bool(s.get("id_backfill")), "paused": bool(self.db.runtime_get(BACKFILL_PAUSE)),
+               "done": bool(state.get("done")), "todo": int(state.get("todo") or 0),
+               "checked": int(state.get("checked") or 0),
+               "running": self.sync_running() and sync.get("phase") == "backfill"}
+        if not out["done"] and not out["todo"]:
+            # Nog niet begonnen (eerste keer na bijwerken): is er überhaupt iets te doen?
+            now = time.monotonic()
+            cached = getattr(self, "_todo_probe", None)
+            if cached is None or now - cached[0] > 60:
+                cached = self._todo_probe = (now, self.db.identity_any_todo())
+            out["done"] = not cached[1]
+        out["pct"] = round(min(99.9, 100.0 * out["checked"] / out["todo"]), 1) if out["todo"] and not out["done"] else (
+            100.0 if out["done"] else 0.0)
+        return out
+
+    def set_backfill_paused(self, paused: bool) -> None:
+        self.db.runtime_set(BACKFILL_PAUSE, bool(paused))
+        if not paused and self.db.settings().get("nntp_user"):
+            self.start_sync()
+
+    def sync_phase(self) -> str:
+        """Waar het ophaalproces mee bezig is ("backfill" = aanvullen, anders ""), of "" als het niet loopt."""
+        if not self.sync_running():
+            return ""
+        return str((self.status.to_dict() if self.status.running else self.db.runtime_get("sync") or {}).get("phase") or "")
+
     # --- synchroniseren in een apart proces ---
     def sync_running(self) -> bool:
         return bool(self._proc and self._proc.is_alive()) or self.status.running
 
     def start_sync(self) -> bool:
-        """Start het ophalen van spots op de achtergrond (apart proces). False als hij al loopt."""
+        """Start het ophalen van spots op de achtergrond (apart proces). False als hij al loopt; is hij aan het
+        aanvullen, dan haalt hij eerst de nieuwe spots op."""
         if self.sync_running():
+            if self.sync_phase() == "backfill":
+                self.db.runtime_set(SYNC_NOW, int(time.time()))
             return False
         self._child_stop = self._ctx.Event()
         self._proc = self._ctx.Process(target=_sync_child, name="spot-sync", daemon=True,
@@ -483,6 +620,7 @@ class SpotService:
 
     def start_scheduler(self):
         """Haalt bij het opstarten meteen nieuwe spots op en daarna elke `sync_interval_min` minuten."""
+        self.db.runtime_set(BACKFILL_PAUSE, False)  # pauzeren van het aanvullen geldt tot de volgende start
         def loop():
             at_start = True
             while not self._stop.is_set():
