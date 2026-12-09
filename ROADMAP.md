@@ -81,6 +81,13 @@ Je spotteridentiteit kun je ook los overzetten, zonder de hele database. Zo reag
 - [ ] Beveiligings- en regressietests, onder meer voor een fout wachtwoord, een gewijzigd bestand en sleutels die niet bij elkaar horen.
 - [ ] Onderzoeken: ook je eigen spots van de laatste 5 dagen meenemen, zodat je ze op het nieuwe apparaat nog kunt intrekken.
 
+**Windows: pictogram in het systeemvak**
+Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze instelling blijft alles zoals nu.
+- [ ] Optioneel een pictogram in het systeemvak (rechtsonder bij de klok), aan te zetten bij Instellingen > Windows-integratie. Het zwarte venster is dan uit beeld.
+- [ ] Een menu bij het pictogram met *Openen* (opent Spotvervanger in je browser) en *Afsluiten* (sluit de app netjes af). Dubbelklikken opent ook.
+- [ ] Betrouwbaar: een foutmelding bij het starten blijft zichtbaar, en na bijwerken komt het pictogram vanzelf terug.
+- [ ] Optioneel: automatisch starten bij het aanmelden in Windows, standaard uit.
+
 **Docker: images en platforms**
 - [ ] Docker-images voor AMD64 en ARM64.
 - [ ] Beoogde ondersteuning voor Synology, QNAP, Unraid, Proxmox en Raspberry Pi (64-bits).
@@ -155,7 +162,7 @@ Spotvervanger blijft één product met meerdere distributievormen.
 
 Releasevolgorde:
 1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface) en 9.3b3 (database en spotteridentiteit exporteren en importeren), zo nodig gevolgd door meer.
-2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64 naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
+2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus het pictogram in het systeemvak onder Windows en Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 10.0: native Linux-ondersteuning.
 
@@ -268,6 +275,13 @@ You can also move your spotter identity on its own, without the whole database. 
 - [ ] Security and regression tests, including a wrong password, a modified file and keys that do not belong together.
 - [ ] To investigate: also take your own spots from the last 5 days along, so you can still withdraw them on the new device.
 
+**Windows: system tray icon**
+Windows only, not in Docker. Optional and off by default; without it everything stays as it is now.
+- [ ] Optionally an icon in the system tray (bottom right, next to the clock), turned on under Settings > Windows integration. The black window is then out of sight.
+- [ ] A menu on the icon with *Open* (opens Spotvervanger in your browser) and *Quit* (shuts the app down cleanly). Double-clicking also opens it.
+- [ ] Reliable: an error at startup stays visible, and after an update the icon comes back by itself.
+- [ ] Optional: start automatically when you sign in to Windows, off by default.
+
 **Docker: images and platforms**
 - [ ] Docker images for AMD64 and ARM64.
 - [ ] Intended support for Synology, QNAP, Unraid, Proxmox and Raspberry Pi (64-bit).
@@ -342,7 +356,7 @@ Spotvervanger stays one product with several forms of distribution.
 
 Release order:
 1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security) and 9.3b3 (database and spotter identity export and import), followed by more if needed.
-2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64 alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
+2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus the system tray icon on Windows and Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 10.0: native Linux support.
 
