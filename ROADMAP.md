@@ -157,6 +157,18 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
 - [ ] Optioneel een ingebouwde SABnzbd: op verzoek haalt Spotvervanger de officiële portable versie op, stelt hem in met je Usenet-gegevens en houdt hem bij met updates. Eerst onder Windows; onder Linux volgt dit in een latere bèta van versie 10. Een bestaande SABnzbd blijft op alle platformen gewoon werken.
 
+## Ideeën
+Nog niet ingepland en nog zonder versienummer. Een idee kan later in een nieuwe release terechtkomen.
+
+**Newznab-API voor Sonarr, Radarr, Prowlarr en vergelijkbare programma's**
+Op verzoek van een gebruiker: Spotvervanger (bijvoorbeeld in Docker) laten werken als Newznab-indexer, zoals Spotweb dat kan. Programma's als Sonarr, Radarr, Lidarr, Prowlarr en NZBHydra2 kunnen dan automatisch in je spots zoeken en de NZB ophalen.
+- [ ] Een Newznab-compatibele API, aan te zetten in Instellingen en standaard uit.
+- [ ] Altijd met een eigen API-key, ook als de wachtwoordbeveiliging van de webinterface uit staat. Sluit aan op de beveiliging van de webinterface uit 9.4.
+- [ ] Zoeken op tekst, en voor series op titel met seizoen en aflevering. De app herkent series nu al gedeeltelijk.
+- [ ] Spotnet-categorieën vertaald naar de standaardcategorieën van Newznab (films, series, muziek, boeken), en de NZB op te halen via de API.
+- [ ] Ingetrokken spots en afzenders die je hebt geblokkeerd komen niet in de resultaten.
+- [ ] Optioneel zoeken op ID (IMDb, TVDB), zoals Spotweb: de app zoekt dan bij TVMaze of IMDb de titel bij dat ID op. Dit is een aparte optie die standaard uit staat, omdat Spotvervanger verder alleen verbinding maakt met je Usenet-server, SABnzbd, GitHub en (als je dat kiest) externe afbeeldingen. Er gaat alleen het ID naar buiten. Zonder deze optie zoeken Sonarr en Radarr gewoon op titel.
+
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
 - [ ] Bugfixes en prestatieverbeteringen
@@ -359,6 +371,18 @@ Planned; the work follows when version 10.0 is developed. Builds on the platform
 **SABnzbd (possible extensions)**
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
 - [ ] Optional built-in SABnzbd: on request Spotvervanger fetches the official portable version, sets it up with your Usenet details and keeps it up to date. Windows first; on Linux this follows in a later beta of version 10. An existing SABnzbd keeps working on all platforms as it does now.
+
+### Ideas
+Not scheduled yet and without a version number. An idea may end up in a new release later.
+
+**Newznab API for Sonarr, Radarr, Prowlarr and similar programs**
+At a user's request: let Spotvervanger (for example in Docker) act as a Newznab indexer, like Spotweb can. Programs such as Sonarr, Radarr, Lidarr, Prowlarr and NZBHydra2 could then search your spots automatically and fetch the NZB.
+- [ ] A Newznab-compatible API, enabled in Settings and off by default.
+- [ ] Always with its own API key, even when password protection of the web interface is off. Builds on the web interface security from 9.4.
+- [ ] Search by text, and for series by title with season and episode. The app already partly recognises series.
+- [ ] Spotnet categories mapped to the standard Newznab categories (movies, TV, music, books), and the NZB available through the API.
+- [ ] Withdrawn spots and posters you have blocked are left out of the results.
+- [ ] Optional search by ID (IMDb, TVDB), like Spotweb: the app then looks up the title for that ID at TVMaze or IMDb. This is a separate option that is off by default, because Spotvervanger otherwise only connects to your Usenet server, SABnzbd, GitHub and (if you choose so) external images. Only the ID is sent out. Without this option Sonarr and Radarr simply search by title.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
