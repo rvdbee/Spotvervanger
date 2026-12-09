@@ -3,12 +3,14 @@ importeren, de versleuteling, de controles bij importeren en het wisselen bij de
 
 Alles met nagemaakte gegevens: de demo-spots en sleutels die de test zelf maakt. Argon2id draait hier met weinig
 geheugen (de echte instelling kost ruim een tiende seconde per keer)."""
+import gc
 import io
 import json
 import os
 import sqlite3
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -32,6 +34,36 @@ def quick_kdf(monkeypatch):
 
 def make_app(folder, demo=False, **kw):
     return create_app(db_path=str(folder / "spots.db"), data_dir=str(folder), start_scheduler=False, demo=demo, **kw)
+
+
+def restart(app, folder):
+    """Opnieuw starten zoals start.bat na een import: het oude proces is dan helemaal weg. Hier draait de oude app
+    in hetzelfde proces door, dus eerst al zijn verbindingen met databases in deze map dicht: onder Windows kan
+    een bestand dat nog open is niet worden verplaatst. Onder Linux kijkt de test ook na dat er echt niets meer
+    open is (geen bestand en geen geheugenkoppeling, zoals Windows dat zou vasthouden)."""
+    root = os.path.normcase(str(folder.resolve())) + os.sep
+    for o in gc.get_objects():
+        if not isinstance(o, sqlite3.Connection):
+            continue
+        try:
+            files = [r[2] for r in o.execute("PRAGMA database_list")]
+        except sqlite3.ProgrammingError:  # al dicht
+            continue
+        if any(f and os.path.normcase(str(Path(f).resolve())).startswith(root) for f in files):
+            o.close()
+    live = os.path.normcase(str((folder / "spots.db").resolve()))
+    if os.path.isdir("/proc/self/fd"):
+        held = []
+        for fd in os.listdir("/proc/self/fd"):
+            try:
+                held.append(os.readlink(f"/proc/self/fd/{fd}"))
+            except OSError:
+                pass
+        held += [line.split(None, 5)[-1].strip() for line in open("/proc/self/maps") if "/" in line]
+        assert not [h for h in held if h.startswith(live)], "spots.db is nog open"
+    new = make_app(folder)
+    assert TestClient(new).get("/api/status").json()["imported"]["ok"] is True
+    return new
 
 
 def wait(app, timeout=60):
@@ -66,7 +98,6 @@ def rezip(data: bytes, db=None, manifest=None, identity=None, keep_hash=False) -
     manifest(dict) het manifest. De grootte en SHA-256 kloppen daarna weer, tenzij keep_hash."""
     import hashlib
     import tempfile
-    from pathlib import Path
     src = zipfile.ZipFile(io.BytesIO(data))
     m = json.loads(src.read("manifest.json"))
     raw = src.read("database.sqlite")
@@ -286,7 +317,7 @@ def test_database_import_round_trip(tmp_path, source):
     assert st["pending"]["spots"] == a.state.db.count() + 1 and st["can_restart"] is False
     assert b.state.db.count() == 0  # nog niets gewisseld: dat gebeurt bij de volgende start
     # opnieuw starten
-    b2 = make_app(folder)
+    b2 = restart(b, folder)
     status = TestClient(b2).get("/api/status").json()
     assert status["imported"]["ok"] is True and status["imported"]["spots"] == st["pending"]["spots"]
     db = b2.state.db
@@ -320,7 +351,7 @@ def test_import_on_new_device_takes_server_but_no_login(tmp_path, source):
     assert st["checked"]["configured"] is False and st["checked"]["same_server"] is True
     TestClient(b).post("/api/transfer/import", json={"backup": False})
     wait(b)
-    b2 = make_app(folder)
+    b2 = restart(b, folder)
     s = b2.state.db.settings()
     assert (s["nntp_host"], s["nntp_port"], s["nntp_ssl"]) == ("news.example.org", 563, True)
     assert s["nntp_user"] == "" and s["nntp_pass"] == ""
@@ -335,7 +366,7 @@ def test_other_server_does_not_take_sync_position(tmp_path, source):
     assert st["checked"]["same_server"] is False
     TestClient(b).post("/api/transfer/import", json={})
     wait(b)
-    b2 = make_app(tmp_path / "b")
+    b2 = restart(b, tmp_path / "b")
     assert b2.state.db.conn().execute("SELECT COUNT(*) FROM sync_state").fetchone()[0] == 0
     assert b2.state.db.settings()["nntp_host"] == "news.andere.example"
 
@@ -359,7 +390,7 @@ def test_database_with_identity(tmp_path, source):
     r = cb.post("/api/transfer/import", json={"identity": True, "password": PW, "replace": True})
     assert r.status_code == 200
     assert wait(b)["job"]["state"] == "done"
-    b2 = make_app(folder)
+    b2 = restart(b, folder)
     assert b2.state.svc.current_key() == a.state.svc.current_key()
     assert b2.state.db.settings()["spot_name"] == "ProefSpotter"
     own = {o["messageid"]: o for o in b2.state.svc.own_spots()}  # alle eigen spots uit de database
@@ -428,7 +459,7 @@ def test_import_fixes_types_and_unknown_flags(tmp_path, source):
     assert st["job"]["state"] == "done", st["job"]
     TestClient(b).post("/api/transfer/import", json={})
     wait(b)
-    b2 = make_app(tmp_path / "b")
+    b2 = restart(b, tmp_path / "b")
     rows = b2.state.db.conn().execute("SELECT size, hidden FROM spots ORDER BY id LIMIT 1").fetchone()
     assert tuple(rows) == (0, 7)
     total = a.state.db.conn().execute("SELECT COUNT(*) FROM spots").fetchone()[0]
