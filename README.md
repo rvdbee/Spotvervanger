@@ -151,7 +151,8 @@ de pc één keer `start.bat --reset-password` (of stel er meteen een nieuw in me
 *Beveiliging* het vinkje *HTTPS gebruiken* aan en start de app opnieuw. De app maakt dan zelf een certificaat (in
 `data\https`). Je browser kent de maker daarvan niet en waarschuwt de eerste keer; vergelijk dan de vingerafdruk
 (SHA-256) die bij *Beveiliging* staat en ga verder. Ook op de pc zelf open je de app dan via
-`https://127.0.0.1:8765`. Heb je een eigen certificaat, zet het dan als `cert.pem` met de sleutel `key.pem` in
+`https://127.0.0.1:8765`; typ je toch `http://` (of heb je een oude bladwijzer), dan stuurt de app je vanzelf door
+naar `https://`. Heb je een eigen certificaat, zet het dan als `cert.pem` met de sleutel `key.pem` in
 `data\https`; de app laat dat staan. Een reverse proxy met een eigen certificaat (Caddy, nginx, Nginx Proxy Manager)
 kan ook: laat de app dan gewoon HTTP gebruiken, en laat de proxy `X-Forwarded-For` meesturen (Caddy en Nginx Proxy
 Manager doen dat vanzelf, bij nginx met `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). Zet voor
