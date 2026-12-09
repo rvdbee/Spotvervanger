@@ -52,14 +52,34 @@ try { state.desc = localStorage.getItem(DESC_KEY) === "1"; } catch { /* leeg */ 
 const descOn = () => !!(state.desc && state.status?.desc_search);
 const isNew = (s) => (s.artnum || 0) > state.newAfter;
 
+// Elke wijziging (POST e.d.) gaat met het CSRF-token van deze pagina; een andere website kan dat niet lezen.
+// De server zet het in de pagina (meta-tag). Na inloggen, uitloggen of een herstart kan het wijzigen: dan
+// haalt api() het opnieuw op en probeert het nog één keer.
+const auth = { csrf: $('meta[name="csrf-token"]')?.content || "" };
+async function refreshCsrf() {
+  const r = await fetch("/api/auth", { headers: { "X-Spotapp-Background": "1" } });
+  const d = await r.json();
+  auth.csrf = d.csrf || "";
+  return d;
+}
+// opts.background: automatisch verversen; telt niet als gebruik (voor automatisch uitloggen)
 async function api(path, opts = {}) {
-  const r = await fetch(path, {
-    signal: opts.signal,
-    headers: opts.body ? { "Content-Type": "application/json" } : {},
-    ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  const method = (opts.method || "GET").toUpperCase();
+  const headers = {};
+  if (opts.body) headers["Content-Type"] = "application/json";
+  if (method !== "GET") headers["X-CSRF-Token"] = auth.csrf;
+  if (opts.background) headers["X-Spotapp-Background"] = "1";
+  const r = await fetch(path, { method, headers, signal: opts.signal, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let data = null;
   try { data = await r.json(); } catch { /* leeg */ }
+  if (r.status === 401 && data?.auth) {  // (niet meer) ingelogd: naar de inlogpagina
+    location.assign("/login");
+    throw new Error(data.detail);
+  }
+  if (r.status === 403 && data?.auth === "csrf" && !opts.retried) {
+    await refreshCsrf();
+    return api(path, { ...opts, retried: true });
+  }
   if (!r.ok) throw new Error((data && data.detail) || t("Fout {status}", { status: r.status }));
   return data;
 }
@@ -1003,8 +1023,8 @@ document.addEventListener("click", (e) => {
 
 // ---------- Status, sync en wachtrij ----------
 let wasRunning = false;
-async function loadStatus(pending) {
-  const st = await (pending || api("/api/status"));
+async function loadStatus(pending, background = false) {
+  const st = await (pending || api("/api/status", { background }));
   state.status = st;
   if (st.new_after !== state.newAfter) {  // bijv. programma opnieuw gestart terwijl dit tabblad openstond
     const first = state.newAfter === Infinity;
@@ -1031,6 +1051,7 @@ async function loadStatus(pending) {
     bar.textContent = sy.message;
   } else bar.classList.add("hidden");
   renderVersionButton(st.update);
+  $("#btn-logout").classList.toggle("hidden", !st.login);
   const box = $("#q-desc-box"), wasOn = !box.classList.contains("hidden") && state.desc;
   box.classList.toggle("hidden", !st.desc_search);
   $("#q-desc").checked = state.desc;
@@ -1047,12 +1068,15 @@ $("#btn-sync").onclick = async () => {
   try { await api("/api/sync", { method: "POST" }); wasRunning = true; loadStatus(); } catch (err) { toastError(err); }
 };
 
-async function loadQueue() {
+async function loadQueue(background = true) {
   try {
-    const q = await api("/api/queue");
-    $("#queue").innerHTML = q.ok
+    const q = await api("/api/queue", { background });
+    const box = $("#queue");
+    box.innerHTML = q.ok
       ? (q.slots.length ? `SAB: ${t("{n} in wachtrij", { n: `<b>${q.slots.length}</b>` })} · ${esc(q.speed || "0")}B/s · ${esc(q.timeleft)}` : "SAB: " + esc(t("wachtrij leeg")))
-      : "";
+      : q.down ? "SAB: " + esc(t("draait niet")) : "";
+    box.title = q.ok ? t("SABnzbd-wachtrij") : q.down ? q.error : "";
+    box.classList.toggle("down", !q.ok && !!q.down);
   } catch { /* stil */ }
 }
 
@@ -1098,6 +1122,7 @@ async function openSettings() {
   $("#block-name").value = "";
   loadBlocked();
   loadWindows();
+  loadSecurity();
   loadDesc(true);
   $("#settings").classList.remove("hidden");
 }
@@ -1127,6 +1152,122 @@ for (const [id, method] of [["#win-make", "POST"], ["#win-remove", "DELETE"]]) {
     } catch (err) { toastError(err); loadWindows(); }
   };
 }
+// ---------- Beveiliging: wachtwoord, sessies en HTTPS (zie auth.py) ----------
+let sec = null;
+async function loadSecurity(info) {
+  try { sec = info || await api("/api/auth"); } catch { return; }
+  if (sec.csrf) auth.csrf = sec.csrf;
+  for (const id of ["#sec-new", "#sec-new2", "#sec-current"]) $(id).value = "";
+  $("#sec-network-ok").checked = false;
+  secError("");
+  renderSecurity();
+}
+function secError(text) {
+  $("#sec-err").textContent = text;
+  $("#sec-err").classList.toggle("hidden", !text);
+}
+function renderSecurity() {
+  const s = sec;
+  if (!s || s.ask_network === undefined) return;
+  const lines = [s.here ? t("Je gebruikt Spotvervanger nu op deze pc.")
+    : t("Je gebruikt Spotvervanger nu via het netwerk (vanaf {ip}).", { ip: s.client })];
+  lines.push(s.password ? t("Er is een wachtwoord ingesteld.") : t("Er is nog geen wachtwoord ingesteld."));
+  if (s.listen === "local") lines.push(t("Spotvervanger is nu alleen op deze pc bereikbaar. Voor telefoon of laptop start je hem met --host 0.0.0.0 (zie de README)."));
+  else if (s.ask_network && !s.password) lines.push(t("Telefoon en laptop krijgen pas toegang als je hier een wachtwoord instelt."));
+  if (s.sessions) lines.push(t("Actieve inlogsessies: {n}.", { n: fmtNum(s.sessions) }));
+  $("#sec-state").textContent = lines.join(" ");
+  $("#sec-unavailable").classList.toggle("hidden", s.available);
+  $("#sec-network").checked = s.ask_network;
+  $("#sec-local").checked = s.ask_local;
+  $("#sec-idle").value = String(s.idle_min);
+  $("#sec-https").checked = s.https;
+  const h = s.https_info || {};
+  let info = "";
+  if (h.error) info = t("HTTPS kon niet worden gestart, de app draait nu zonder: {err}", { err: h.error });
+  else if (h.on) {
+    info = t("HTTPS staat aan. Vingerafdruk van het certificaat (SHA-256): {fp}", { fp: h.fingerprint })
+      + " " + (h.self_made ? t("Zelfgemaakt certificaat, geldig tot {date}.", { date: fmtFull(h.until) })
+        : t("Eigen certificaat (cert.pem en key.pem)."));
+  }
+  if (!h.error && s.https !== !!h.on) info += (info ? " " : "") + t("Wordt actief na een herstart van Spotvervanger.");
+  $("#sec-https-info").textContent = info;
+  $("#sec-current-box").classList.toggle("hidden", !s.password);
+  $("#sec-current-hint").textContent = s.trusted ? t("Vergeten? Op deze pc mag je dit leeg laten.")
+    : t("Nodig om het wachtwoord te wijzigen of te verwijderen, of om een wachtwoordvraag uit te zetten.");
+  $("#sec-remove").classList.toggle("hidden", !s.password);
+  $("#sec-logout-all").classList.toggle("hidden", !s.sessions);
+  syncSecurity();
+}
+// Wachtwoord via het netwerk uitzetten: eerst de waarschuwing, met "Ik begrijp het risico"
+function syncSecurity() {
+  const off = !$("#sec-network").checked;
+  $("#sec-network-warn").classList.toggle("hidden", !off);
+  $("#sec-network-ok-box").classList.toggle("hidden", !(off && sec?.ask_network));
+  $("#sec-local").disabled = !sec?.password && !$("#sec-new").value;
+}
+for (const id of ["#sec-network", "#sec-new"]) $(id).addEventListener("input", syncSecurity);
+for (const id of ["#sec-new", "#sec-new2", "#sec-current"]) {  // Enter: deze knop, niet het hele formulier
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#sec-save").click(); } });
+}
+async function saveSecurity(body, done) {
+  secError("");
+  body.current = $("#sec-current").value;
+  let r;
+  try { r = await api("/api/auth/settings", { method: "POST", body }); } catch (err) { return secError(err.message); }
+  await loadSecurity(r);
+  if (r.required && !r.logged_in) return location.assign("/login");  // bijv. net het wachtwoord verwijderd
+  toast(esc(done), "ok", 6000);
+}
+$("#sec-save").onclick = () => {
+  const s = sec, body = {};
+  if (!s) return;
+  const net = $("#sec-network").checked, here = $("#sec-local").checked;
+  const idle = Number($("#sec-idle").value), https = $("#sec-https").checked;
+  if (net !== s.ask_network) {
+    body.ask_network = net;
+    if (!net && !$("#sec-network-ok").checked) return secError(t("Bevestig eerst dat je het risico begrijpt"));
+    body.confirm = !net;
+  }
+  if (here !== s.ask_local) body.ask_local = here;
+  if (idle !== s.idle_min) body.idle_min = idle;
+  if (https !== s.https) body.https = https;
+  const pw = $("#sec-new").value, pw2 = $("#sec-new2").value;
+  if (pw || pw2) {
+    if (pw !== pw2) return secError(t("De twee wachtwoorden zijn niet gelijk"));
+    body.password = pw;
+  }
+  if (!Object.keys(body).length) return secError(t("Er is niets gewijzigd"));
+  const msg = body.password ? t("Wachtwoord opgeslagen. Andere apparaten moeten opnieuw inloggen.")
+    : "https" in body ? t("Opgeslagen. Start Spotvervanger opnieuw om HTTPS aan of uit te zetten.")
+      : t("Beveiliging opgeslagen");
+  saveSecurity(body, msg);
+};
+const removeLabel = () => t("Wachtwoord verwijderen");
+$("#sec-remove").onclick = (e) => {
+  const b = e.currentTarget;
+  if (!b.dataset.sure) {  // eerst bevestigen
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) { delete b.dataset.sure; b.textContent = removeLabel(); b.classList.remove("danger"); } }, 5000);
+    return;
+  }
+  delete b.dataset.sure;
+  b.textContent = removeLabel();
+  b.classList.remove("danger");
+  saveSecurity({ remove: true }, t("Wachtwoord verwijderd. Via het netwerk is er geen toegang meer tot je een nieuw instelt."));
+};
+$("#sec-logout-all").onclick = async () => {
+  let r;
+  try { r = await api("/api/auth/logout-all", { method: "POST" }); } catch (err) { return secError(err.message); }
+  if (r.required) return location.assign("/login");
+  toast(esc(t("Iedereen is uitgelogd")), "ok");
+  loadSecurity();
+};
+$("#btn-logout").onclick = async () => {
+  try { await api("/api/logout", { method: "POST" }); } catch (err) { return toastError(err); }
+  location.assign("/login");
+};
 $("#btn-settings").onclick = openSettings;
 // "Helemaal verbergen" omvat "niet onder Alles"
 function syncEroticBoxes() {
@@ -1226,7 +1367,7 @@ let descTimer = null;
 async function loadDesc(first = false) {
   if ($("#settings").classList.contains("hidden") && !first) { clearInterval(descTimer); descTimer = null; return; }
   let st;
-  try { st = await api("/api/desc"); } catch { return; }
+  try { st = await api("/api/desc", { background: !first }); } catch { return; }
   renderDesc(st);
   if (first && !descTimer) descTimer = setInterval(() => loadDesc(), 2000);
 }
@@ -1439,7 +1580,7 @@ async function runUpdate(path, b) {
   for (const until = Date.now() + 5 * 60e3; Date.now() < until;) {
     await new Promise((r) => setTimeout(r, 1000));
     try {
-      upd.info = await api("/api/update");
+      upd.info = await api("/api/update", { background: true });
     } catch (err) {
       if (err instanceof TypeError) down = true;  // server is even weg (herstart)
       continue;
@@ -1470,10 +1611,10 @@ function focusSearch() {
     toast(esc(t("Welkom! Vul eerst je Usenet- en SABnzbd-gegevens in.")) + ` <a href="#" data-open-settings>${esc(t("Instellingen openen"))}</a>`, "", 15000);
   }
   loadQueue();
-  setInterval(() => loadStatus()
+  setInterval(() => loadStatus(null, true)
     .then(() => { if (upd.down) location.reload(); })  // de server was even weg (opnieuw gestart)
     .catch((err) => { if (err instanceof TypeError) upd.down = true; }), 3000);
-  api("/api/update").then((i) => {  // net bijgewerkt, of is het mislukt? (één keer per sessie melden)
+  api("/api/update", { background: true }).then((i) => {  // net bijgewerkt, of is het mislukt? (één keer per sessie melden)
     const once = (key) => {
       try { if (sessionStorage.getItem(key)) return false; sessionStorage.setItem(key, "1"); } catch { /* leeg */ }
       return true;

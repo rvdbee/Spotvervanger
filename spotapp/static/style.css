@@ -246,5 +246,20 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
 @media (max-width: 560px) {
   .d-top { grid-template-columns: 120px 1fr; }
 }
+/* Beveiliging (Instellingen) en de inlogpagina */
+.sec-state { font-size: 13px; color: var(--text); }
+.sec-warn { padding: 8px 12px; border-left: 3px solid var(--bad); background: var(--bg); border-radius: 6px; font-size: 13px; margin: 6px 0; }
+.sec-warn p { margin: 0 0 4px; }
+.sec-mono { overflow-wrap: anywhere; }
+.queue.down { color: var(--warn); }
+.login { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.login-card { background: var(--panel); border-radius: 12px; padding: 24px 28px; width: min(380px, 100%); box-shadow: var(--shadow); }
+.login-card .brand { display: block; font-size: 22px; margin-bottom: 14px; }
+.login-card label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0; }
+.login-card input[type=password] { display: block; width: 100%; margin-top: 3px; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--bg); }
+.login-card .btn { width: 100%; margin-top: 8px; padding: 9px 12px; }
+.login-card .hint { margin-top: 14px; }
+.login-card #login-setup { color: var(--text); font-size: 14px; }
 /* Tot de vertalingen geladen zijn (een paar milliseconden): geen Nederlandse tekst laten flitsen */
 .i18n-wait { visibility: hidden; }

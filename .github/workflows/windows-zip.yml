@@ -159,9 +159,15 @@ jobs:
           }
           try {
             if (-not $ok) { throw "De app start niet met de meegeleverde Python" }
-            # Blokkeren en de instellingen opslaan gebruiken de SQLite van de meegeleverde Python
+            # Blokkeren en de instellingen opslaan gebruiken de SQLite van de meegeleverde Python.
+            # Elke wijziging gaat met het CSRF-token (sinds 9.3b2), net als in de browser.
             $api = "http://127.0.0.1:8766/api"
-            $json = @{ "Content-Type" = "application/json" }
+            $token = (Invoke-RestMethod "$api/auth").csrf
+            $json = @{ "Content-Type" = "application/json"; "X-CSRF-Token" = $token }
+            $geen = $null
+            try { Invoke-RestMethod "$api/blocked" -Method Post -Headers @{ "Content-Type" = "application/json" } -Body '{"name": "x"}' | Out-Null }
+            catch { $geen = $_.Exception.Response.StatusCode.value__ }
+            if ($geen -ne 403) { throw "Een wijziging zonder CSRF-token werd niet geweigerd ($geen)" }
             $r = Invoke-RestMethod "$api/blocked" -Method Post -Headers $json -Body '{"name": "Duinvos"}'
             if ($r.hidden -lt 1) { throw "Blokkeren werkt niet" }
             $s = Invoke-RestMethod "$api/settings"
@@ -170,6 +176,25 @@ jobs:
             $st = Invoke-RestMethod "$api/status"
             Write-Output "Proefstart: $($st.total) zichtbaar, $($st.hidden) verborgen"
             if ($st.hidden -lt $r.hidden) { throw "Verbergen werkt niet" }
+          } finally {
+            Stop-Process -Id $p.Id -Force
+          }
+          # HTTPS met een zelfgemaakt certificaat (RSA en X.509 in gewoon Python, TLS van de meegeleverde OpenSSL)
+          # en een wachtwoord (Argon2id): het netwerk krijgt zonder inloggen niets
+          $p = Start-Process -FilePath $py -PassThru -NoNewWindow `
+            -ArgumentList "-m", "spotapp", "--demo", "--no-browser", "--https", "--data", "$env:RUNNER_TEMP\demo-https", "--port", "8768"
+          $ok = $false
+          for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 1
+            try { $ok = (Invoke-RestMethod "https://127.0.0.1:8768/api/auth" -SkipCertificateCheck).https_now } catch { }
+          }
+          try {
+            if (-not $ok) { throw "De app start niet met HTTPS" }
+            $a = Invoke-RestMethod "https://127.0.0.1:8768/api/auth" -SkipCertificateCheck
+            Write-Output "HTTPS: certificaat $($a.https_info.fingerprint)"
+            $h = @{ "Content-Type" = "application/json"; "X-CSRF-Token" = $a.csrf }
+            $r = Invoke-RestMethod "https://127.0.0.1:8768/api/auth/settings" -SkipCertificateCheck -Method Post -Headers $h -Body '{"password": "proefstart wachtwoord"}'
+            if (-not $r.password) { throw "Wachtwoord instellen (Argon2id) werkt niet" }
           } finally {
             Stop-Process -Id $p.Id -Force
           }

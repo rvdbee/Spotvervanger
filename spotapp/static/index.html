@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="">
 <title>Spotvervanger</title>
-<link rel="stylesheet" href="/static/style.css?v=17">
+<link rel="stylesheet" href="/static/style.css?v=18">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
 </head>
 <body class="i18n-wait">
@@ -19,6 +20,7 @@
     <button id="btn-sync" class="btn">Vernieuwen</button>
     <button id="btn-settings" class="btn ghost" title="Instellingen">Instellingen</button>
     <button id="btn-version" class="ver" title="Versie en updates"></button>
+    <button id="btn-logout" class="btn ghost small hidden" title="Uitloggen op dit apparaat">Uitloggen</button>
   </div>
 </header>
 <div id="syncbar" class="syncbar hidden"></div>
@@ -178,6 +180,32 @@
         <label>Server om reacties te plaatsen <input name="nntp_post_host" placeholder="automatisch"></label>
         <p class="hint">Leeg laten: bij Eweka is dat post.eweka.nl, bij andere providers dezelfde server als hierboven. Poort en inlog zijn dezelfde.</p>
       </fieldset>
+      <fieldset id="sec-box"><legend>Beveiliging</legend>
+        <p id="sec-state" class="hint sec-state"></p>
+        <p id="sec-unavailable" class="hint err-text hidden">Een wachtwoord instellen kan niet: het pakket argon2-cffi ontbreekt. Installeer de pakketten opnieuw (pip install -r requirements.txt).</p>
+        <label class="chk"><input id="sec-network" type="checkbox"> Wachtwoord vragen bij gebruik via het netwerk (aanbevolen)</label>
+        <div id="sec-network-warn" class="sec-warn hidden">
+          <p><b>Let op:</b> zonder wachtwoord kan iedereen in je netwerk alles in Spotvervanger: je instellingen bekijken, downloads starten, en reacties en spots plaatsen onder jouw naam en met jouw sleutel. Doe dit alleen als niemand anders je netwerk gebruikt, en nooit als Spotvervanger vanaf internet bereikbaar is.</p>
+          <label class="chk" id="sec-network-ok-box"><input id="sec-network-ok" type="checkbox"> Ik begrijp het risico</label>
+        </div>
+        <label class="chk"><input id="sec-local" type="checkbox"> Ook op deze pc om het wachtwoord vragen</label>
+        <p class="hint">Op de pc zelf (via 127.0.0.1) vraagt Spotvervanger standaard geen wachtwoord. Gebruik je een reverse proxy op deze pc, zet dit dan aan.</p>
+        <label>Automatisch uitloggen <select id="sec-idle"><option value="0">Nooit</option><option value="15">Na 15 minuten niet gebruikt</option>
+          <option value="60">Na 1 uur niet gebruikt</option><option value="480">Na 8 uur niet gebruikt</option>
+          <option value="1440">Na 1 dag niet gebruikt</option><option value="10080">Na 1 week niet gebruikt</option></select></label>
+        <label class="chk"><input id="sec-https" type="checkbox"> HTTPS gebruiken (versleutelde verbinding, na een herstart)</label>
+        <p class="hint">Spotvervanger maakt dan zelf een certificaat; je browser waarschuwt de eerste keer, omdat hij de maker niet kent. Een eigen certificaat zet je als cert.pem en key.pem in de map data\https. Ook op deze pc open je de app dan via https://.</p>
+        <p id="sec-https-info" class="hint sec-mono"></p>
+        <div class="row2"><label>Nieuw wachtwoord <input id="sec-new" type="password" autocomplete="new-password" maxlength="1024"></label>
+        <label>Nieuw wachtwoord herhalen <input id="sec-new2" type="password" autocomplete="new-password" maxlength="1024"></label></div>
+        <p class="hint">Minstens 8 tekens. Lang is beter dan ingewikkeld, bijvoorbeeld een paar losse woorden.</p>
+        <div id="sec-current-box"><label>Huidig wachtwoord <input id="sec-current" type="password" autocomplete="current-password" maxlength="1024"></label>
+          <p class="hint" id="sec-current-hint"></p></div>
+        <p class="err-text hidden" id="sec-err"></p>
+        <div class="update-actions"><button type="button" class="btn small" id="sec-save">Beveiliging opslaan</button>
+          <button type="button" class="btn small hidden" id="sec-remove">Wachtwoord verwijderen</button>
+          <button type="button" class="btn small hidden" id="sec-logout-all">Overal uitloggen</button></div>
+      </fieldset>
       <fieldset><legend>Updates</legend>
         <label class="chk"><input name="update_check" type="checkbox"> Automatisch controleren op nieuwe versies (bij het opstarten en elke dag)</label>
         <label class="chk"><input name="update_beta" type="checkbox"> Ook bètaversies aanbieden (nieuwe functies eerder proberen)</label>
@@ -237,6 +265,6 @@
 </div>
 
 <div id="toasts" class="toasts"></div>
-<script src="/static/app.js?v=17"></script>
+<script src="/static/app.js?v=18"></script>
 </body>
 </html>

@@ -153,10 +153,11 @@ def test_page_has_no_inline_script_or_style():
     """Met script-src 'self' en style-src 'self' werkt inline code niet: die mag er dus niet in staan."""
     import re
     static = Path(__file__).resolve().parent.parent / "spotapp" / "static"
-    html = (static / "index.html").read_text(encoding="utf-8")
-    js = (static / "app.js").read_text(encoding="utf-8")
-    assert not re.search(r"<script(?![^>]*\bsrc=)", html) and "<style" not in html
-    for text in (html, js):
+    pages = [(static / name).read_text(encoding="utf-8") for name in ("index.html", "login.html")]
+    scripts = [(static / name).read_text(encoding="utf-8") for name in ("app.js", "login.js")]
+    for html in pages:
+        assert not re.search(r"<script(?![^>]*\bsrc=)", html) and "<style" not in html
+    for text in pages + scripts:
         assert not re.search(r"""\son[a-z]+\s*=\s*["']""", text), re.search(r"""\son[a-z]+\s*=\s*["'].{0,40}""", text)
         assert not re.search(r"""\sstyle\s*=\s*["']""", text), re.search(r"""\sstyle\s*=\s*["'].{0,40}""", text)
 

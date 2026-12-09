@@ -19,17 +19,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from . import auth as authmod
 from . import i18n, spotnet, winshortcut
+from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS
 from .descindex import DescIndexer, norm_connections, norm_days
 from .i18n import N_, tr, tr_msg
 from .nntp import NNTPError
 from .releases import quality_label
-from .sab import SabError
+from .sab import SabError, SabNotRunning
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
 from .service import SpotService, post_host
 from .spotnet import CATEGORY_LABELS, SPOT_GROUP, genre_of
@@ -39,6 +41,10 @@ log = logging.getLogger("spotapp")
 STATIC = Path(__file__).parent / "static"
 MASK = "••••••••"
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+# Zonder inloggen bereikbaar, ook als er een wachtwoord gevraagd wordt: de inlogpagina met wat die nodig heeft
+# (vaste bestanden uit /static, de vertalingen) en inloggen zelf. Al het andere vraagt dan een geldige sessie.
+PUBLIC = {("GET", "/login"), ("GET", "/api/auth"), ("POST", "/api/login"), ("POST", "/api/logout"),
+          ("GET", "/api/lang")}
 # Bij elk antwoord: geen scripts of stijlen van buiten, niet in een frame van een andere site, geen
 # Referer naar buiten, en andere sites kunnen niets van de app insluiten (afbeeldingen, JSON).
 # De Content-Security-Policy hangt af van de instelling voor afbeeldingen (zie content_security_policy).
@@ -200,6 +206,10 @@ def _genre(s: dict) -> str:
     return s.get("genre", "")
 
 
+NO_PASSWORD_YET = N_("Op deze Spotvervanger is nog geen wachtwoord ingesteld. Stel er op de pc waar hij draait een "
+                     "in bij Instellingen → Beveiliging; daarna kun je hier inloggen.")
+
+
 # Grenzen aan wat een verzoek mag bevatten (#26), zodat een apparaat in het netwerk (bij --host 0.0.0.0)
 # de app niet met enorme verzoeken kan laten vastlopen. Ruim boven wat de interface ooit stuurt.
 MAX_BODY = 1 << 20                       # 1 MB voor een gewoon verzoek
@@ -300,6 +310,22 @@ class WithdrawReq(BaseModel):
     messageid: str
 
 
+class LoginReq(BaseModel):
+    password: str = Field("", max_length=4096)
+
+
+class AuthSettingsReq(BaseModel):
+    """Instellingen > Beveiliging. Alleen wat meegestuurd wordt, verandert."""
+    current: str = Field("", max_length=4096)      # huidig wachtwoord (zie Auth.update)
+    password: str = Field("", max_length=4096)     # nieuw wachtwoord
+    remove: bool = False                           # wachtwoord verwijderen
+    ask_local: bool | None = None
+    ask_network: bool | None = None
+    confirm: bool = False                          # "Ik begrijp het risico" (netwerk zonder wachtwoord)
+    idle_min: int | None = None
+    https: bool | None = None
+
+
 def post_kinds() -> list[dict]:
     """Wat je bij een eigen spot kunt kiezen (zie spotnet.POST_KINDS), vertaald voor deze aanvraag.
     Genres op alfabet; de andere lijsten in de volgorde van Spotnet."""
@@ -326,9 +352,11 @@ def _b64(data: str, limit: int) -> bytes:
 
 
 def create_app(db_path: str | None = None, data_dir: str | None = None, service: SpotService | None = None,
-               start_scheduler: bool = True, demo: bool = False, layout: Layout | None = None) -> FastAPI:
+               start_scheduler: bool = True, demo: bool = False, layout: Layout | None = None,
+               auth: Auth | None = None) -> FastAPI:
     data = Path(data_dir or os.environ.get("SPOTAPP_DATA", Path.cwd() / "data"))
     data.mkdir(parents=True, exist_ok=True)
+    authz = auth or Auth(data)  # wachtwoord en sessies: data/auth.db (zie auth.py)
     db = DB(db_path or data / "spots.db")
     demo_added = 0
     if demo:
@@ -357,9 +385,36 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan, **_fastapi_options())
     app.add_middleware(BodyLimit)  # als eerste: binnen 'guard' en 'language', zodat die ook hierbij werken
     app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
-    app.state.desc = desc
+    app.state.desc, app.state.auth = desc, authz
+    # HTTPS en waarop de app luistert: ingevuld door __main__ (zie tlscert.py), voor Instellingen > Beveiliging
+    app.state.https = {"on": False}
+    app.state.listen = "local"
     extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
     images = {"v": image_mode(db.settings())}  # bijgewerkt bij het opslaan van de instellingen
+
+    def check_login(request: Request) -> Response | None:
+        """Wachtwoord en CSRF (zie auth.py). Bewaart in request.state wie dit is, voor de functies hieronder.
+        Geeft een weigering, of None als het verzoek door mag."""
+        authz.refresh()
+        client = request.client.host if request.client else ""
+        here = authmod.from_this_pc(client, request.headers)
+        # Het automatisch verversen van de pagina (X-Spotapp-Background) telt niet als gebruik
+        sid = authz.session(request.cookies.get(COOKIE), touch=request.headers.get("x-spotapp-background") != "1")
+        need = authz.required(here)
+        st = request.state
+        st.here, st.sid, st.need, st.client = here, sid, need, client
+        method, path = request.method.upper(), request.url.path
+        if need and not sid and not (path.startswith("/static/") or (method, path) in PUBLIC):
+            if not path.startswith("/api/"):
+                return RedirectResponse("/login", status_code=303)
+            if authz.has_password:
+                return JSONResponse({"detail": tr("Log eerst in"), "auth": "login"}, status_code=401)
+            return JSONResponse({"detail": tr(NO_PASSWORD_YET), "auth": "setup"}, status_code=401)
+        if method in _UNSAFE_METHODS and not authz.csrf_ok(sid, request.headers.get("x-csrf-token")):
+            log.warning("Geweigerd zonder geldig CSRF-token: %s %s", method, path)
+            return JSONResponse({"detail": tr("Geweigerd: deze pagina is verouderd. Laad hem opnieuw."),
+                                 "auth": "csrf"}, status_code=403)
+        return None
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -370,10 +425,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             log.warning("%s (%s %s)", problem, request.method, request.url.path)
             resp = PlainTextResponse(problem, status_code=403)
         else:
-            resp = await call_next(request)
+            resp = check_login(request) or await call_next(request)
         for k, v in SECURITY_HEADERS.items():
             resp.headers.setdefault(k, v)
         resp.headers.setdefault("Content-Security-Policy", content_security_policy(images["v"]))
+        if request.url.path.startswith("/api/"):  # niets uit de app in een cache (behalve wat zelf iets zegt)
+            resp.headers.setdefault("Cache-Control", "no-store")
         return resp
 
     # Taal van elk verzoek: de keuze in Instellingen, anders die van de browser (zie i18n.py).
@@ -446,14 +503,115 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             return HTTPException(503, tr("Database is even bezet, probeer het zo nog eens ({err})", err=e))
         return e
 
-    @app.get("/")
-    def index():
-        # De pagina is in het Nederlands geschreven. Alleen in een andere taal blijft hij onzichtbaar
-        # (i18n-wait) tot de vertalingen er zijn; in het Nederlands staat hij er meteen, met de zoekbalk.
-        html = (STATIC / "index.html").read_text(encoding="utf-8")
+    def page(name: str, request: Request) -> Response:
+        """Een pagina uit static, met het CSRF-token erin (een meta-tag, geen inline script).
+        De pagina is in het Nederlands geschreven. Alleen in een andere taal blijft hij onzichtbaar
+        (i18n-wait) tot de vertalingen er zijn; in het Nederlands staat hij er meteen, met de zoekbalk."""
+        html = (STATIC / name).read_text(encoding="utf-8")
+        html = html.replace('<meta name="csrf-token" content="">',
+                            f'<meta name="csrf-token" content="{authz.csrf(request.state.sid)}">', 1)
         if i18n.current() == i18n.BASE:
             html = html.replace('<body class="i18n-wait">', "<body>", 1)
-        return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
+        return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+    @app.get("/")
+    def index(request: Request):
+        return page("index.html", request)
+
+    # --- inloggen en Instellingen > Beveiliging (zie auth.py) ---
+    @app.get("/login")
+    def login_page(request: Request):
+        if not request.state.need or request.state.sid:  # niet nodig, of al ingelogd
+            return RedirectResponse("/", status_code=303)
+        return page("login.html", request)
+
+    def failed(e: AuthError) -> JSONResponse:
+        headers = {"Retry-After": str(e.wait)} if e.wait else {}
+        return JSONResponse({"detail": tr(str(e), n=e.wait), "wait": e.wait}, status_code=e.status, headers=headers)
+
+    def with_cookie(resp: Response, request: Request, token: str | None) -> Response:
+        """Het sessiecookie: niet leesbaar voor scripts, niet mee met verzoeken van andere sites, en via HTTPS
+        alleen over HTTPS. Zonder token: cookie weghalen."""
+        secure = request.url.scheme == "https"
+        if token:
+            resp.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, path="/", httponly=True, samesite="lax",
+                            secure=secure)
+        else:
+            resp.delete_cookie(COOKIE, path="/", httponly=True, samesite="lax", secure=secure)
+        return resp
+
+    def auth_view(request: Request, sid: str | None) -> dict:
+        st = request.state
+        need = authz.required(st.here)
+        out = {"required": need, "logged_in": bool(sid), "password": authz.has_password, "here": st.here,
+               "csrf": authz.csrf(sid)}
+        if need and not sid:  # niet ingelogd: alleen wat de inlogpagina nodig heeft
+            out["wait"] = authz.wait_for(authmod.client_key(st.client, st.here), not st.here)
+            return out
+        https = app.state.https
+        out.update({
+            "client": "" if st.here else st.client,
+            "ask_local": authz.ask_local, "ask_network": authz.ask_network,
+            "idle_min": authz.idle_min, "idle_choices": list(IDLE_CHOICES),
+            "https": authz.https, "https_now": request.url.scheme == "https",
+            "https_info": {k: https.get(k) for k in ("on", "fingerprint", "self_made", "until", "error")},
+            "sessions": len(authz.sessions),
+            "trusted": st.here and not authz.ask_local,  # wijzigen zonder huidig wachtwoord (zie Auth.update)
+            "available": authmod.available(), "listen": app.state.listen, "min_len": authmod.MIN_LEN,
+        })
+        return out
+
+    @app.get("/api/auth")
+    def auth_info(request: Request):
+        return auth_view(request, request.state.sid)
+
+    @app.post("/api/login")
+    def login(req: LoginReq, request: Request):
+        st = request.state
+        try:
+            authz.check(req.password, authmod.client_key(st.client, st.here), network=not st.here)
+        except AuthError as e:
+            if e.status == 401:
+                log.warning("Inloggen mislukt vanaf %s", st.client or "?")
+            return failed(e)
+        authz.end(request.cookies.get(COOKIE))  # nooit een eerdere sessie verder gebruiken
+        token = authz.new_session()
+        if not st.here:
+            log.info("Ingelogd vanaf %s", st.client or "?")
+        return with_cookie(JSONResponse({"ok": True, "csrf": authz.csrf(authz.session(token))}), request, token)
+
+    @app.post("/api/logout")
+    def logout(request: Request):
+        authz.end(request.cookies.get(COOKIE))
+        return with_cookie(JSONResponse({"ok": True, "required": request.state.need}), request, None)
+
+    @app.post("/api/auth/logout-all")
+    def logout_all(request: Request):
+        """Overal uitloggen: alle sessies, ook deze (bijvoorbeeld na inloggen op een ander apparaat)."""
+        authz.end_all()
+        log.info("Overal uitgelogd")
+        return with_cookie(JSONResponse({"ok": True, "required": request.state.need}), request, None)
+
+    @app.post("/api/auth/settings")
+    def auth_settings(req: AuthSettingsReq, request: Request):
+        st = request.state
+        changes = {k: v for k, v in req.model_dump(exclude={"current"}).items() if v is not None}
+        try:
+            changed = authz.update(changes, req.current, trusted=st.here and not authz.ask_local,
+                                   key=authmod.client_key(st.client, st.here), network=not st.here, keep=st.sid)
+        except AuthError as e:
+            return failed(e)
+        what = [k for k in ("ask_local", "ask_network", "idle_min", "https") if k in changes]
+        what += ["wachtwoord verwijderd"] if req.remove else ["nieuw wachtwoord"] if req.password else []
+        log.info("Beveiliging gewijzigd: %s", ", ".join(what) or "niets")  # nooit een waarde
+        sid, token = authz.session(request.cookies.get(COOKIE)), None
+        if authz.required(st.here) and not sid and authz.has_password:
+            # Net zelf een wachtwoordvraag aangezet (of het wachtwoord gewijzigd): wie dat mocht, blijft ingelogd
+            token = authz.new_session()
+            sid = authz.session(token)
+        out = auth_view(request, sid)
+        out["changed"] = changed
+        return with_cookie(JSONResponse(out), request, token) if token else JSONResponse(out)
 
     @app.get("/api/lang")
     def lang():
@@ -464,7 +622,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 "locale": t.get("_locale", "nl-NL"), "dict": t}
 
     @app.get("/api/status")
-    def status():
+    def status(request: Request):
         s = db.settings()
         remember_seen(db.newest_artnum())  # de interface staat open: alles tot hier is gezien
         return {
@@ -480,6 +638,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "hide_erotiek_all": s["hide_erotiek_all"],
             "desc_search": desc.enabled(s),  # vinkje "Ook zoeken in omschrijvingen" in de zoekbalk
             "update": upd.brief(),
+            "login": bool(request.state.sid),  # knop Uitloggen
         }
 
     @app.get("/api/spots")
@@ -636,7 +795,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if not img:
             raise HTTPException(404, tr("Geen afbeelding"))
         data, ctype = img
-        return Response(data, media_type=ctype, headers={"Cache-Control": "max-age=604800"})
+        return Response(data, media_type=ctype, headers={"Cache-Control": "private, max-age=604800"})
 
     @app.get("/api/comments/{messageid:path}")
     def comments(messageid: str):
@@ -764,7 +923,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def local(request: Request) -> bool:
         """Installeren of terugzetten alleen vanaf de pc zelf, niet via telefoon of een reverse proxy."""
         client = request.client.host if request.client else ""
-        return (client in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+        return (authmod.from_this_pc(client, request.headers)
                 and _hostname(request.headers.get("host", "")) in ("127.0.0.1", "localhost", "::1"))
 
     @app.get("/api/update")
@@ -919,7 +1078,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             return {"ok": True, **svc.sab().queue()}
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": tr_msg(e)}
+            return {"ok": False, "error": tr_msg(e), "down": isinstance(e, SabNotRunning)}
 
     @app.get("/api/history")
     def history():

@@ -12,6 +12,24 @@ class SabError(Exception):
     pass
 
 
+class SabNotRunning(SabError):
+    """De verbinding werd geweigerd: SABnzbd draait (waarschijnlijk) niet."""
+
+
+def refused(e: BaseException) -> bool:
+    """Werd de verbinding geweigerd (Windows: WinError 10061, elders: Connection refused)? httpx verpakt de
+    eigenlijke fout; die zit in __cause__/__context__."""
+    seen = 0
+    while e is not None and seen < 10:
+        if isinstance(e, ConnectionRefusedError) or getattr(e, "winerror", None) == 10061:
+            return True
+        text = str(e)
+        if "10061" in text or "Errno 111]" in text or "Connection refused" in text:
+            return True
+        e, seen = e.__cause__ or e.__context__, seen + 1
+    return False
+
+
 def direct_url(url: str) -> str | None:
     """Hetzelfde adres met 127.0.0.1 in plaats van de naam localhost, of None voor elk ander adres.
 
@@ -77,6 +95,9 @@ class Sab:
         return text.replace(self.apikey, "***") if len(self.apikey) >= 4 else text
 
     def _unreachable(self, e: Exception) -> SabError:
+        if refused(e):  # niets luistert op dat adres: meestal is SABnzbd gewoon niet gestart
+            return SabNotRunning(N_("SABnzbd draait niet (geen verbinding met {url}). Start SABnzbd en probeer het "
+                                    "opnieuw, of kijk bij Instellingen of het adres klopt.").replace("{url}", self.url))
         return SabError(N_("SABnzbd niet bereikbaar op {url}").replace("{url}", self.url) + ": " + self._mask(str(e)))
 
     def _check(self, r: httpx.Response) -> dict:

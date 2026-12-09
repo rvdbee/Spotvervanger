@@ -21,6 +21,20 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 - **Alleen je eigen pc**: standaard luistert de app alleen op `127.0.0.1`. Verzoeken via een onbekende hostnaam
   en opdrachten van andere websites worden geweigerd, en elke pagina gaat met beveiligingsheaders
   (Content-Security-Policy, X-Frame-Options en dergelijke) de deur uit.
+- **Wachtwoord via het netwerk** (vanaf 9.3b2): wie de app via het netwerk gebruikt (`--host 0.0.0.0`, een reverse
+  proxy, later Docker), moet standaard inloggen; zolang er geen wachtwoord is, is het netwerk dicht. Het wachtwoord
+  staat alleen als Argon2id-hash (64 MiB, 3 rondes) in `data/auth.db`. Een sessie is een willekeurig cookie van
+  256 bits (HttpOnly, SameSite=Lax, via HTTPS ook Secure) dat alleen als SHA-256 wordt bewaard; hij vervalt na
+  30 dagen of eerder (*Automatisch uitloggen*), en een nieuw wachtwoord logt alle andere apparaten uit. Raden wordt
+  afgeremd: na 5 mislukte pogingen moet een adres (bij IPv6 een /64) steeds twee keer zo lang wachten, tot een uur,
+  en over alle adressen samen kan het hooguit 100 keer per uur. Het wachtwoord via het netwerk uitzetten, een
+  nieuw instellen of het verwijderen vraagt het huidige wachtwoord (behalve op de pc zelf zonder wachtwoordvraag).
+  Een verzoek met `X-Forwarded-For` of een andere proxy-header geldt nooit als "de pc zelf".
+- **CSRF-token** (vanaf 9.3b2): elke wijziging moet het token van de pagina meesturen; een andere website kan het
+  niet lezen. Dat komt bovenop de controle van Origin en Sec-Fetch-Site.
+- **HTTPS** (vanaf 9.3b2, optioneel): met je eigen certificaat of een zelfgemaakt (RSA 2048, 397 dagen, de app
+  vervangt het zelf op tijd). De vingerafdruk staat bij Instellingen, zodat je in de browser kunt nagaan dat het
+  certificaat van jouw app is.
 - **Wat van Usenet komt is van onbekenden**: er zitten grenzen aan de grootte van berichten, NZB's en
   afbeeldingen (ook uitgepakt), XML met een DTD of entities wordt geweigerd en een message-id uit een spot kan
   geen eigen commando aan de server worden.
@@ -37,10 +51,15 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 
 ## Bewuste keuzes
 
-- De app heeft geen wachtwoord en geen HTTPS. Start hem met `--host 0.0.0.0` dus alleen op je eigen thuisnetwerk,
-  nooit bereikbaar vanaf internet. Elk apparaat in dat netwerk kan dan alles wat jij kunt, ook reacties en spots
-  plaatsen onder jouw naam en met jouw sleutel. Alleen updates installeren en de bureaubladsnelkoppeling maken
-  kan uitsluitend vanaf de pc zelf (`127.0.0.1`). Een wachtwoord staat op de roadmap als mogelijk later.
+- Op de pc zelf (`127.0.0.1`) vraagt de app standaard geen wachtwoord: wie op je pc zit, kan ook bij je bestanden.
+  Aanzetten kan bij Instellingen → *Beveiliging*; doe dat als een reverse proxy op dezelfde pc de app doorgeeft.
+- Het wachtwoord via het netwerk is uit te zetten, na een waarschuwing. Elk apparaat in je netwerk kan dan alles
+  wat jij kunt, ook reacties en spots plaatsen onder jouw naam en met jouw sleutel. Doe dat nooit als de app vanaf
+  internet bereikbaar is. Updates installeren en de bureaubladsnelkoppeling maken kan altijd alleen vanaf de pc
+  zelf (`127.0.0.1`).
+- HTTPS staat standaard uit (een zelfgemaakt certificaat geeft in elke browser eerst een waarschuwing). Zonder
+  HTTPS gaat het wachtwoord onversleuteld door je eigen netwerk; via internet hoort er altijd HTTPS op (ingebouwd,
+  of een reverse proxy met een eigen certificaat).
 - Je Usenet-wachtwoord en SABnzbd API-key staan onversleuteld in `data/spots.db`, zoals bij de meeste
   downloadprogramma's. Wie bij je bestanden kan, kan ze lezen.
 - Je reacties en eigen spots worden ondertekend met een RSA-sleutel van 384 bits, zoals bij Spotnet. Zo'n sleutel
@@ -76,6 +95,20 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 - **Your own PC only**: by default the app only listens on `127.0.0.1`. Requests through an unknown host name and
   commands from other websites are refused, and every page is sent with security headers
   (Content-Security-Policy, X-Frame-Options and the like).
+- **Password over the network** (from 9.3b2): anyone using the app over the network (`--host 0.0.0.0`, a reverse
+  proxy, later Docker) has to log in by default; as long as there is no password, the network is closed. The
+  password is only stored as an Argon2id hash (64 MiB, 3 passes) in `data/auth.db`. A session is a random 256-bit
+  cookie (HttpOnly, SameSite=Lax, and Secure over HTTPS) that is only stored as a SHA-256 hash; it expires after
+  30 days or sooner (*Log out automatically*), and a new password logs out every other device. Guessing is slowed
+  down: after 5 failed attempts an address (a /64 for IPv6) has to wait twice as long each time, up to an hour, and
+  across all addresses together at most 100 attempts per hour are possible. Turning off the password for the
+  network, setting a new one or removing it requires the current password (except on the PC itself when no password
+  is asked there). A request with `X-Forwarded-For` or another proxy header never counts as "the PC itself".
+- **CSRF token** (from 9.3b2): every change has to include the page's token; another website cannot read it. This
+  comes on top of checking Origin and Sec-Fetch-Site.
+- **HTTPS** (from 9.3b2, optional): with your own certificate or a self-made one (RSA 2048, 397 days, replaced by
+  the app in time). Settings shows its fingerprint, so you can check in your browser that the certificate is your
+  app's.
 - **What comes from Usenet comes from strangers**: there are limits on the size of messages, NZBs and images
   (also once unpacked), XML with a DTD or entities is refused, and a message-id from a spot cannot become a
   command of its own to the server.
@@ -92,10 +125,16 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 
 ## Deliberate choices
 
-- The app has no password and no HTTPS. Only start it with `--host 0.0.0.0` on your own home network, never
-  reachable from the internet. Every device on that network can then do everything you can, including posting
-  comments and spots under your name and with your key. Only installing updates and creating the desktop shortcut
-  remain limited to the PC itself (`127.0.0.1`). A password is on the roadmap as a possible later item.
+- On the PC itself (`127.0.0.1`) the app does not ask for a password by default: whoever sits at your PC can also
+  reach your files. You can turn it on under Settings → *Security*; do so if a reverse proxy on the same PC passes
+  the app on.
+- The password for the network can be turned off, after a warning. Every device on your network can then do
+  everything you can, including posting comments and spots under your name and with your key. Never do this if the
+  app can be reached from the internet. Installing updates and creating the desktop shortcut are always limited to
+  the PC itself (`127.0.0.1`).
+- HTTPS is off by default (a self-made certificate gives a warning in every browser first). Without HTTPS the
+  password travels unencrypted through your own network; over the internet there should always be HTTPS (built in,
+  or a reverse proxy with its own certificate).
 - Your Usenet password and SABnzbd API key are stored unencrypted in `data/spots.db`, as with most download
   programs. Anyone who can read your files can read them.
 - Your comments and own spots are signed with a 384-bit RSA key, like Spotnet does. With enough computing power
