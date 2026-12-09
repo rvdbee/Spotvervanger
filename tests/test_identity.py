@@ -249,6 +249,36 @@ def test_api_identity_status_and_pause(tmp_path, monkeypatch):
     assert client.get("/api/identity").json()["done"] is True
 
 
+# De tabel spots van 9.3b4 (letterlijk uit spotapp/db.py van die versie)
+SPOTS_9_3B4 = """CREATE TABLE spots (
+    id          INTEGER PRIMARY KEY,      -- stamp << 20 | crc32(messageid) & 0xFFFFF
+    messageid   TEXT NOT NULL UNIQUE,
+    artnum      INTEGER DEFAULT 0,
+    title       TEXT NOT NULL,
+    tag         TEXT DEFAULT '',
+    poster      TEXT DEFAULT '',
+    hcat        INTEGER DEFAULT 0,
+    category    TEXT DEFAULT 'films',
+    subcats     TEXT DEFAULT '{}',
+    genre       TEXT DEFAULT '',
+    size        INTEGER DEFAULT 0,
+    stamp       INTEGER DEFAULT 0,
+    name        TEXT DEFAULT '',
+    namekey     TEXT DEFAULT '',
+    year        INTEGER,
+    kind        TEXT DEFAULT 'film',
+    season      INTEGER,
+    season_end  INTEGER,
+    episode     INTEGER,
+    episode_end INTEGER,
+    is_pack     INTEGER DEFAULT 0,
+    resolution  INTEGER DEFAULT 0,
+    nlsub       INTEGER DEFAULT 0,
+    rel         TEXT DEFAULT '{}',
+    hidden      INTEGER NOT NULL DEFAULT 0  -- 0 = zichtbaar, anders HIDE_BLOCKED, HIDE_NEW en/of HIDE_WITHDRAWN
+)"""
+
+
 def test_migration_from_9_3b4(tmp_path):
     """Een database van 9.3b4: kolommen erbij (meteen), spots blijven, oude en nieuwe code kunnen ermee werken."""
     path = tmp_path / "oud.db"
@@ -259,8 +289,13 @@ def test_migration_from_9_3b4(tmp_path):
     for t in ("spots_key_ai", "spots_key_au", "spots_key_ad"):
         c.execute(f"DROP TRIGGER {t}")
     c.execute("DROP TABLE spot_keys")
-    c.execute("ALTER TABLE spots DROP COLUMN key_id")
-    c.execute("ALTER TABLE spots DROP COLUMN sig")
+    # De tabel precies zoals 9.3b4 hem maakte (met opmerking achter de laatste kolom); niet via DROP COLUMN,
+    # want dat gaat in oudere SQLite-versies (3.46/3.50) mis op de opmerkingen in de tabeldefinitie
+    c.execute("CREATE TEMP TABLE t AS SELECT * FROM spots")
+    c.execute("DROP TABLE spots")
+    c.execute(SPOTS_9_3B4)
+    cols = ", ".join(r[1] for r in c.execute("PRAGMA table_info(spots)"))
+    c.execute(f"INSERT INTO spots({cols}) SELECT {cols} FROM temp.t")
     c.commit()
     c.close()
     db = DB(path)
