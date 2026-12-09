@@ -1095,6 +1095,10 @@ document.addEventListener("click", (e) => {
 
 // ---------- Status, sync en wachtrij ----------
 let wasRunning = false;
+// Tijdens het aanvullen van de spotteridentiteit loopt het ophaalproces lang door. Vernieuwen blijft dan bruikbaar:
+// het proces haalt eerst de nieuwe spots op (fase "fetch") en gaat daarna verder met aanvullen.
+let fetchAsk = null;     // {forwards, added} op het moment van klikken, tot die ronde klaar is
+let addedSeen = null;    // aantal opgehaalde spots bij de vorige status tijdens het aanvullen
 async function loadStatus(pending, background = false) {
   const st = await (pending || api("/api/status", { background }));
   state.status = st;
@@ -1130,8 +1134,20 @@ async function loadStatus(pending, background = false) {
   box.classList.toggle("hidden", !st.desc_search);
   $("#q-desc").checked = state.desc;
   if (wasOn !== descOn() && state.q && state.view === "list") loadList().catch(() => {});
-  $("#btn-sync").disabled = sy.running;
-  $("#btn-sync").textContent = sy.running ? t("Bezig…") : t("Vernieuwen");
+  if (!sy.running) fetchAsk = null;
+  if (fetchAsk && sy.phase === "backfill" && (sy.forwards || 0) > fetchAsk.forwards) {
+    toast(esc(t("Klaar: {n} nieuwe spots", { n: fmtNum(Math.max(0, (sy.added || 0) - fetchAsk.added)) })), "ok");
+    fetchAsk = null;
+  }
+  if (sy.running && sy.phase === "backfill") {  // tussendoor nieuwe spots binnen (ook vanzelf, elke paar minuten)
+    if (addedSeen !== null && (sy.added || 0) > addedSeen && state.view === "list") loadList().catch(() => {});
+    addedSeen = sy.added || 0;
+  } else if (!sy.running) addedSeen = null;
+  const filling = sy.running && sy.phase === "backfill" && !fetchAsk;
+  const btn = $("#btn-sync");
+  btn.disabled = sy.running && !filling;
+  btn.textContent = sy.running && !filling ? t("Bezig…") : t("Vernieuwen");
+  btn.title = filling ? t("De spotteridentiteit wordt aangevuld. Vernieuwen haalt eerst de nieuwe spots op.") : "";
   if (wasRunning && !sy.running) {
     toast(esc(sy.message), sy.error ? "err" : "ok");
     if (state.view === "list") loadList().catch(() => {});
@@ -1139,7 +1155,14 @@ async function loadStatus(pending, background = false) {
   wasRunning = sy.running;
 }
 $("#btn-sync").onclick = async () => {
-  try { await api("/api/sync", { method: "POST" }); wasRunning = true; loadStatus(); } catch (err) { toastError(err); }
+  const sy = state.status && state.status.sync;
+  const filling = !!(sy && sy.running && sy.phase === "backfill");
+  try {
+    await api("/api/sync", { method: "POST" });
+    if (filling) fetchAsk = { forwards: sy.forwards || 0, added: sy.added || 0 };
+    wasRunning = true;
+    loadStatus();
+  } catch (err) { toastError(err); }
 };
 
 async function loadQueue(background = true) {

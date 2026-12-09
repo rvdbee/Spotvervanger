@@ -116,6 +116,7 @@
  "{n} verborgen": "{n} hidden",
  "Bezig…": "Busy…",
  "Vernieuwen": "Refresh",
+ "De spotteridentiteit wordt aangevuld. Vernieuwen haalt eerst de nieuwe spots op.": "Spotter identities are being filled in. Refresh fetches the new spots first.",
  "{n} in wachtrij": "{n} in queue",
  "wachtrij leeg": "queue empty",
  "Opgeslagen reacties wissen": "Delete saved comments",

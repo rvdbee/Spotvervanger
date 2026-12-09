@@ -145,7 +145,9 @@ class SyncStatus:
         self.last_run = 0
         self.added = 0
         self.error = ""
-        self.phase = ""        # "backfill" tijdens het aanvullen: dan mag het ophalen van omschrijvingen gewoon door
+        self.phase = ""        # "backfill" tijdens het aanvullen: dan mag het ophalen van omschrijvingen gewoon door;
+        #                        "fetch" als er tijdens het aanvullen even nieuwe spots worden opgehaald
+        self.forwards = 0      # zo vaak zijn er tijdens het aanvullen nieuwe spots opgehaald (voor de knop Vernieuwen)
         self.on_change = on_change
         self._last_push = 0.0
 
@@ -165,7 +167,7 @@ class SyncStatus:
 
     def to_dict(self):
         return dict(running=self.running, message=self.message, msg=list(self.msg), last_run=self.last_run,
-                    added=self.added, error=self.error, phase=self.phase)
+                    added=self.added, error=self.error, phase=self.phase, forwards=self.forwards)
 
 
 def _sync_child(db_path: str, cache_dir: str, stop_event) -> None:
@@ -252,7 +254,7 @@ class SpotService:
         if not self._sync_lock.acquire(blocking=False):
             return 0
         st = self.status
-        st.update(force=True, running=True, error="", added=0, msg=(N_("Verbinden met Usenet-server..."), {}))
+        st.update(force=True, running=True, error="", added=0, forwards=0, msg=(N_("Verbinden met Usenet-server..."), {}))
         try:
             days, cutoff = self._history_cutoff()
             with self.nntp() as n:
@@ -509,9 +511,12 @@ class SpotService:
                 if ask or time.monotonic() - last_forward > BACKFILL_FORWARD:
                     if ask:
                         self.db.runtime_set(SYNC_NOW, 0)
+                    st.update(force=True, phase="fetch")  # de knop Vernieuwen staat dan even op Bezig
                     _, _, last2 = n.group(SPOT_GROUP)
                     self._forward(n, self.db.get_last(SPOT_GROUP), last2, chunk)
                     self._refresh_hidden()
+                    st.forwards += 1
+                    st.update(force=True, phase="backfill")
                     last_forward = time.monotonic()
                 start = max(first, low - chunk)
                 hdrs = n.xover(start, low - 1)
@@ -558,7 +563,7 @@ class SpotService:
         out = {"enabled": bool(s.get("id_backfill")), "paused": bool(self.db.runtime_get(BACKFILL_PAUSE)),
                "done": bool(state.get("done")), "todo": int(state.get("todo") or 0),
                "checked": int(state.get("checked") or 0),
-               "running": self.sync_running() and sync.get("phase") == "backfill"}
+               "running": self.sync_running() and sync.get("phase") in ("backfill", "fetch")}
         if not out["done"] and not out["todo"]:
             # Nog niet begonnen (eerste keer na bijwerken): is er überhaupt iets te doen?
             now = time.monotonic()
@@ -576,7 +581,8 @@ class SpotService:
             self.start_sync()
 
     def sync_phase(self) -> str:
-        """Waar het ophaalproces mee bezig is ("backfill" = aanvullen, anders ""), of "" als het niet loopt."""
+        """Waar het ophaalproces mee bezig is ("backfill" = aanvullen, "fetch" = tijdens het aanvullen nieuwe spots
+        ophalen, anders ""), of "" als het niet loopt."""
         if not self.sync_running():
             return ""
         return str((self.status.to_dict() if self.status.running else self.db.runtime_get("sync") or {}).get("phase") or "")
