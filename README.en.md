@@ -151,8 +151,9 @@ itself you can set a new one under *Security* without the old one (if no passwor
 **HTTPS** (from 9.4, off by default). Without HTTPS the password travels unencrypted through your home network. Tick
 *Use HTTPS* under *Security* and restart the app. The app then creates its own certificate (in `data\https`). Your
 browser does not know who made it and warns you the first time; compare the fingerprint (SHA-256) shown under
-*Security* and continue. On the PC itself you then also open the app via `https://127.0.0.1:8765`. If you have your
-own certificate, put it as `cert.pem` with the key `key.pem` in `data\https`; the app leaves it alone. A reverse
+*Security* and continue. On the PC itself you then also open the app via `https://127.0.0.1:8765`; if you type
+`http://` anyway (or use an old bookmark), the app sends you on to `https://` by itself. If you have your own
+certificate, put it as `cert.pem` with the key `key.pem` in `data\https`; the app leaves it alone. A reverse
 proxy with its own certificate (Caddy, nginx, Nginx Proxy Manager) works too: let the app use plain HTTP, and have
 the proxy send `X-Forwarded-For` (Caddy and Nginx Proxy Manager do so by themselves, for nginx add
 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). To be safe, also turn on *Also ask for the password

@@ -419,6 +419,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     app.state.https = {"on": False}
     app.state.listen = "local"
     extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
+    app.state.extra_hosts = extra_hosts  # ook voor de doorverwijzing van http naar https (__main__)
     images = {"v": image_mode(db.settings())}  # bijgewerkt bij het opslaan van de instellingen
 
     def check_login(request: Request) -> Response | None:

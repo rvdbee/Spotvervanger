@@ -637,3 +637,76 @@ def test_queue_reports_sab_not_running(tmp_path):
     app.state.db.save_settings({"sab_url": f"http://127.0.0.1:{port}", "sab_apikey": "KEY"})
     q = pc(app).get("/api/queue").json()
     assert q["ok"] is False and q["down"] is True and "draait niet" in q["error"]
+
+
+def test_http_on_the_https_port_is_sent_to_https(tmp_path):
+    """Met HTTPS aan gaf http://... 'pagina niet bereikbaar'. Nu: een doorverwijzing naar https:// op dezelfde
+    poort (307, niet onthouden), alleen voor namen die de app accepteert; HTTPS zelf werkt gewoon door."""
+    import http.client
+    authz = Auth(tmp_path)
+    https = main._https(authz, tmp_path)
+    app = create_app(db_path=str(tmp_path / "h.db"), data_dir=str(tmp_path), start_scheduler=False, auth=authz)
+    app.state.https = https
+    sock = main._bind("127.0.0.1", 0)
+    port = sock.getsockname()[1]
+    server = main.make_server(app, https)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        plain = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        plain.request("GET", "/?q=film")
+        r = plain.getresponse()
+        assert r.status == 307 and r.getheader("location") == f"https://127.0.0.1:{port}/?q=film"
+        assert r.getheader("cache-control") == "no-store" and "set-cookie" not in {k.lower() for k, _ in r.getheaders()}
+        r.read()
+        plain.close()
+        plain = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        plain.request("GET", "/", headers={"Host": f"aanvaller.example:{port}"})  # DNS-rebinding: niet doorsturen
+        r = plain.getresponse()
+        assert r.status == 400 and r.getheader("location") is None
+        r.read()
+        plain.close()
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:  # geen HTTP en geen TLS: ophangen
+            s.sendall(b"\x00\x01rommel\r\n\r\n")
+            assert s.recv(100) == b""
+        ctx = ssl.create_default_context(cafile=https["cert"])
+        conn = http.client.HTTPSConnection("localhost", port, context=ctx, timeout=10)
+        for _ in range(2):  # ook een tweede verzoek over dezelfde verbinding
+            conn.request("GET", "/api/auth")
+            r = conn.getresponse()
+            assert r.status == 200 and json.loads(r.read())["https_now"] is True
+        conn.close()
+        idle = socket.create_connection(("127.0.0.1", port), timeout=10)  # zegt niets: houdt afsluiten niet op
+        time.sleep(0.2)
+    finally:
+        server.should_exit = True
+        thread.join(10)
+    idle.close()
+    assert not thread.is_alive()
+
+
+def test_redirect_keeps_name_port_and_page_but_nothing_else():
+    from spotapp.httpsport import redirect_for
+    ok = lambda host: not host.startswith("aanvaller")  # noqa: E731
+
+    def where(head: bytes) -> tuple[int, str | None]:
+        answer = redirect_for(head, ok, "127.0.0.1:8765")
+        if not answer:
+            return 0, None
+        status = int(answer.split(b" ", 2)[1])
+        loc = [ln[10:].decode() for ln in answer.split(b"\r\n") if ln.startswith(b"Location: ")]
+        return status, loc[0] if loc else None
+
+    assert where(b"GET /spot/12?x=1 HTTP/1.1\r\nHost: mijn-pc:8765\r\n\r\n") == (307, "https://mijn-pc:8765/spot/12?x=1")
+    assert where(b"GET / HTTP/1.1\r\nhOsT:  [::1]:8765 \r\n\r\n") == (307, "https://[::1]:8765/")
+    assert where(b"GET / HTTP/1.0\r\n\r\n") == (307, "https://127.0.0.1:8765/")  # zonder Host: het eigen adres
+    assert where(b"GET http://elders.example/ HTTP/1.1\r\nHost: mijn-pc\r\n\r\n") == (307, "https://mijn-pc/")
+    assert where(b"GET //elders.example/x HTTP/1.1\r\nHost: mijn-pc\r\n\r\n") == (307, "https://mijn-pc/")
+    assert where(b"GET / HTTP/1.1\r\nHost: aanvaller.example\r\n\r\n") == (400, None)
+    assert where(b"GET / HTTP/1.1\r\nHost: mijn-pc@elders.example\r\n\r\n") == (400, None)
+    assert where(b"GET / HTTP/1.1\r\nHost: a b\r\n\r\n") == (400, None)
+    assert where(b"\x00\x01 geen http\r\n\r\n") == (0, None)

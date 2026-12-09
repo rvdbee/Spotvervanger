@@ -13,7 +13,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import auth, i18n, tlscert, transfer, update
+from . import auth, httpsport, i18n, tlscert, transfer, update
 from .i18n import tr
 
 log = logging.getLogger("spotapp")
@@ -242,7 +242,22 @@ def make_server(app, https: dict | None = None) -> uvicorn.Server:
     config = uvicorn.Config(app, log_level="warning", timeout_keep_alive=120, **tls)
     config.load()
     config.http_protocol_class = _nodelay(config.http_protocol_class)
+    if config.ssl is not None:  # TLS doen we zelf, zodat http:// op dezelfde poort een doorverwijzing krijgt
+        config.http_protocol_class = _also_http(config.http_protocol_class, config.ssl, app)
+        config.ssl = None
     return uvicorn.Server(config)
+
+
+def _also_http(protocol_class, ssl_context, app):
+    """Met HTTPS aan: http://... op dezelfde poort wordt doorgestuurd naar https://... (zie httpsport.py),
+    in plaats van 'pagina niet bereikbaar'. Alleen naar namen die de app ook zelf accepteert."""
+    from .app import host_allowed
+    extra = getattr(app.state, "extra_hosts", frozenset())
+
+    def make(**kw):
+        return httpsport.Sniffer(lambda: protocol_class(**kw), ssl_context, lambda host: host_allowed(host, extra),
+                                 kw["server_state"].connections)
+    return make
 
 
 if __name__ == "__main__":
