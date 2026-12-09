@@ -90,6 +90,50 @@ a.btn { display: inline-block; text-decoration: none; }
 .seg button { flex: 1; border: 0; background: transparent; padding: 5px 0; font-size: 12px; color: var(--text); }
 .seg button.on { background: var(--accent-soft); color: var(--link); font-weight: 600; }
 .chk { display: flex; gap: 7px; align-items: center; margin: 8px 0; font-size: 13px; cursor: pointer; }
+#f-days { flex-wrap: wrap; }  /* zes knoppen: op een smalle zijbalk twee regels */
+#f-days button { flex: 1 0 30%; }
+.save-filter { margin-top: 4px; width: 100%; }
+
+/* Mijn filters (sinds 9.3b6): in de zijbalk onder de categorieën, labels boven de lijst, het venster */
+.cats-head { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 2px; padding: 0 4px 0 10px;
+  font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.cats-head .icon-btn { font-size: 18px; line-height: 1; padding: 0 6px; }
+.cats a .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cats .f-ico { display: inline-block; width: 1.4em; }
+.cats a.f-empty { font-size: 12px; color: var(--muted); }
+.cats .f-edit { margin-left: 6px; padding: 0 2px; opacity: 0; color: inherit; }
+.cats a:hover .f-edit, .cats a.on .f-edit, .cats .f-edit:focus { opacity: .8; }
+.cats .f-edit:hover { opacity: 1; }
+@media (hover: none) { .cats .f-edit { opacity: .6; } }
+.filter-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 10px; }
+.chip { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 12px; background: var(--chip);
+  border: 1px solid transparent; color: var(--text); }
+.chip.in { background: var(--ok-soft); color: var(--ok); border-color: var(--ok); }
+.chip.out { background: var(--bg); color: var(--bad); border-color: var(--bad); text-decoration: line-through; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 8px; }
+.chips .chip { cursor: pointer; }
+.chips .chip:hover { border-color: var(--accent); }
+.fd-lbl { font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+.icon-pick { display: flex; flex-wrap: wrap; gap: 4px; }
+.icon-pick button { width: 34px; height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+  font-size: 16px; padding: 0; }
+.icon-pick button.on { border-color: var(--accent); background: var(--accent-soft); outline: 1px solid var(--accent); }
+#fd-days { flex-wrap: wrap; }
+.fd-size { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.fd-size input { width: 90px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.fd-preview { font-size: 13px; min-height: 1.4em; margin: 6px 0; }
+.fd-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.fd-actions .spacer { flex: 1; }
+.fd-move { display: inline-flex; gap: 4px; }
+fieldset label.btn.file-btn { display: inline-block; color: var(--text); margin: 0; font-size: 13px; cursor: pointer; }
+fieldset label.file-btn input[type=file] { display: none; }
+/* Sorteren op een kolomkop (sinds 9.3b6) en verder laden onderaan */
+.spots th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
+.spots th[data-sort]:hover { color: var(--link); }
+.spots th.sorted { color: var(--text); }
+.spots th[data-dir="up"]::after { content: " \25B2"; font-size: 9px; }
+.spots th[data-dir="down"]::after { content: " \25BC"; font-size: 9px; }
+.more-row { text-align: center; padding: 14px 0 0; }
 
 .main { padding: 12px 16px 90px; min-width: 0; }
 .list-head { display: flex; align-items: baseline; gap: 12px; margin: 4px 0 10px; }
@@ -300,7 +344,8 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   #view-list table.spots, #view-list .spots thead, #view-list .spots tbody { display: block; }
   #view-list .spots thead tr { display: flex; align-items: center; gap: 8px; }
   #view-list .spots thead th { display: none; }
-  #view-list .spots thead th.c-chk, #view-list .spots thead th:nth-child(2) { display: block; width: auto; border: 0; }
+  #view-list .spots thead tr { flex-wrap: wrap; row-gap: 4px; }
+  #view-list .spots thead th.c-chk, #view-list .spots thead th[data-sort] { display: block; width: auto; border: 0; padding: 6px 4px; }
   #view-list .spots tbody tr { display: grid; grid-template-columns: 26px auto auto minmax(0, 1fr) auto; column-gap: 8px;
     row-gap: 3px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); }
   #view-list .spots tbody tr:last-child { border-bottom: 0; }

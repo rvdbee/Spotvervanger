@@ -480,7 +480,7 @@ def test_spotter_identity_and_blocked_spotters_move_along(tmp_path, source):
         c.execute("UPDATE spot_keys SET spotter = 'nep', fingerprint = 'nep' WHERE fingerprint = ?", (keys[1][0],))
         c.execute("UPDATE spot_keys SET modulus = '!!' WHERE fingerprint = ?", (keys[2][0],))
     data = rezip(export_zip(a), db=mess)
-    assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("manifest.json"))["version"] == 2
+    assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("manifest.json"))["version"] == transfer.DB_FORMAT_VERSION == 3
     b = make_app(tmp_path / "b")
     st = upload(b, data)
     assert st["job"]["state"] == "done", st["job"]
@@ -520,6 +520,35 @@ def test_import_export_from_9_3b4(tmp_path, source):
     assert db.count() == a.state.db.count()
     assert db.conn().execute("SELECT COUNT(*) FROM spots WHERE sig != 0 OR key_id IS NOT NULL").fetchone()[0] == 0
     assert db.get_spot(spot["messageid"])["hidden"] & HIDE_WITHDRAWN
+
+
+def test_filters_move_along(tmp_path, source):
+    """Mijn filters (sinds 9.3b6) gaan mee met de database, elk opnieuw nagekeken. Een export zonder filters
+    (9.3b5 en ouder) laat de filters van dit apparaat staan."""
+    a, _ = source
+    ca = TestClient(a)
+    ca.post("/api/filters", json={"name": "Films 4K", "icon": "🎬", "spec": {"category": "films", "min_res": 2160}})
+    ca.post("/api/filters", json={"name": "Groot", "spec": {"size_min": 20}, "show_new": False})
+    ca.post("/api/filters", json={"name": "Kapot"})
+
+    def mess(c):  # een filter dat niet klopt valt weg; de rest komt mee
+        c.execute("""UPDATE filters SET spec = '{"days": 2}' WHERE name = 'Kapot'""")
+    data = rezip(export_zip(a), db=mess)
+    assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("manifest.json"))["counts"]["filters"] == 3
+
+    def move(data, folder, mine):
+        b = make_app(folder)
+        TestClient(b).post("/api/filters", json={"name": mine})
+        assert upload(b, data)["job"]["state"] == "done"
+        TestClient(b).post("/api/transfer/import", json={})
+        assert wait(b)["job"]["state"] == "done"
+        return [(f["name"], f["icon"], f["show_new"], f["spec"]["min_res"]) for f in restart(b, folder).state.db.list_filters()]
+    assert move(data, tmp_path / "b", "Van B") == [("Films 4K", "🎬", True, 2160), ("Groot", "", False, 0)]
+
+    def old(c):
+        c.execute("DROP TABLE filters")
+    data = rezip(export_zip(a), db=old, manifest=lambda m: m.update(version=2, app_version="9.3b5"))
+    assert move(data, tmp_path / "c", "Van C") == [("Van C", "", True, 0)]
 
 
 def test_cancel_and_failed_switch_keep_the_old_database(tmp_path, source):

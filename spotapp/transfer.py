@@ -54,13 +54,15 @@ import time
 import zipfile
 from pathlib import Path
 
+from . import filters as myfilters
 from . import signing, spotnet
 from .db import DB, DEFAULT_SETTINGS, HIDE_KEY, HIDE_MASK, SCHEMA_VERSION, SECRET_KEYS, parse_settings
 from .i18n import N_
 
 log = logging.getLogger("spotapp")
 
-DB_FORMAT, DB_FORMAT_VERSION = "spotvervanger-database", 2  # 2 (9.3b5): spotteridentiteit per spot + spot_keys
+# 2 (9.3b5): spotteridentiteit per spot + spot_keys; 3 (9.3b6): Mijn filters (tabel filters, mag ontbreken)
+DB_FORMAT, DB_FORMAT_VERSION = "spotvervanger-database", 3
 ID_FORMAT, ID_FORMAT_VERSION = "spotvervanger-identity", 1
 CIPHER = "argon2id-hmac-sha256-ctr-etm"
 KEY_TYPE = "rsa"                       # Spotnet: RSA van 384 bits (signing.KEY_BITS)
@@ -112,6 +114,9 @@ TABLES: dict[str, list[tuple[str, str]]] = {
     "settings": [("key", "TEXT"), ("value", "TEXT?")],
     "sync_state": [("grp", "TEXT"), ("last", "INTEGER")],
     "state": [("key", "TEXT"), ("value", "TEXT?")],   # runtime-waarden over de spots zelf (DATA_RUNTIME)
+    # Sinds 9.3b6: Mijn filters (spec = JSON, bij importeren opnieuw nagekeken)
+    "filters": [("id", "INTEGER"), ("name", "TEXT"), ("icon", "TEXT"), ("pos", "INTEGER"), ("spec", "TEXT"),
+                ("show_new", "INTEGER")],
 }
 REQUIRED = ("spots", "withdrawn", "blocked", "settings", "state")
 # Een export van 9.3b3/9.3b4 (formaat 1): spots zonder spotteridentiteit, geen spot_keys. Die blijft te importeren;
@@ -792,7 +797,7 @@ class Transfer:
             src.executemany("INSERT INTO x.settings(key, value) VALUES (?, ?)",
                             [(k, v) for k, v in settings_rows if k in keep])
             for t in ("spot_keys", "withdrawn", "blocked", "comments", "comment_scans", "downloads", "sync_state",
-                      "own_spots"):
+                      "own_spots", "filters"):
                 if t not in tables:
                     continue
                 where = f" WHERE grp IN ({','.join('?' * len(SYNC_KEYS))})" if t == "sync_state" else ""
@@ -1109,6 +1114,15 @@ class Transfer:
                     own = [{**r, "spotter": r["spotter"] or sid} for r in self._own_rows()]
                     c.executemany(f"INSERT OR IGNORE INTO main.own_spots({_columns('own_spots')}) VALUES "
                                   f"({','.join('?' * len(_OWN_FIELDS))})", [[r[f] for f in _OWN_FIELDS] for r in own])
+                # Mijn filters: die uit het bestand (elk opnieuw nagekeken), of anders die van dit apparaat
+                rows = []
+                if "filters" in have:
+                    rows = c.execute("SELECT CAST(name AS TEXT), CAST(icon AS TEXT), CAST(spec AS TEXT), "
+                                     "IFNULL(CAST(show_new AS INTEGER), 1) FROM imp.filters "
+                                     "ORDER BY CAST(pos AS INTEGER), CAST(id AS INTEGER)").fetchall()
+                if not rows:
+                    rows = live.execute("SELECT name, icon, spec, show_new FROM filters ORDER BY pos, id").fetchall()
+                self._import_filters(new, rows)
             spots = c.execute("SELECT COUNT(*) FROM main.spots").fetchone()[0]
             c.execute("DETACH DATABASE imp")
             c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -1130,6 +1144,21 @@ class Transfer:
             self._set(phase=(N_("Spotvervanger start opnieuw…"), {}), pct=100.0)
             threading.Timer(1.0, self._restart_now).start()
         return {**info, "restart": bool(self.restart)}
+
+    @staticmethod
+    def _import_filters(new: DB, rows: list) -> int:
+        """Filters in de nieuwe database: alleen wat clean_filter goedkeurt (een kapot filter valt weg)."""
+        n = 0
+        for name, icon, spec, show_new in rows[:myfilters.MAX_FILTERS]:
+            try:
+                f = myfilters.clean_filter({"name": name or "", "icon": icon or "", "show_new": bool(show_new),
+                                            "spec": json.loads(spec or "{}")})
+            except (ValueError, TypeError):  # ook FilterError
+                log.warning("Filter %r niet geïmporteerd: klopt niet", str(name)[:40])
+                continue
+            new.add_filter(f, commit=False)
+            n += 1
+        return n
 
     def _restart_now(self) -> None:
         try:

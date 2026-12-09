@@ -58,6 +58,7 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **No double downloads**: whatever you have sent gets a tick, and is skipped when you send a season.
 - **Filters**: period, minimum quality, Dutch subtitles only, hide what you already have.
   Searching with `-word` excludes something (e.g. `-cam`). Press `/` to search.
+- **My filters** (since 9.3b6): your own filters with a name and icon, on category, genre, format, language, search words, poster, spotter ID and size, with the number of new spots. Sort on a column and load more at the bottom of the list.
 - **Search in descriptions** (from 9.4, off by default): turn it on under Settings → *Search in descriptions*
   and choose how far back (30 days up to everything, 90 days by default). The app then fetches the descriptions in
   the background, newest first, over separate connections to your Usenet server (2 by default), and stores them in

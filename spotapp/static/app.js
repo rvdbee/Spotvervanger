@@ -45,6 +45,11 @@ const state = {
   newAfter: Infinity,  // spots met een hoger artikelnummer zijn nieuw (dikgedrukt); komt van de server
   detail: null,        // de geopende spot: { mid, seq, cmts }
   desc: false,         // vinkje "Ook zoeken in omschrijvingen" (bewaard in de browser)
+  filter: 0,           // open eigen filter (Mijn filters), 0 = geen
+  filters: [],         // Mijn filters, met het aantal nieuwe spots (komt met de status)
+  sort: "new",         // volgorde van de lijst (klik op een kolomkop); "new" = nieuwste eerst
+  next: null,          // verder laden: {before} of {offset} voor de volgende bladzijde, of null
+  loaded: 0,           // aantal spots in de lijst (alle bladzijden samen)
 };
 const DESC_KEY = "spotapp-q-desc";
 try { state.desc = localStorage.getItem(DESC_KEY) === "1"; } catch { /* leeg */ }
@@ -142,43 +147,129 @@ function readFilters() {
     category: state.category, q: state.q, days: state.days, min_res: state.minRes,
     nlsub: state.nlsub, hide_dl: state.hideDl, group: state.group, only_new: state.onlyNew,
     ...(descOn() && state.q ? { desc_q: true } : {}),
+    ...(state.filter ? { filter: state.filter } : {}),
+    ...(state.sort !== "new" ? { sort: state.sort } : {}),
   });
 }
+const curFilter = () => state.filters.find((f) => f.id === state.filter) || null;
 
-let loadSeq = 0, listAbort = null;
+let loadSeq = 0, listAbort = null, moreBusy = false;
 // Bij het starten worden taal, status en lijst tegelijk opgehaald. De lijst wordt pas getekend als taal en
 // status er zijn: translatePage moet klaar zijn voordat er spots op de pagina staan. Zie init().
 let booted = null;
-async function loadList() {
-  const seq = ++loadSeq;
-  if (listAbort) listAbort.abort();
-  listAbort = new AbortController();
-  $("#list-count").textContent = t("zoeken…");
+// append: de volgende bladzijde erbij (verder laden onderaan de lijst), anders de lijst opnieuw
+async function loadList(append = false) {
+  if (append && (!state.next || moreBusy)) return;
+  const seq = append ? loadSeq : ++loadSeq;
+  const params = readFilters();
+  if (append) {
+    for (const [k, v] of Object.entries(state.next)) params.set(k, v);
+    moreBusy = true;
+    renderMore();
+  } else {
+    if (listAbort) listAbort.abort();
+    listAbort = new AbortController();
+    moreBusy = false;
+    $("#list-count").textContent = t("zoeken…");
+  }
   let data;
   try {
-    data = await api("/api/spots?" + readFilters(), { signal: listAbort.signal });
+    data = await api("/api/spots?" + params, append ? {} : { signal: listAbort.signal });
   } catch (err) {
+    if (append && seq === loadSeq) { moreBusy = false; renderMore(); }
     if (err.name === "AbortError") return;
     throw err;
+  } finally {
+    if (append && seq !== loadSeq) moreBusy = false;
   }
   if (seq !== loadSeq) return;
   if (booted) {
     await booted;
     if (seq !== loadSeq) return;
   }
-  for (const g of data.groups) g.best = g.variants[0];
-  state.groups = data.groups;
+  if (append) {
+    moreBusy = false;
+    // Dezelfde titel kan op twee bladzijden staan: de versies komen dan bij de titel die er al staat. Een spot die
+    // er al staat (er kwamen intussen spots bij en de volgorde schoof op) niet nog een keer.
+    const byKey = new Map(state.groups.map((g) => [g.key, g]));
+    const have = new Set(state.groups.flatMap((g) => g.variants.map((v) => v.messageid)));
+    for (const g of data.groups) {
+      const fresh = g.variants.filter((v) => !have.has(v.messageid));
+      if (!fresh.length) continue;
+      fresh.forEach((v) => have.add(v.messageid));
+      state.loaded += fresh.length;
+      const old = byKey.get(g.key);
+      if (old) {
+        old.variants.push(...fresh);
+        old.count += fresh.length;
+        old.downloaded = old.downloaded || g.downloaded;
+      } else {
+        g.variants = fresh;
+        g.count = fresh.length;
+        g.best = fresh[0];
+        state.groups.push(g);
+        byKey.set(g.key, g);
+      }
+    }
+  } else {
+    for (const g of data.groups) g.best = g.variants[0];
+    state.groups = data.groups;
+    state.loaded = data.total;
+  }
+  state.next = data.next || null;
   if (data.new_after != null) state.newAfter = data.new_after;
-  const label = (state.category ? t(state.status?.labels[state.category] || state.category) : t("Alles"))
+  const f = curFilter();
+  const label = (f ? (f.icon ? f.icon + " " : "") + f.name
+    : state.category ? t(state.status?.labels[state.category] || state.category) : t("Alles"))
     + (state.onlyNew ? " · " + t("alleen nieuw") : "");
   $("#list-title").textContent = state.q ? `${label}: "${state.q}"` : label;
-  $("#list-count").textContent = state.group && data.total !== data.groups.length
-    ? t("{titles} titels ({n} spots)", { titles: data.groups.length, n: data.total })
-    : t(data.total === 1 ? "{n} spot" : "{n} spots", { n: data.total });
-  if (data.total >= data.limit) $("#list-count").textContent += " · " + t("de nieuwste {n}, zoek of filter om verder te kijken", { n: data.limit });
+  const titles = state.groups.length;
+  $("#list-count").textContent = state.group && state.loaded !== titles
+    ? t("{titles} titels ({n} spots)", { titles: fmtNum(titles), n: fmtNum(state.loaded) })
+    : t(state.loaded === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(state.loaded) });
+  if (state.next) $("#list-count").textContent += " · " + t("scroll naar beneden voor meer");
   if (data.desc) $("#list-count").textContent += " · " + descNote(data.desc);
+  renderFilterBar();
   renderRows();
+  renderMore();
 }
+
+// Verder laden: zodra de onderkant van de lijst in beeld komt de volgende bladzijde (ook met de knop)
+const moreSeen = new IntersectionObserver((entries) => {
+  if (entries.some((e) => e.isIntersecting) && state.view === "list") loadList(true).catch(toastError);
+}, { rootMargin: "0px 0px 400px 0px" });
+function renderMore() {
+  const box = $("#more"), btn = $("#btn-more");
+  box.classList.toggle("hidden", !state.next);
+  btn.disabled = moreBusy;
+  btn.textContent = moreBusy ? t("Laden…") : t("Meer laden");
+  moreSeen.unobserve(box);  // opnieuw kijken: staat hij na het tekenen nog steeds in beeld, dan meteen verder
+  if (state.next && !moreBusy) moreSeen.observe(box);
+}
+$("#btn-more").onclick = () => loadList(true).catch(toastError);
+
+// Sorteren: klik op een kolomkop. Eerste klik A-Z (grootte: grootste eerst), tweede klik andersom, derde klik
+// weer nieuwste eerst. Leeftijd: nieuwste eerst <-> oudste eerst.
+const SORT_CYCLE = { title: ["title", "title_desc"], genre: ["genre", "genre_desc"], poster: ["poster", "poster_desc"],
+  size: ["size", "size_asc"], age: ["new", "old"] };
+const SORT_UP = new Set(["title", "genre", "poster", "size_asc", "new"]);  // ▲ = kleinste/eerste waarde bovenaan
+function renderSortHeads() {
+  for (const th of $$("#list-head-row th[data-sort]")) {
+    const on = SORT_CYCLE[th.dataset.sort].includes(state.sort);
+    th.classList.toggle("sorted", on);
+    th.dataset.dir = on ? (SORT_UP.has(state.sort) ? "up" : "down") : "";
+    th.setAttribute("aria-sort", on ? (SORT_UP.has(state.sort) ? "ascending" : "descending") : "none");
+  }
+}
+$("#list-head-row").addEventListener("click", (e) => {
+  const th = e.target.closest("th[data-sort]");
+  if (!th) return;
+  const cyc = SORT_CYCLE[th.dataset.sort], i = cyc.indexOf(state.sort);
+  state.sort = i === -1 ? cyc[0] : i === 0 ? cyc[1] : "new";
+  renderSortHeads();
+  window.scrollTo({ top: 0 });
+  loadList().catch(toastError);
+});
 
 function rowHtml(s, idx, g, isVariant = false) {
   const sel = state.selected.has(s.messageid);
@@ -233,6 +324,8 @@ function renderRows() {
         ? t("Nog geen spots. Klik op <b>Vernieuwen</b> om ze op te halen.")
         : t('Nog geen spots. Vul eerst je Usenet-gegevens in bij <a href="#" data-open-settings>Instellingen</a> en klik daarna op <b>Vernieuwen</b>.'))
       : state.onlyNew ? esc(t("Geen nieuwe spots sinds je de vorige keer keek."))
+      : state.filter ? esc(t("Niets gevonden met dit filter."))
+        + (state.q ? ` <a href="#" data-search-all>${esc(t("Zoek in alles"))}</a>` : "")
       : (state.category && state.q
         ? esc(t("Niets gevonden in {cat}.", { cat: t(state.status?.labels[state.category] || state.category) }))
           + ` <a href="#" data-search-all>${esc(t("Zoek in alle categorieën"))}</a>`
@@ -1009,25 +1102,336 @@ const notInAll = (k) => k === "erotiek" && !!(state.status?.hide_erotiek || stat
 function renderCats() {
   const st = state.status;
   if (!st) return;
+  const nnHtml = (nn, cap = 0) => (nn ? `<b class="nn" title="${esc(t("{n} nieuw", { n: fmtNum(nn) }))}">+${fmtNum(nn)}${cap && nn >= cap ? "+" : ""}</b>` : "");
   const item = (key, label, n, nn = 0, view = "list") => `<a href="#" data-cat="${key}" data-view="${view}"
-      class="${state.view === view && (view !== "list" || state.category === key) ? "on" : ""} ${nn ? "has-new" : ""}">
-    <span class="lbl">${esc(label)}</span><span class="n">${nn ? `<b class="nn" title="${esc(t("{n} nieuw", { n: fmtNum(nn) }))}">+${fmtNum(nn)}</b>` : ""}${n === "" ? "" : fmtNum(n)}</span></a>`;
+      class="${state.view === view && !state.filter && (view !== "list" || state.category === key) ? "on" : ""} ${nn ? "has-new" : ""}">
+    <span class="lbl">${esc(label)}</span><span class="n">${nnHtml(nn)}${n === "" ? "" : fmtNum(n)}</span></a>`;
   const sum = (obj) => Object.entries(obj || {}).reduce((a, [k, n]) => a + (notInAll(k) ? 0 : n), 0);
   const nc = st.new_counts || {};
+  // Mijn filters: alleen het aantal nieuwe spots (een totaal per filter zou bij elke keer verversen te lang duren)
+  const fitem = (f) => `<a href="#" data-filter="${f.id}" class="f-item ${state.view === "list" && state.filter === f.id ? "on" : ""} ${f.new ? "has-new" : ""}">
+    <span class="lbl"><span class="f-ico">${esc(f.icon || "▸")}</span>${esc(f.name)}</span><span class="n">${nnHtml(f.new, 1000)}<span class="f-edit" data-edit-filter="${f.id}" title="${esc(t("Filter bewerken"))}">✎</span></span></a>`;
   $("#cats").innerHTML = item("", t("Alles"), sum(st.counts), sum(nc))
     + Object.entries(st.labels).filter(([k]) => !hiddenCat(k)).map(([k, l]) => item(k, t(l), st.counts[k], nc[k])).join("")
+    + `<div class="cats-head"><span>${esc(t("Mijn filters"))}</span><button type="button" class="icon-btn" data-new-filter title="${esc(t("Nieuw filter"))}">+</button></div>`
+    + (state.filters.length ? state.filters.map(fitem).join("")
+      : `<a href="#" class="f-empty muted" data-new-filter>${esc(t("Nog geen filters. Maak er een met +"))}</a>`)
     + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history")
     + item("", t("Mijn spots"), "", 0, "own");
 }
 $("#cats").addEventListener("click", (e) => {
+  if (e.target.closest("[data-new-filter]")) { e.preventDefault(); return openFilterDialog(0); }
+  const edit = e.target.closest("[data-edit-filter]");
+  if (edit) { e.preventDefault(); return openFilterDialog(+edit.dataset.editFilter); }
   const a = e.target.closest("a");
   if (!a) return;
   e.preventDefault();
+  if (a.dataset.filter) return openFilter(+a.dataset.filter);
+  leaveFilter();
   state.category = a.dataset.cat;
   state.selected.clear();
   setView(a.dataset.view);
   refreshCurrent();
   setMenu(false);
+});
+
+// ---------- Mijn filters ----------
+// Een filter openen zet periode, kwaliteit, NL-ondertitels en "verberg verstuurd" in de zijbalk op de waarden van
+// het filter (daar kun je ze even aanpassen). Wat er in de zijbalk stond, komt terug als je het filter weer verlaat.
+let sideSaved = null;
+const SIDE_KEYS = ["days", "minRes", "nlsub", "hideDl"];
+function syncSide() {
+  $$("#f-days button").forEach((b) => b.classList.toggle("on", +b.dataset.v === state.days));
+  $$("#f-res button").forEach((b) => b.classList.toggle("on", +b.dataset.v === state.minRes));
+  $("#f-nlsub").checked = state.nlsub;
+  $("#f-hidedl").checked = state.hideDl;
+  menuDot();
+}
+function openFilter(id) {
+  const f = state.filters.find((x) => x.id === id);
+  if (!f) return;
+  if (!state.filter) sideSaved = Object.fromEntries(SIDE_KEYS.map((k) => [k, state[k]]));
+  state.filter = id;
+  state.category = "";
+  Object.assign(state, { days: f.spec.days, minRes: f.spec.min_res, nlsub: f.spec.nlsub, hideDl: f.spec.hide_dl });
+  syncSide();
+  state.selected.clear();
+  state.open.clear();
+  setView("list");
+  loadList().catch(toastError);
+  setMenu(false);
+  ensureOptions().then(renderFilterBar).catch(() => {});
+}
+function leaveFilter() {
+  if (!state.filter) return;
+  state.filter = 0;
+  if (sideSaved) Object.assign(state, sideSaved);
+  sideSaved = null;
+  syncSide();
+  renderFilterBar();
+}
+
+// Wat het open filter doet, als kleine labels boven de lijst (periode enz. staan al in de zijbalk)
+const fmtGb = (n) => n.toLocaleString(L.locale, { maximumFractionDigits: 3 });
+function filterChips(spec) {
+  const chips = [];
+  const chip = (text, cls = "") => chips.push(`<span class="chip ${cls}">${esc(text)}</span>`);
+  const opt = filterOpts.data;
+  if (spec.category) chip(opt?.categories.find((c) => c.key === spec.category)?.label || catLabel(spec.category));
+  for (const [letter, sel] of Object.entries(spec.sub || {})) {
+    const field = opt?.sub[spec.category]?.find((x) => x.letter === letter);
+    const name = (v) => field?.options.find(([k]) => k === v)?.[1] ?? String(v);
+    for (const v of sel.in || []) chip(name(v), "in");
+    for (const v of sel.out || []) chip(t("niet {x}", { x: name(v) }), "out");
+  }
+  if (spec.q) chip(`"${spec.q}"` + (spec.desc ? " · " + t("ook in omschrijvingen") : ""));
+  if (spec.posters.length) chip(t("Afzender: {x}", { x: spec.posters.join(", ") }));
+  if (spec.spotters.length) chip(t("Spotter-ID: {x}", { x: spec.spotters.join(", ") }));
+  const lo = spec.size_min, hi = spec.size_max;
+  if (lo != null && hi != null) chip(t("{a} tot {b} GB", { a: fmtGb(lo), b: fmtGb(hi) }));
+  else if (lo != null) chip(t("vanaf {a} GB", { a: fmtGb(lo) }));
+  else if (hi != null) chip(t("tot {b} GB", { b: fmtGb(hi) }));
+  return chips.join("");
+}
+let barHtml = "";
+function renderFilterBar() {
+  const bar = $("#filter-bar"), f = curFilter();
+  bar.classList.toggle("hidden", !f);
+  const html = !f ? "" : filterChips(f.spec)
+    + (f.broken ? `<span class="chip out">${esc(t("Dit filter klopt niet meer, pas het aan"))}</span>` : "")
+    + `<button type="button" class="btn small" data-edit-filter="${f.id}">${esc(t("Filter bewerken"))}</button>`
+    + `<button type="button" class="btn small" data-leave-filter>${esc(t("Filter sluiten"))}</button>`;
+  if (html !== barHtml) bar.innerHTML = barHtml = html;  // niet bij elke status opnieuw (een klik zou verloren gaan)
+}
+$("#filter-bar").addEventListener("click", (e) => {
+  const edit = e.target.closest("[data-edit-filter]");
+  if (edit) return openFilterDialog(+edit.dataset.editFilter);
+  if (e.target.closest("[data-leave-filter]")) {
+    leaveFilter();
+    renderCats();
+    loadList().catch(toastError);
+  }
+});
+
+// Keuzes voor het venster (categorieën, subcategorieën, pictogrammen), vertaald: één keer per taal ophalen
+const filterOpts = { data: null, lang: "" };
+async function ensureOptions() {
+  if (!filterOpts.data || filterOpts.lang !== L.lang) {
+    filterOpts.data = await api("/api/filters/options");
+    filterOpts.lang = L.lang;
+  }
+  return filterOpts.data;
+}
+
+// Het venster: nieuw filter (id 0, eventueel met de huidige zoekopdracht als begin) of een filter bewerken
+const fd = { id: 0, icon: "", sub: {}, days: 0, res: 0, timer: 0, seq: 0, del: false };
+const fdForm = $("#fd-form");
+const EMPTY_SPEC = { category: "", sub: {}, q: "", desc: false, posters: [], spotters: [], days: 0, min_res: 0,
+  nlsub: false, hide_dl: false, size_min: null, size_max: null };
+async function openFilterDialog(id, preset = null) {
+  let opt;
+  try { opt = await ensureOptions(); } catch (err) { return toastError(err); }
+  const f = id ? state.filters.find((x) => x.id === id) : null;
+  if (id && !f) return toast(esc(t("Dit filter bestaat niet meer")), "err");
+  const spec = { ...EMPTY_SPEC, ...(f ? f.spec : preset || {}) };
+  Object.assign(fd, { id: f ? f.id : 0, icon: f ? f.icon : "", sub: structuredClone(spec.sub || {}),
+    days: spec.days, res: spec.min_res, del: false });
+  $("#fd-title").textContent = f ? t("Filter bewerken") : t("Nieuw filter");
+  const el = fdForm.elements;
+  el.name.value = f ? f.name : (preset?.name || "");
+  const sel = el.category;
+  sel.innerHTML = `<option value="">${esc(t("Alles"))}</option>` + opt.categories
+    .filter((c) => !hiddenCat(c.key) || c.key === spec.category)
+    .map((c) => `<option value="${esc(c.key)}">${esc(c.label)}</option>`).join("");
+  sel.value = spec.category;
+  el.q.value = spec.q;
+  el.desc.checked = spec.desc;
+  el.posters.value = spec.posters.join(", ");
+  el.spotters.value = spec.spotters.join(", ");
+  el.size_min.value = spec.size_min ?? "";
+  el.size_max.value = spec.size_max ?? "";
+  el.nlsub.checked = spec.nlsub;
+  el.hide_dl.checked = spec.hide_dl;
+  el.show_new.checked = f ? f.show_new : true;
+  $("#fd-desc-box").classList.toggle("hidden", !state.status?.desc_search && !spec.desc);
+  $("#fd-icons").innerHTML = opt.icons.map((ic) => `<button type="button" data-icon="${esc(ic)}" title="${esc(ic ? "" : t("Geen"))}">${ic ? esc(ic) : "∅"}</button>`).join("");
+  $("#fd-delete").classList.toggle("hidden", !f);
+  $("#fd-delete").textContent = t("Verwijderen");
+  $("#fd-move").classList.toggle("hidden", !f || state.filters.length < 2);
+  $("#fd-err").classList.add("hidden");
+  renderFdIcons();
+  renderFdSegs();
+  renderFdSub();
+  $("#filter-dlg").classList.remove("hidden");
+  el.name.focus();
+  fdPreview(0);
+}
+function renderFdIcons() {
+  for (const b of $$("#fd-icons button")) b.classList.toggle("on", b.dataset.icon === fd.icon);
+}
+function renderFdSegs() {
+  $$("#fd-days button").forEach((b) => b.classList.toggle("on", +b.dataset.v === fd.days));
+  $$("#fd-res button").forEach((b) => b.classList.toggle("on", +b.dataset.v === fd.res));
+}
+// Subcategorieën als knopjes: klikken wisselt tussen niets, "moet" (groen) en "juist niet" (rood)
+function renderFdSub() {
+  const cat = fdForm.elements.category.value;
+  const fields = filterOpts.data?.sub[cat] || [];
+  for (const k of Object.keys(fd.sub)) if (!fields.some((x) => x.letter === k)) delete fd.sub[k];
+  $("#fd-sub").innerHTML = fields.length
+    ? `<p class="hint">${esc(t("Klik één keer: moet erbij horen (groen). Twee keer: juist niet (rood). Drie keer: maakt niet uit. Binnen één rij is één groene keuze genoeg."))}</p>`
+      + fields.map((x) => `<div class="fd-lbl">${esc(x.label)}</div><div class="chips" data-letter="${esc(x.letter)}">`
+        + x.options.map(([v, label]) => {
+          const s = fd.sub[x.letter] || {};
+          const cls = (s.in || []).includes(v) ? "in" : (s.out || []).includes(v) ? "out" : "";
+          return `<button type="button" class="chip ${cls}" data-v="${v}">${esc(label)}</button>`;
+        }).join("") + "</div>").join("")
+    : `<p class="hint">${esc(t("Kies een categorie voor genres, formaat, bron, taal en ondertitels."))}</p>`;
+}
+$("#fd-sub").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-v]");
+  if (!b) return;
+  const letter = b.parentElement.dataset.letter, v = +b.dataset.v;
+  const s = fd.sub[letter] || (fd.sub[letter] = { in: [], out: [] });
+  if (s.in.includes(v)) { s.in = s.in.filter((x) => x !== v); s.out.push(v); b.className = "chip out"; }
+  else if (s.out.includes(v)) { s.out = s.out.filter((x) => x !== v); b.className = "chip"; }
+  else { s.in.push(v); b.className = "chip in"; }
+  if (!s.in.length && !s.out.length) delete fd.sub[letter];
+  fdPreview();
+});
+$("#fd-icons").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-icon]");
+  if (!b) return;
+  fd.icon = b.dataset.icon;
+  renderFdIcons();
+});
+for (const [id, key] of [["#fd-days", "days"], ["#fd-res", "res"]]) {
+  $(id).addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    fd[key] = +b.dataset.v;
+    renderFdSegs();
+    fdPreview();
+  });
+}
+fdForm.elements.category.addEventListener("change", () => { renderFdSub(); fdPreview(); });
+fdForm.addEventListener("input", (e) => { if (e.target.name !== "name") fdPreview(); });
+const gbValue = (v) => (v.trim() === "" ? null : Number(v.trim().replace(",", ".")));
+function fdSpec() {
+  const el = fdForm.elements;
+  const list = (v) => v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  return { category: el.category.value, sub: fd.sub, q: el.q.value.trim(), desc: el.desc.checked && !!el.q.value.trim(),
+    posters: list(el.posters.value), spotters: list(el.spotters.value), days: fd.days, min_res: fd.res,
+    nlsub: el.nlsub.checked, hide_dl: el.hide_dl.checked, size_min: gbValue(el.size_min.value), size_max: gbValue(el.size_max.value) };
+}
+// Grootte alvast hier nakijken (de server doet het ook): dan geen foutmelding van de server bij elke toets
+function sizeProblem(spec) {
+  const lo = spec.size_min, hi = spec.size_max;
+  if ([lo, hi].some((x) => x !== null && !(Number.isFinite(x) && x >= 0 && x <= 1000))) return t("Grootte: vul een getal in (GB)");
+  if (lo !== null && hi !== null && lo > hi) return t("Grootte: 'van' is groter dan 'tot'");
+  return "";
+}
+function fdError(text) {
+  const p = $("#fd-err");
+  p.textContent = text || "";
+  p.classList.toggle("hidden", !text);
+}
+// Voorbeeld onder in het venster: hoeveel spots dit filter nu geeft. Pas na even niet typen, en alleen het laatste telt.
+function fdPreview(wait = 400) {
+  clearTimeout(fd.timer);
+  const seq = ++fd.seq;
+  fd.timer = setTimeout(async () => {
+    const spec = fdSpec(), problem = sizeProblem(spec);
+    if (problem) {
+      $("#fd-preview").textContent = "";
+      return fdError(problem);
+    }
+    $("#fd-preview").textContent = t("tellen…");
+    try {
+      const r = await api("/api/filters/preview?" + new URLSearchParams({ spec: JSON.stringify(spec) }));
+      if (seq !== fd.seq) return;
+      fdError("");
+      const n = r.more ? t("meer dan {n} spots", { n: fmtNum(r.spots) }) : t(r.spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(r.spots) });
+      $("#fd-preview").textContent = t("Dit filter geeft nu {n}, waarvan {m} nieuw.", { n, m: fmtNum(r.new) });
+    } catch (err) {
+      if (seq !== fd.seq) return;
+      $("#fd-preview").textContent = "";
+      fdError(err.message);
+    }
+  }, wait);
+}
+fdForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const spec = fdSpec(), problem = sizeProblem(spec);
+  if (problem) return fdError(problem);
+  const body = { name: fdForm.elements.name.value, icon: fd.icon, show_new: fdForm.elements.show_new.checked, spec };
+  const btn = $("#fd-save");
+  btn.disabled = true;
+  try {
+    const r = await api(fd.id ? `/api/filters/${fd.id}` : "/api/filters", { method: fd.id ? "PUT" : "POST", body });
+    clearTimeout(fd.timer);
+    fd.seq++;
+    state.filters = r.filters;
+    $("#filter-dlg").classList.add("hidden");
+    if (fd.id && state.filter === fd.id) {  // het open filter is aangepast: zijbalk en lijst opnieuw
+      state.filter = 0;
+      const saved = sideSaved;
+      openFilter(r.id);
+      sideSaved = saved;
+    } else openFilter(r.id);
+    toast(esc(t("Filter opgeslagen")), "ok");
+  } catch (err) { fdError(err.message); } finally { btn.disabled = false; }
+});
+$("#fd-delete").onclick = async () => {
+  const b = $("#fd-delete");
+  if (!fd.del) {  // eerst bevestigen (nog een keer klikken)
+    fd.del = true;
+    b.textContent = t("Zeker weten? Klik nog een keer");
+    return;
+  }
+  try {
+    const r = await api(`/api/filters/${fd.id}`, { method: "DELETE" });
+    state.filters = r.filters;
+    $("#filter-dlg").classList.add("hidden");
+    if (state.filter === fd.id) { leaveFilter(); loadList().catch(toastError); }
+    renderCats();
+    toast(esc(t("Filter verwijderd")), "ok");
+  } catch (err) { fdError(err.message); }
+};
+for (const [id, step] of [["#fd-up", -1], ["#fd-down", 1]]) {
+  $(id).onclick = async () => {
+    try {
+      const r = await api(`/api/filters/${fd.id}/move`, { method: "POST", body: { step } });
+      state.filters = r.filters;
+      renderCats();
+    } catch (err) { fdError(err.message); }
+  };
+}
+// "Bewaar als filter…": de huidige categorie, zoekwoorden en zijbalk als begin van een nieuw filter
+$("#btn-save-filter").onclick = () => {
+  const base = curFilter()?.spec || EMPTY_SPEC;
+  const words = [base.q, state.q].filter(Boolean).join(" ");
+  setMenu(false);
+  openFilterDialog(0, { ...base, category: state.filter ? base.category : state.category, q: words,
+    desc: base.desc || (descOn() && !!state.q), days: state.days, min_res: state.minRes, nlsub: state.nlsub,
+    hide_dl: state.hideDl, name: state.q || "" });
+};
+// Instellingen > Mijn filters > Filters importeren
+$("#filters-import").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const res = $("#filters-res");
+  res.textContent = "";
+  try {
+    if (file.size > 1 << 20) throw new Error(t("Dit is geen filterbestand van Spotvervanger"));
+    let doc;
+    try { doc = JSON.parse(await file.text()); } catch { throw new Error(t("Dit is geen filterbestand van Spotvervanger")); }
+    const r = await api("/api/filters/import", { method: "POST", body: doc });
+    state.filters = r.filters;
+    renderCats();
+    res.textContent = t(r.added === 1 ? "{n} filter toegevoegd" : "{n} filters toegevoegd", { n: fmtNum(r.added) });
+  } catch (err) { res.textContent = err.message; }
 });
 
 for (const [id, key] of [["#f-days", "days"], ["#f-res", "minRes"]]) {
@@ -1047,7 +1451,7 @@ function setMenu(open) {
   $("#btn-menu").setAttribute("aria-expanded", String(!!open && narrow.matches));
 }
 function menuDot() {
-  const on = state.days || state.minRes || state.nlsub || state.hideDl || !state.group || state.onlyNew;
+  const on = state.days || state.minRes || state.nlsub || state.hideDl || !state.group || state.onlyNew || state.filter;
   $("#menu-dot").classList.toggle("hidden", !on);
 }
 $("#btn-menu").onclick = () => setMenu(!document.body.classList.contains("menu-open"));
@@ -1079,6 +1483,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     // Het bovenste venster eerst: Overzetten ligt boven Instellingen
     if (!$("#transfer").classList.contains("hidden")) return closeTransfer();
+    if (!$("#filter-dlg").classList.contains("hidden")) return $("#filter-dlg").classList.add("hidden");
     for (const id of ["#drawer", "#settings", "#update", "#post-spot"]) $(id).classList.add("hidden");
     closeNotice();
     setMenu(false);
@@ -1090,7 +1495,7 @@ document.addEventListener("click", (e) => {
   if (e.target.matches("[data-open-settings]")) { e.preventDefault(); setMenu(false); openSettings(); }
   if (e.target.matches("[data-open-update]")) { e.preventDefault(); setMenu(false); openUpdate(); }
   if (e.target.matches("[data-xfer]")) { e.preventDefault(); openTransfer(e.target.dataset.xfer); }
-  if (e.target.matches("[data-search-all]")) { e.preventDefault(); state.category = ""; renderCats(); loadList().catch(toastError); }
+  if (e.target.matches("[data-search-all]")) { e.preventDefault(); leaveFilter(); state.category = ""; renderCats(); loadList().catch(toastError); }
 });
 
 // ---------- Status, sync en wachtrij ----------
@@ -1102,6 +1507,11 @@ let addedSeen = null;    // aantal opgehaalde spots bij de vorige status tijdens
 async function loadStatus(pending, background = false) {
   const st = await (pending || api("/api/status", { background }));
   state.status = st;
+  state.filters = st.filters || [];
+  if (state.filter && !curFilter()) {  // het open filter is net verwijderd (bijv. in een ander tabblad)
+    leaveFilter();
+    if (state.view === "list") loadList().catch(() => {});
+  } else if (state.filter) renderFilterBar();
   if (st.new_after !== state.newAfter) {  // bijv. programma opnieuw gestart terwijl dit tabblad openstond
     const first = state.newAfter === Infinity;
     state.newAfter = st.new_after;
@@ -2041,6 +2451,7 @@ function focusSearch() {
   if (document.activeElement === document.body && state.view === "list") $("#q").focus({ preventScroll: true });
 }
 (async function init() {
+  renderSortHeads();
   focusSearch();  // in het Nederlands staat de pagina er al (de server laat i18n-wait dan weg)
   const status = api("/api/status");  // taal, status en lijst tegelijk ophalen
   status.catch(() => {});  // een fout komt via loadStatus
