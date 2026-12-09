@@ -31,6 +31,36 @@ from .spotnet import (SpotHeader, CATEGORIES, categorize, Withdrawal, key_finger
 SCHEMA_VERSION = 5
 log = logging.getLogger("spotapp")
 ID_BITS = 20
+
+# Volgorde van de lijst (sinds 9.3b6: op een kolomkop klikken). Altijd met id als tweede sleutel, zodat verder
+# laden (offset) niets overslaat of dubbel geeft. Titel = de naam die de lijst toont (film/serie), anders de titel.
+_TITLE = "COALESCE(NULLIF(s.name, ''), s.title) COLLATE NOCASE"
+SORT_SQL = {
+    "new": "s.id DESC", "old": "s.id ASC",
+    "title": f"{_TITLE} ASC, s.id DESC", "title_desc": f"{_TITLE} DESC, s.id DESC",
+    "genre": "s.genre = '', s.genre COLLATE NOCASE ASC, s.id DESC",
+    "genre_desc": "s.genre = '', s.genre COLLATE NOCASE DESC, s.id DESC",
+    "poster": "s.poster COLLATE NOCASE ASC, s.id DESC", "poster_desc": "s.poster COLLATE NOCASE DESC, s.id DESC",
+    "size": "s.size DESC, s.id DESC", "size_asc": "s.size ASC, s.id DESC",
+}
+
+
+def sort_rows(rows: list[dict], sort: str) -> list[dict]:
+    """Zelfde volgorde als SORT_SQL, voor rijen uit twee bronnen (zoeken met omschrijvingen erbij)."""
+    rows = sorted(rows, key=lambda d: d["id"], reverse=sort != "old")
+    title = lambda d: (d.get("name") or d.get("title") or "").lower()  # noqa: E731
+    keys = {"title": (title, False), "title_desc": (title, True),
+            "genre": (lambda d: (d.get("genre") or "").lower(), False),
+            "genre_desc": (lambda d: (d.get("genre") or "").lower(), True),
+            "poster": (lambda d: (d.get("poster") or "").lower(), False),
+            "poster_desc": (lambda d: (d.get("poster") or "").lower(), True),
+            "size": (lambda d: d.get("size") or 0, True), "size_asc": (lambda d: d.get("size") or 0, False)}
+    if sort in keys:
+        fn, rev = keys[sort]
+        rows.sort(key=fn, reverse=rev)
+        if sort.startswith("genre"):
+            rows.sort(key=lambda d: not d.get("genre"))  # zonder genre achteraan
+    return rows
 ID_MASK = (1 << ID_BITS) - 1
 POSTED_ARTNUM = 1 << 62  # eigen reactie die we nog niet op de server zagen (staat dan onderaan)
 # Redenen om een spot te verbergen (bits in spots.hidden)
@@ -215,6 +245,17 @@ END;
 CREATE TRIGGER IF NOT EXISTS spots_key_ad AFTER DELETE ON spots WHEN old.key_id IS NOT NULL BEGIN
   UPDATE spot_keys SET n = n - 1 WHERE id = old.key_id;
 END;
+-- Sinds 9.3b6: Mijn filters (zie filters.py). spec = JSON, altijd nagekeken voordat hij hier komt.
+CREATE TABLE IF NOT EXISTS filters (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    icon        TEXT NOT NULL DEFAULT '',
+    pos         INTEGER NOT NULL DEFAULT 0,   -- volgorde in de zijbalk
+    spec        TEXT NOT NULL DEFAULT '{}',
+    show_new    INTEGER NOT NULL DEFAULT 1,   -- aantal nieuwe spots (+) in de zijbalk tonen
+    created     INTEGER NOT NULL DEFAULT 0,
+    updated     INTEGER NOT NULL DEFAULT 0
+);
 """
 
 FTS_SCHEMA = """
@@ -1000,12 +1041,24 @@ class DB:
     def query_spots(self, category: str | None = None, q: str = "", since: int = 0,
                     min_res: int = 0, nlsub: bool = False, hide_downloaded: bool = False,
                     exclude_categories: list[str] | None = None,
-                    limit: int = 1000, new_after: int = 0, desc=None) -> list[dict]:
+                    limit: int = 1000, new_after: int = 0, desc=None, extra: tuple[list, list] | None = None,
+                    sort: str = "new", before: int = 0, offset: int = 0) -> list[dict]:
         """Spots voor de lijst, nieuwste eerst. Met `desc` (zie descindex.DescIndexer: het vinkje "Ook zoeken in
         omschrijvingen") komen er spots uit de aparte zoekdatabase bij; die krijgen via_desc = True. Zonder
-        `desc` is dit precies het gewone zoeken."""
+        `desc` is dit precies het gewone zoeken.
+        Sinds 9.3b6: `extra` = voorwaarden van een eigen filter (filters.spec_where); `sort` = volgorde (zie
+        SORT_SQL; standaard nieuwste eerst); verder laden met `before` (id van de laatste spot, bij nieuwste eerst)
+        of `offset` (bij een andere volgorde)."""
         where: list[str] = ["s.hidden = 0"]  # geblokkeerde en (desgewenst) nieuwe afzenders niet
         args: list = []
+        if extra:
+            where += extra[0]
+            args += extra[1]
+        if sort not in SORT_SQL:
+            sort = "new"
+        if before and sort == "new":
+            where.append("s.id < ?")
+            args.append(int(before))
         min_id = (int(since) << ID_BITS) if since else 0
         if new_after:
             floor = self.new_id_floor(new_after)
@@ -1034,23 +1087,36 @@ class DB:
         cols = ("s.*, d.sent_at AS downloaded_at, "
                 "(SELECT COUNT(*) FROM comments c WHERE c.spot_id = s.id) AS ncomments")
         filters = (list(where), list(args))  # zonder de zoekwoorden: ook voor de omschrijvingen
-        rows = self._query_main(q, cols, where, args, min_id, limit)
+        if sort != "new" and desc is not None and q.strip():
+            # Andere volgorde met omschrijvingen erbij: beide delen tot en met deze bladzijde ophalen, samen sorteren
+            upto = min(offset + limit, 10_000)
+            rows = self._query_main(q, cols, where, args, min_id, upto, sort)
+            rows = self._with_desc(rows, desc, q, cols, *filters, min_id, upto, sort)
+            return rows[offset:offset + limit]
+        rows = self._query_main(q, cols, where, args, min_id, limit, sort, offset, before)
         if desc is not None and q.strip():
-            rows = self._with_desc(rows, desc, q, cols, *filters, min_id, limit)
+            rows = self._with_desc(rows, desc, q, cols, *filters, min_id, limit, before=before)
         return rows
 
-    def _query_main(self, q: str, cols: str, where: list[str], args: list, min_id: int, limit: int) -> list[dict]:
+    def _query_main(self, q: str, cols: str, where: list[str], args: list, min_id: int, limit: int,
+                    sort: str = "new", offset: int = 0, before: int = 0) -> list[dict]:
         """Het gewone zoeken: in titel, afzender en tag (of zonder zoekwoorden: de nieuwste spots)."""
+        order = SORT_SQL.get(sort, SORT_SQL["new"])
+        page = f" LIMIT ? OFFSET {int(offset)}" if offset else " LIMIT ?"
         exact = self.fts_match(q, prefix=False) if q.strip() else None
         if exact:
             # Zoekindex van nieuw naar oud doorlopen en stoppen zodra er genoeg zijn. Eerst op hele
-            # woorden (dat kan de index het snelst); levert dat te weinig op, dan ook woorddelen.
+            # woorden (dat kan de index het snelst); levert dat te weinig op, dan ook woorddelen. Bij een
+            # andere volgorde moeten alle treffers toch gesorteerd worden: dan meteen met woorddelen.
+            upper = f" AND f.rowid < {int(before)}" if before else ""
             sql = (f"SELECT {cols} FROM spots_fts f CROSS JOIN spots s ON s.id = f.rowid "
                    f"LEFT JOIN downloads d ON d.messageid = s.messageid "
-                   f"WHERE f.spots_fts MATCH ? AND f.rowid >= ? {''.join(' AND ' + w for w in where)} "
-                   f"ORDER BY f.rowid DESC LIMIT ?")
+                   f"WHERE f.spots_fts MATCH ? AND f.rowid >= ?{upper} {''.join(' AND ' + w for w in where)} "
+                   f"ORDER BY {'f.rowid DESC' if sort == 'new' else order}{page}")
             try:
-                rows = self.conn().execute(sql, [exact, min_id] + args + [limit]).fetchall()
+                rows = []
+                if sort == "new":
+                    rows = self.conn().execute(sql, [exact, min_id] + args + [limit]).fetchall()
                 if len(rows) < limit:
                     rows = self.conn().execute(sql, [self.fts_match(q, prefix=True), min_id] + args + [limit]).fetchall()
                 return [row_to_dict(r) for r in rows]
@@ -1061,11 +1127,11 @@ class DB:
             where = where + ls
             args = args + la
         sql = (f"SELECT {cols} FROM spots s LEFT JOIN downloads d ON d.messageid = s.messageid "
-               f"{'WHERE ' + ' AND '.join(where) if where else ''} ORDER BY s.id DESC LIMIT ?")
+               f"{'WHERE ' + ' AND '.join(where) if where else ''} ORDER BY {order}{page}")
         return [row_to_dict(r) for r in self.conn().execute(sql, args + [limit])]
 
     def _with_desc(self, rows: list[dict], desc, q: str, cols: str, where: list[str], args: list,
-                   min_id: int, limit: int) -> list[dict]:
+                   min_id: int, limit: int, sort: str = "new", before: int = 0) -> list[dict]:
         """Voegt spots toe waarvan de omschrijving (met titel, afzender en tag) alle zoekwoorden bevat. Met
         dezelfde filters, nieuwste eerst; samen hooguit `limit`. Gaat er iets mis (geen zoekdatabase, kapot,
         te traag), dan blijft het gewone resultaat staan en zegt desc.error wat er was."""
@@ -1073,10 +1139,11 @@ class DB:
         expr = desc.match(q)
         if not expr:
             return rows
+        upper = f" AND f.rowid < {int(before)}" if before else ""
         sql = (f"SELECT {cols} FROM {desc.SCHEMA}.desc_fts f CROSS JOIN spots s ON s.id = f.rowid "
                f"LEFT JOIN downloads d ON d.messageid = s.messageid "
-               f"WHERE f.desc_fts MATCH ? AND f.rowid >= ? {''.join(' AND ' + w for w in where)} "
-               f"ORDER BY f.rowid DESC LIMIT ?")
+               f"WHERE f.desc_fts MATCH ? AND f.rowid >= ?{upper} {''.join(' AND ' + w for w in where)} "
+               f"ORDER BY {'f.rowid DESC' if sort == 'new' else SORT_SQL[sort]} LIMIT ?")
         try:
             found = desc.run(sql, [expr, min_id] + args + [limit])
         except sqlite3.Error as e:
@@ -1095,7 +1162,7 @@ class DB:
                 extra.append(d)
         if not extra:
             return rows
-        return sorted(rows + extra, key=lambda d: d["id"], reverse=True)[:limit]
+        return sort_rows(rows + extra, sort)[:limit]
 
     # --- nieuw sinds de vorige keer ---
     # 'Nieuw' gaat op volgorde van binnenkomst (artikelnummer), niet op de datum in de spot:
@@ -1137,6 +1204,61 @@ class DB:
             "SELECT DISTINCT namekey FROM spots WHERE id >= ? AND artnum > ? AND kind = 'serie' AND namekey != '' "
             "AND hidden = 0",
             (floor, int(after)))}
+
+    # --- Mijn filters (sinds 9.3b6, zie filters.py) ---
+    def list_filters(self) -> list[dict]:
+        out = []
+        for r in self.conn().execute("SELECT id, name, icon, pos, spec, show_new FROM filters ORDER BY pos, id"):
+            d = dict(r)
+            try:
+                d["spec"] = json.loads(d["spec"])
+            except ValueError:
+                d["spec"] = {}
+            d["show_new"] = bool(d["show_new"])
+            out.append(d)
+        return out
+
+    def get_filter(self, fid: int) -> dict | None:
+        return next((f for f in self.list_filters() if f["id"] == fid), None)
+
+    def add_filter(self, f: dict, commit: bool = True) -> int:
+        """f = filters.clean_filter(...). Achteraan in de zijbalk. commit=False: binnen een lopende transactie."""
+        c = self.conn()
+        now = int(time.time())
+        pos = (c.execute("SELECT MAX(pos) FROM filters").fetchone()[0] or 0) + 1
+        cur = c.execute("INSERT INTO filters(name, icon, pos, spec, show_new, created, updated) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (f["name"], f["icon"], pos, json.dumps(f["spec"], ensure_ascii=False),
+                         int(f["show_new"]), now, now))
+        if commit:
+            c.commit()
+        return cur.lastrowid
+
+    def update_filter(self, fid: int, f: dict) -> bool:
+        c = self.conn()
+        with c:
+            n = c.execute("UPDATE filters SET name = ?, icon = ?, spec = ?, show_new = ?, updated = ? WHERE id = ?",
+                          (f["name"], f["icon"], json.dumps(f["spec"], ensure_ascii=False), int(f["show_new"]),
+                           int(time.time()), int(fid))).rowcount
+        return n > 0
+
+    def delete_filter(self, fid: int) -> bool:
+        c = self.conn()
+        with c:
+            return c.execute("DELETE FROM filters WHERE id = ?", (int(fid),)).rowcount > 0
+
+    def move_filter(self, fid: int, step: int) -> bool:
+        """Een plek omhoog (step -1) of omlaag (+1) in de zijbalk."""
+        c = self.conn()
+        with c:
+            ids = [r[0] for r in c.execute("SELECT id FROM filters ORDER BY pos, id")]
+            if int(fid) not in ids:
+                return False
+            i = ids.index(int(fid))
+            j = max(0, min(len(ids) - 1, i + (1 if step > 0 else -1)))
+            ids[i], ids[j] = ids[j], ids[i]
+            c.executemany("UPDATE filters SET pos = ? WHERE id = ?", [(p + 1, x) for p, x in enumerate(ids)])
+        return True
 
     # --- reacties ---
     def comments_for(self, spot_id: int) -> list[dict]:

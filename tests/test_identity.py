@@ -230,9 +230,21 @@ def test_backfill_off_paused_and_new_spots_first(tmp_path, monkeypatch):
     original = svc._forward
     calls = []
     monkeypatch.setattr(svc, "_forward", lambda *a: calls.append(svc.status.phase) or original(*a))
+    phases = []
+    original_update = svc.status.update
+
+    def update(*a, **k):
+        if "phase" in k:
+            phases.append(k["phase"])
+        return original_update(*a, **k)
+    monkeypatch.setattr(svc.status, "update", update)
     svc.sync()
     assert todo() == 0 and db.get_spot(hashcash_mid("in"))["sig"] == SIG_VALID
-    assert "backfill" in calls and not db.runtime_get(SYNC_NOW)
+    # Tijdens dat tussendoor ophalen staat de fase op "fetch" (knop Bezig), daarna weer op aanvullen
+    assert "fetch" in calls and not db.runtime_get(SYNC_NOW)
+    assert phases[phases.index("fetch") + 1] == "backfill" and phases[-1] == ""
+    d = svc.status.to_dict()
+    assert d["forwards"] == 1 and d["added"] >= 1 and d["phase"] == ""
 
 
 def test_api_identity_status_and_pause(tmp_path, monkeypatch):

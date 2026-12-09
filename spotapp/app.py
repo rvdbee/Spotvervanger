@@ -27,8 +27,9 @@ from pydantic import BaseModel, Field
 from . import auth as authmod
 from . import i18n, spotnet, winshortcut
 from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
-from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS
+from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, sort_rows
 from .descindex import DescIndexer, norm_connections, norm_days
+from . import filters as myfilters
 from .i18n import N_, tr, tr_msg
 from .nntp import NNTPError
 from .releases import quality_label
@@ -285,6 +286,17 @@ class PosterReq(BaseModel):
     name: str
 
 
+class FilterReq(BaseModel):
+    name: str = ""
+    icon: str = ""
+    show_new: bool = True
+    spec: dict = {}
+
+
+class MoveReq(BaseModel):
+    step: int = 1
+
+
 class KeyReq(BaseModel):
     fingerprint: str
     name: str = ""
@@ -356,6 +368,15 @@ class AuthSettingsReq(BaseModel):
     confirm: bool = False                          # "Ik begrijp het risico" (netwerk zonder wachtwoord)
     idle_min: int | None = None
     https: bool | None = None
+
+
+def sorted_groups(groups: list[dict], sort: str) -> list[dict]:
+    """Samengevoegde versies bij een andere volgorde dan nieuwste eerst: op de versie die de lijst toont (de beste),
+    niet op de versie die toevallig het eerst kwam. Anders staat bij 'grootste eerst' 17 GB boven 46 GB."""
+    if sort == "new" or len(groups) < 2:
+        return groups
+    pos = {b["messageid"]: i for i, b in enumerate(sort_rows([g["variants"][0] for g in groups], sort))}
+    return sorted(groups, key=lambda g: pos[g["variants"][0]["messageid"]])
 
 
 def post_kinds() -> list[dict]:
@@ -500,6 +521,54 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
 
     def new_counts() -> dict:
         return cached("counts", db.new_counts)
+
+    # --- Mijn filters (sinds 9.3b6, zie filters.py) ---
+    def filter_error(e: myfilters.FilterError) -> HTTPException:
+        return HTTPException(400, tr(str(e), **{k: (i18n.num(v) if isinstance(v, int) else v)
+                                                for k, v in e.values.items()}))
+
+    def filter_rows() -> list[dict]:
+        """De filters, met hun spec nagekeken (een kapotte spec wordt een leeg filter, de naam blijft)."""
+        out = []
+        for f in db.list_filters():
+            try:
+                f["spec"] = myfilters.clean_spec(f["spec"])
+            except myfilters.FilterError:
+                f["spec"], f["broken"] = dict(myfilters.EMPTY_SPEC), True
+            out.append(f)
+        return out
+
+    def run_spec(spec: dict, q: str = "", *, days: int | None = None, min_res: int | None = None,
+                 nlsub: bool | None = None, hide_dl: bool | None = None, use_desc: bool = False,
+                 limit: int = 1000, new_after: int = 0, sort: str = "new", before: int = 0,
+                 offset: int = 0) -> list[dict]:
+        """De lijst voor een filter, eventueel met extra zoekwoorden uit de zoekbalk. Periode, kwaliteit enz.
+        komen uit de zijbalk (de interface zet die bij het openen op de waarden van het filter); zonder die
+        waarden (tellers, voorbeeld) gelden die van het filter zelf."""
+        cat = spec["category"] or None
+        words = " ".join(x for x in (spec["q"], q.strip()) if x)
+        return db.query_spots(
+            cat, words, since_from_days(spec["days"] if days is None else days),
+            spec["min_res"] if min_res is None else min_res, spec["nlsub"] if nlsub is None else nlsub,
+            spec["hide_dl"] if hide_dl is None else hide_dl, excluded_cats(cat), limit, new_after=new_after,
+            desc=desc if use_desc and words and desc.enabled() else None, extra=myfilters.spec_where(spec),
+            sort=sort, before=before, offset=offset)
+
+    def filter_list() -> list[dict]:
+        """Voor de zijbalk: de filters met het aantal nieuwe spots (tot er spots bijkomen of een filter
+        verandert onthouden; alleen nieuwe spots tellen is snel, een totaal per filter niet)."""
+        def build(baseline: int) -> list[dict]:
+            out = []
+            for f in filter_rows():
+                n = 0
+                if f["show_new"] and not f.get("broken"):
+                    try:
+                        n = len(run_spec(f["spec"], limit=1000, new_after=baseline))
+                    except sqlite3.OperationalError as e:
+                        log.warning("Nieuwe spots tellen voor filter %s lukte niet: %s", f["id"], e)
+                out.append({**f, "new": n})
+            return out
+        return cached("filters", build)
 
     def remember_seen(newest: int):
         if newest and newest != seen["stored"]:
@@ -678,29 +747,133 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "update": upd.brief(),
             "login": bool(request.state.sid),  # knop Uitloggen
             "imported": xfer.last_result(),   # na een herstart: de database is geïmporteerd (of niet)
+            "filters": filter_list(),         # Mijn filters (zijbalk), met het aantal nieuwe spots
         }
 
     @app.get("/api/spots")
     def spots(category: str | None = None, q: str = "", days: int = 0, min_res: int = 0,
               nlsub: bool = False, hide_dl: bool = False, group: bool = True, limit: int = 1000,
-              only_new: bool = False, desc_q: bool = False):
+              only_new: bool = False, desc_q: bool = False, filter: int = 0, spec: str = "",
+              sort: str = "new", before: int = 0, offset: int = 0):
         prefs = svc.prefs()
-        use_desc = desc_q and bool(q.strip()) and desc.enabled()  # vinkje "Ook zoeken in omschrijvingen"
-        rows = db.query_spots(category or None, q, since_from_days(days), min_res, nlsub, hide_dl,
-                              excluded_cats(category), min(max(limit, 1), 5000),
-                              new_after=seen["baseline"] if only_new else 0, desc=desc if use_desc else None)
+        limit = min(max(limit, 1), 5000)
+        if sort not in myfilters.SORTS:
+            sort = "new"
+        # Verder laden: bij nieuwste eerst vanaf de laatste spot (before), anders met offset
+        before, offset = (max(0, before), 0) if sort == "new" else (0, min(max(0, offset), 100_000))
+        new_after = seen["baseline"] if only_new else 0
+        fspec = None
+        if filter or spec:
+            if filter:
+                f = db.get_filter(filter)
+                if not f:
+                    raise HTTPException(404, tr("Dit filter bestaat niet meer"))
+                raw = f["spec"]
+            else:
+                raw = spec
+            try:
+                fspec = myfilters.clean_spec(raw)
+            except myfilters.FilterError as e:
+                raise filter_error(e) from None
+        if fspec is not None:
+            use_desc = (desc_q or fspec["desc"]) and desc.enabled()
+            rows = run_spec(fspec, q, days=days, min_res=min_res, nlsub=nlsub, hide_dl=hide_dl, use_desc=use_desc,
+                            limit=limit, new_after=new_after, sort=sort, before=before, offset=offset)
+            use_desc = use_desc and bool(" ".join((fspec["q"], q)).strip())
+        else:
+            use_desc = desc_q and bool(q.strip()) and desc.enabled()  # vinkje "Ook zoeken in omschrijvingen"
+            rows = db.query_spots(category or None, q, since_from_days(days), min_res, nlsub, hide_dl,
+                                  excluded_cats(category), limit, new_after=new_after,
+                                  desc=desc if use_desc else None, sort=sort, before=before, offset=offset)
         if not group:
             groups = [{"key": r["messageid"], "variants": [slim(r)], "count": 1,
                        "downloaded": bool(r.get("downloaded_at"))} for r in rows]
         else:
             groups = [{"key": g["key"], "variants": [slim(v) for v in g["variants"]], "count": g["count"],
-                       "downloaded": g["downloaded"]} for g in group_variants(rows, prefs)]
+                       "downloaded": g["downloaded"]} for g in sorted_groups(group_variants(rows, prefs), sort)]
         out = {"groups": groups, "total": len(rows), "limit": limit, "new_after": seen["baseline"]}
+        if len(rows) >= limit:  # er is (waarschijnlijk) meer: zo vraagt de interface de volgende bladzijde
+            out["next"] = {"before": rows[-1]["id"]} if sort == "new" else {"offset": offset + len(rows)}
         if use_desc:
             st = desc.status()
             out["desc"] = {"complete": st["complete"], "pct": st["pct"], "error": desc.error,
                            "state": st["state"]}
         return fast_json(out)
+
+    @app.get("/api/filters/options")
+    def filter_options():
+        return myfilters.options()
+
+    @app.get("/api/filters/preview")
+    def filter_preview(spec: str = ""):
+        """Voor het venster: hoeveel spots het filter nu geeft (tot 1.000) en hoeveel daarvan nieuw zijn."""
+        try:
+            fs = myfilters.clean_spec(spec or "{}")
+        except myfilters.FilterError as e:
+            raise filter_error(e) from None
+        rows = run_spec(fs, limit=1000)
+        fresh = run_spec(fs, limit=1000, new_after=seen["baseline"])
+        return {"spots": len(rows), "more": len(rows) >= 1000, "new": len(fresh)}
+
+    def saved_filter(req: FilterReq) -> dict:
+        try:
+            return myfilters.clean_filter(req.model_dump())
+        except myfilters.FilterError as e:
+            raise filter_error(e) from None
+
+    def filters_changed() -> dict:
+        cache.pop("filters", None)
+        return {"filters": filter_list()}
+
+    @app.post("/api/filters")
+    def filter_add(req: FilterReq):
+        f = saved_filter(req)
+        if len(db.list_filters()) >= myfilters.MAX_FILTERS:
+            raise HTTPException(400, tr("Hooguit {n} filters", n=i18n.num(myfilters.MAX_FILTERS)))
+        fid = db.add_filter(f)
+        return {"id": fid, **filters_changed()}
+
+    @app.put("/api/filters/{fid}")
+    def filter_update(fid: int, req: FilterReq):
+        if not db.update_filter(fid, saved_filter(req)):
+            raise HTTPException(404, tr("Dit filter bestaat niet meer"))
+        return {"id": fid, **filters_changed()}
+
+    @app.delete("/api/filters/{fid}")
+    def filter_delete(fid: int):
+        if not db.delete_filter(fid):
+            raise HTTPException(404, tr("Dit filter bestaat niet meer"))
+        return filters_changed()
+
+    @app.post("/api/filters/{fid}/move")
+    def filter_move(fid: int, req: MoveReq):
+        if not db.move_filter(fid, req.step):
+            raise HTTPException(404, tr("Dit filter bestaat niet meer"))
+        return filters_changed()
+
+    @app.get("/api/filters/export")
+    def filter_export():
+        doc = myfilters.export_doc(filter_rows(), upd.brief().get("version", ""))
+        return Response(json.dumps(doc, ensure_ascii=False, indent=1), media_type="application/json",
+                        headers={"Content-Disposition": 'attachment; filename="spotvervanger-filters.json"',
+                                 "Cache-Control": "no-store"})
+
+    @app.post("/api/filters/import")
+    async def filter_import(request: Request):
+        body = await request.body()
+        if len(body) > 1 << 20:
+            raise HTTPException(400, tr("Dit is geen filterbestand van Spotvervanger"))
+        try:
+            items = myfilters.import_doc(json.loads(body))
+        except ValueError as e:  # ook FilterError
+            if isinstance(e, myfilters.FilterError):
+                raise filter_error(e) from None
+            raise HTTPException(400, tr("Dit is geen filterbestand van Spotvervanger")) from None
+        if len(db.list_filters()) + len(items) > myfilters.MAX_FILTERS:
+            raise HTTPException(400, tr("Hooguit {n} filters", n=i18n.num(myfilters.MAX_FILTERS)))
+        for f in items:
+            db.add_filter(f)
+        return {"added": len(items), **filters_changed()}
 
     @app.get("/api/series")
     def series_list(q: str = "", days: int = 0):

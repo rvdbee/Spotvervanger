@@ -40,7 +40,7 @@
     <div class="side-section">
       <h4>Periode</h4>
       <div class="seg" id="f-days">
-        <button data-v="1">1 dag</button><button data-v="3">3 dagen</button><button data-v="7">week</button><button data-v="0" class="on">alles</button>
+        <button data-v="1">1 dag</button><button data-v="3">3 dagen</button><button data-v="7">week</button><button data-v="30">maand</button><button data-v="365">jaar</button><button data-v="0" class="on">alles</button>
       </div>
       <h4>Minimale kwaliteit</h4>
       <div class="seg" id="f-res">
@@ -50,6 +50,7 @@
       <label class="chk"><input type="checkbox" id="f-nlsub"> Alleen NL-ondertitels / Nederlands</label>
       <label class="chk"><input type="checkbox" id="f-hidedl"> Verberg wat ik al verstuurd heb</label>
       <label class="chk"><input type="checkbox" id="f-group" checked> Varianten samenvoegen</label>
+      <button type="button" class="btn small save-filter" id="btn-save-filter" title="Categorie, zoekwoorden en deze instellingen bewaren onder Mijn filters">Bewaar als filter…</button>
     </div>
     <div class="side-section small" id="side-total"></div>
   </aside>
@@ -60,14 +61,16 @@
         <h2 id="list-title">Alles</h2>
         <span id="list-count" class="muted"></span>
       </div>
+      <div id="filter-bar" class="filter-bar hidden"></div>
       <table class="spots">
-        <thead><tr>
+        <thead id="list-head-row"><tr>
           <th class="c-chk"><input type="checkbox" id="chk-all" title="Alles selecteren"></th>
-          <th>Titel</th><th class="c-genre">Genre</th><th class="c-poster">Afzender</th>
-          <th class="c-size">Grootte</th><th class="c-age">Leeftijd</th><th class="c-act"></th>
+          <th data-sort="title" title="Sorteren op titel">Titel</th><th class="c-genre" data-sort="genre" title="Sorteren op genre">Genre</th><th class="c-poster" data-sort="poster" title="Sorteren op afzender">Afzender</th>
+          <th class="c-size" data-sort="size" title="Sorteren op grootte">Grootte</th><th class="c-age" data-sort="age" title="Sorteren op leeftijd">Leeftijd</th><th class="c-act"></th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
+      <div id="more" class="more-row hidden"><button type="button" class="btn small" id="btn-more">Meer laden</button></div>
       <div id="empty" class="empty hidden"></div>
     </section>
 
@@ -188,6 +191,12 @@
         <label class="chk"><input name="hide_new_posters" type="checkbox"> Spots van nieuwe afzenders verbergen (minder dan 10 spots of korter dan een maand actief)</label>
         <p class="hint" id="hidden-info"></p>
       </fieldset>
+      <fieldset><legend>Mijn filters</legend>
+        <p class="hint">Je eigen filters staan links onder de categorieën. Maak er een met + of met "Bewaar als filter…". Hier kun je ze bewaren in een bestand, of filters uit een bestand toevoegen (bijvoorbeeld van een andere pc).</p>
+        <div class="update-actions"><a class="btn small" id="filters-export" href="/api/filters/export" download>Filters exporteren</a>
+          <label class="btn small file-btn">Filters importeren… <input type="file" id="filters-import" accept=".json,application/json" hidden></label>
+          <span id="filters-res" class="muted"></span></div>
+      </fieldset>
       <fieldset><legend>Erotiek</legend>
         <label class="chk"><input name="hide_erotiek" type="checkbox"> Niet tonen onder "Alles", alleen onder Erotiek</label>
         <label class="chk"><input name="hide_erotiek_all" type="checkbox"> Erotiek helemaal verbergen (ook de categorie links)</label>
@@ -245,6 +254,46 @@
         <p id="win-local" class="hint hidden">Dit kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1).</p>
       </fieldset>
       <div class="modal-actions"><button class="btn primary" type="submit">Opslaan</button></div>
+    </form>
+  </div>
+</div>
+
+<div id="filter-dlg" class="modal hidden">
+  <div class="modal-card">
+    <button class="close" data-close="filter-dlg">×</button>
+    <h2 id="fd-title">Nieuw filter</h2>
+    <form id="fd-form" novalidate autocomplete="off">
+      <fieldset><legend>Filter</legend>
+        <label>Naam <input name="name" maxlength="40" required></label>
+        <div class="fd-lbl">Pictogram (optioneel)</div>
+        <div id="fd-icons" class="icon-pick"></div>
+        <label>Categorie <select name="category"></select></label>
+        <div id="fd-sub"></div>
+        <label>Zoekwoorden (alle woorden moeten erin staan; met een - ervoor juist niet) <input name="q" maxlength="200" placeholder="bijv. 2160p -cam"></label>
+        <label class="chk" id="fd-desc-box"><input type="checkbox" name="desc"> Ook zoeken in omschrijvingen</label>
+        <div class="row2"><label>Afzenders (met komma's ertussen) <input name="posters"></label>
+          <label>Spotter-ID's (met komma's ertussen) <input name="spotters"></label></div>
+      </fieldset>
+      <fieldset><legend>Beperken</legend>
+        <div class="fd-lbl">Periode</div>
+        <div class="seg" id="fd-days"><button type="button" data-v="1">1 dag</button><button type="button" data-v="3">3 dagen</button><button type="button" data-v="7">week</button><button type="button" data-v="30">maand</button><button type="button" data-v="365">jaar</button><button type="button" data-v="0">alles</button></div>
+        <div class="fd-lbl">Minimale kwaliteit</div>
+        <div class="seg" id="fd-res"><button type="button" data-v="0">alle</button><button type="button" data-v="720">720p</button><button type="button" data-v="1080">1080p</button><button type="button" data-v="2160">4K</button></div>
+        <div class="fd-lbl">Grootte</div>
+        <div class="fd-size"><span>van</span><input name="size_min" inputmode="decimal" maxlength="8"><span>tot</span><input name="size_max" inputmode="decimal" maxlength="8"><span>GB</span></div>
+        <label class="chk"><input type="checkbox" name="nlsub"> Alleen NL-ondertitels / Nederlands</label>
+        <label class="chk"><input type="checkbox" name="hide_dl"> Verberg wat ik al verstuurd heb</label>
+      </fieldset>
+      <label class="chk"><input type="checkbox" name="show_new" checked> Aantal nieuwe spots (+) bij dit filter tonen</label>
+      <p id="fd-preview" class="fd-preview"></p>
+      <p id="fd-err" class="err-text hidden"></p>
+      <div class="fd-actions">
+        <button type="button" class="btn danger hidden" id="fd-delete">Verwijderen</button>
+        <span class="fd-move hidden" id="fd-move"><button type="button" class="btn small" id="fd-up" title="Hoger in de lijst">↑</button><button type="button" class="btn small" id="fd-down" title="Lager in de lijst">↓</button></span>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close="filter-dlg">Annuleren</button>
+        <button type="submit" class="btn primary" id="fd-save">Opslaan</button>
+      </div>
     </form>
   </div>
 </div>
