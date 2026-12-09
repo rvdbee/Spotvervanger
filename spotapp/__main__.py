@@ -13,7 +13,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import auth, i18n, tlscert, update
+from . import auth, i18n, tlscert, transfer, update
 from .i18n import tr
 
 log = logging.getLogger("spotapp")
@@ -89,6 +89,8 @@ def main():
     restarted = bool(reason)
     if restarted:
         lay.remove("restart.txt")
+    if transfer.restart_flag(data, take=True):  # herstart om een geïmporteerde database in te zetten
+        restarted = True
     trying = bool(lay and lay.read("pending.txt").lower() == lay.version.lower())  # net bijgewerkt
 
     try:
@@ -140,6 +142,9 @@ def main():
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
         server = make_server(app, https)
         app.state.updater.restart = lambda: _stop_for_restart(app, server)
+        if lay or os.environ.get("SPOTAPP_RESTART") == "1":
+            # Alleen als start.bat ons opnieuw start (code 75): de Windows-zip, of start.bat vanaf de broncode
+            app.state.transfer.restart = lambda: _stop_for_restart(app, server)
         if lay:
             threading.Thread(target=_mark_started, args=(server, app.state.updater), daemon=True).start()
         server.run(sockets=sockets)

@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="">
 <title>Spotvervanger</title>
-<link rel="stylesheet" href="/static/style.css?v=18">
+<link rel="stylesheet" href="/static/style.css?v=19">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
 </head>
 <body class="i18n-wait">
 <header class="top">
+  <button id="btn-menu" class="btn ghost menu-btn" type="button" title="Menu: categorieën en filters" aria-expanded="false" aria-controls="side"><span class="ico-menu" aria-hidden="true"></span><span id="menu-dot" class="menu-dot hidden"></span></button>
   <div class="brand">Spot<span>vervanger</span></div>
   <div class="search">
     <input id="q" type="search" placeholder="Zoeken op titel, afzender of tag  ( / )   tip: -cam sluit uit" autocomplete="off">
@@ -18,15 +19,23 @@
   <div class="top-right">
     <div id="queue" class="queue" title="SABnzbd-wachtrij"></div>
     <button id="btn-sync" class="btn">Vernieuwen</button>
-    <button id="btn-settings" class="btn ghost" title="Instellingen">Instellingen</button>
+    <button id="btn-settings" class="btn ghost" title="Instellingen"><span class="ico-gear" aria-hidden="true"></span><span class="lbl">Instellingen</span></button>
     <button id="btn-version" class="ver" title="Versie en updates"></button>
     <button id="btn-logout" class="btn ghost small hidden" title="Uitloggen op dit apparaat">Uitloggen</button>
   </div>
 </header>
 <div id="syncbar" class="syncbar hidden"></div>
 
+<div id="menu-backdrop" class="menu-backdrop"></div>
 <div class="layout">
-  <aside class="side">
+  <aside class="side" id="side">
+    <div class="side-head"><div class="brand">Spot<span>vervanger</span></div><button type="button" class="close" id="menu-close" title="Sluiten">×</button></div>
+    <div class="side-top">
+      <div id="queue-m" class="queue"></div>
+      <div class="side-actions"><button type="button" class="btn small" data-open-settings>Instellingen</button>
+        <button type="button" class="btn small ver-m" id="btn-version-m" data-open-update>Versie en updates…</button>
+        <button type="button" class="btn small hidden" id="btn-logout-m">Uitloggen</button></div>
+    </div>
     <nav id="cats" class="cats"></nav>
     <div class="side-section">
       <h4>Periode</h4>
@@ -206,6 +215,14 @@
           <button type="button" class="btn small hidden" id="sec-remove">Wachtwoord verwijderen</button>
           <button type="button" class="btn small hidden" id="sec-logout-all">Overal uitloggen</button></div>
       </fieldset>
+      <fieldset id="xfer-box"><legend>Overzetten naar een ander apparaat</legend>
+        <p class="hint">Neem je spotdatabase mee naar een andere pc, zodat je daar niet alles opnieuw hoeft op te halen. Of alleen je spotteridentiteit: dan reageer en spot je op het andere apparaat onder dezelfde naam en met hetzelfde spotter-ID.</p>
+        <div class="update-actions"><button type="button" class="btn small" data-xfer="db-export">Database exporteren…</button>
+          <button type="button" class="btn small" data-xfer="db-import">Database importeren…</button></div>
+        <div class="update-actions"><button type="button" class="btn small" data-xfer="id-export">Spotteridentiteit exporteren…</button>
+          <button type="button" class="btn small" data-xfer="id-import">Spotteridentiteit importeren…</button></div>
+        <p id="xfer-state" class="hint"></p>
+      </fieldset>
       <fieldset><legend>Updates</legend>
         <label class="chk"><input name="update_check" type="checkbox"> Automatisch controleren op nieuwe versies (bij het opstarten en elke dag)</label>
         <label class="chk"><input name="update_beta" type="checkbox"> Ook bètaversies aanbieden (nieuwe functies eerder proberen)</label>
@@ -249,6 +266,13 @@
   </div>
 </div>
 
+<div id="transfer" class="modal hidden">
+  <div class="modal-card narrow">
+    <button class="close" data-close="transfer">×</button>
+    <div id="transfer-body"></div>
+  </div>
+</div>
+
 <div id="update" class="modal hidden">
   <div class="modal-card narrow">
     <button class="close" data-close="update">×</button>
@@ -265,6 +289,6 @@
 </div>
 
 <div id="toasts" class="toasts"></div>
-<script src="/static/app.js?v=18"></script>
+<script src="/static/app.js?v=19"></script>
 </body>
 </html>

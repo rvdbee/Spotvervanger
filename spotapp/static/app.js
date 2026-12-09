@@ -80,7 +80,11 @@ async function api(path, opts = {}) {
     await refreshCsrf();
     return api(path, { ...opts, retried: true });
   }
-  if (!r.ok) throw new Error((data && data.detail) || t("Fout {status}", { status: r.status }));
+  if (!r.ok) {
+    const err = new Error((data && data.detail) || t("Fout {status}", { status: r.status }));
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -666,6 +670,7 @@ async function openShow(namekey) {
     state.show = show;
     renderShow();
     renderShows();
+    if (narrow.matches) box.scrollIntoView({ block: "start" });  // telefoon: de lijst met series staat erboven
   } catch (err) { box.innerHTML = `<div class="empty">${esc(err.message)}</div>`; }
 }
 
@@ -979,6 +984,7 @@ $("#cats").addEventListener("click", (e) => {
   state.selected.clear();
   setView(a.dataset.view);
   refreshCurrent();
+  setMenu(false);
 });
 
 for (const [id, key] of [["#f-days", "days"], ["#f-res", "minRes"]]) {
@@ -990,6 +996,24 @@ for (const [id, key] of [["#f-days", "days"], ["#f-res", "minRes"]]) {
     refreshCurrent();
   });
 }
+// ---------- Menu op een smal scherm (telefoon): categorieën en filters klappen uit van links ----------
+// Op de pc staat alles gewoon links; daar doet dit niets. Een stip bij de menuknop: er staat een filter aan.
+const narrow = window.matchMedia("(max-width: 900px)");
+function setMenu(open) {
+  document.body.classList.toggle("menu-open", !!open && narrow.matches);
+  $("#btn-menu").setAttribute("aria-expanded", String(!!open && narrow.matches));
+}
+function menuDot() {
+  const on = state.days || state.minRes || state.nlsub || state.hideDl || !state.group || state.onlyNew;
+  $("#menu-dot").classList.toggle("hidden", !on);
+}
+$("#btn-menu").onclick = () => setMenu(!document.body.classList.contains("menu-open"));
+$("#menu-backdrop").onclick = () => setMenu(false);
+$("#menu-close").onclick = () => setMenu(false);
+narrow.addEventListener("change", () => setMenu(false));
+$(".side-section").addEventListener("change", menuDot);
+$(".side-section").addEventListener("click", () => setTimeout(menuDot));
+
 $("#f-nlsub").onchange = (e) => { state.nlsub = e.target.checked; refreshCurrent(); };
 $("#f-hidedl").onchange = (e) => { state.hideDl = e.target.checked; refreshCurrent(); };
 $("#f-group").onchange = (e) => { state.group = e.target.checked; refreshCurrent(); };
@@ -1010,14 +1034,19 @@ $("#q").addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
   if (e.key === "Escape") {
+    // Het bovenste venster eerst: Overzetten ligt boven Instellingen
+    if (!$("#transfer").classList.contains("hidden")) return closeTransfer();
     for (const id of ["#drawer", "#settings", "#update", "#post-spot"]) $(id).classList.add("hidden");
     closeNotice();
+    setMenu(false);
   }
 });
 document.addEventListener("click", (e) => {
+  if (e.target.dataset.close === "transfer") return closeTransfer();
   if (e.target.dataset.close) $("#" + e.target.dataset.close).classList.add("hidden");
-  if (e.target.matches("[data-open-settings]")) { e.preventDefault(); openSettings(); }
-  if (e.target.matches("[data-open-update]")) { e.preventDefault(); openUpdate(); }
+  if (e.target.matches("[data-open-settings]")) { e.preventDefault(); setMenu(false); openSettings(); }
+  if (e.target.matches("[data-open-update]")) { e.preventDefault(); setMenu(false); openUpdate(); }
+  if (e.target.matches("[data-xfer]")) { e.preventDefault(); openTransfer(e.target.dataset.xfer); }
   if (e.target.matches("[data-search-all]")) { e.preventDefault(); state.category = ""; renderCats(); loadList().catch(toastError); }
 });
 
@@ -1052,6 +1081,8 @@ async function loadStatus(pending, background = false) {
   } else bar.classList.add("hidden");
   renderVersionButton(st.update);
   $("#btn-logout").classList.toggle("hidden", !st.login);
+  $("#btn-logout-m").classList.toggle("hidden", !st.login);
+  importedNotice(st.imported);
   const box = $("#q-desc-box"), wasOn = !box.classList.contains("hidden") && state.desc;
   box.classList.toggle("hidden", !st.desc_search);
   $("#q-desc").checked = state.desc;
@@ -1071,12 +1102,13 @@ $("#btn-sync").onclick = async () => {
 async function loadQueue(background = true) {
   try {
     const q = await api("/api/queue", { background });
-    const box = $("#queue");
-    box.innerHTML = q.ok
-      ? (q.slots.length ? `SAB: ${t("{n} in wachtrij", { n: `<b>${q.slots.length}</b>` })} · ${esc(q.speed || "0")}B/s · ${esc(q.timeleft)}` : "SAB: " + esc(t("wachtrij leeg")))
-      : q.down ? "SAB: " + esc(t("draait niet")) : "";
-    box.title = q.ok ? t("SABnzbd-wachtrij") : q.down ? q.error : "";
-    box.classList.toggle("down", !q.ok && !!q.down);
+    for (const box of [$("#queue"), $("#queue-m")]) {  // bovenaan, en op een telefoon in het menu
+      box.innerHTML = q.ok
+        ? (q.slots.length ? `SAB: ${t("{n} in wachtrij", { n: `<b>${q.slots.length}</b>` })} · ${esc(q.speed || "0")}B/s · ${esc(q.timeleft)}` : "SAB: " + esc(t("wachtrij leeg")))
+        : q.down ? "SAB: " + esc(t("draait niet")) : "";
+      box.title = q.ok ? t("SABnzbd-wachtrij") : q.down ? q.error : "";
+      box.classList.toggle("down", !q.ok && !!q.down);
+    }
   } catch { /* stil */ }
 }
 
@@ -1124,6 +1156,7 @@ async function openSettings() {
   loadWindows();
   loadSecurity();
   loadDesc(true);
+  loadXferState();
   $("#settings").classList.remove("hidden");
 }
 
@@ -1264,6 +1297,7 @@ $("#sec-logout-all").onclick = async () => {
   toast(esc(t("Iedereen is uitgelogd")), "ok");
   loadSecurity();
 };
+$("#btn-logout-m").onclick = () => $("#btn-logout").click();
 $("#btn-logout").onclick = async () => {
   try { await api("/api/logout", { method: "POST" }); } catch (err) { return toastError(err); }
   location.assign("/login");
@@ -1439,6 +1473,310 @@ $("#desc-wipe").onclick = async (e) => {
   b.textContent = wipeLabel();
 };
 
+// ---------- Overzetten: database en spotteridentiteit (zie transfer.py) ----------
+// Vier knoppen onder Instellingen openen elk dit venster in hun eigen stand (xfer.mode). Een export of import
+// loopt op de server op de achtergrond; zolang dat zo is, vraagt de pagina elke seconde de voortgang op.
+const xfer = { mode: "", st: null, timer: 0, upload: null, confirm: null, waiting: false, idFile: null, exp: { history: true, key: false } };
+const fmtBytes = (n) => (n >= 1024 ** 3 ? (n / 1024 ** 3).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1024 ** 2)) + " MB");
+async function loadXferState() {
+  const out = $("#xfer-state");
+  try { xfer.st = await api("/api/transfer", { background: true }); } catch (err) { out.textContent = err.message; return; }
+  const p = xfer.st.pending;
+  out.textContent = p ? t("Er staat een geïmporteerde database klaar ({n} spots). Start Spotvervanger opnieuw om hem te gebruiken.", { n: fmtNum(p.spots) }) : "";
+}
+async function openTransfer(mode) {
+  xfer.mode = mode;
+  xfer.confirm = null;
+  xfer.idFile = null;
+  $("#transfer-body").innerHTML = `<p class="muted">${esc(t("Laden…"))}</p>`;
+  $("#transfer").classList.remove("hidden");
+  await refreshTransfer(true);
+}
+function closeTransfer() {
+  $("#transfer").classList.add("hidden");
+  clearTimeout(xfer.timer);
+  if (xfer.upload) { xfer.upload.abort(); xfer.upload = null; }
+  xfer.mode = "";
+  if (!$("#settings").classList.contains("hidden")) loadXferState();
+}
+async function refreshTransfer(full = false) {
+  clearTimeout(xfer.timer);
+  if (!xfer.mode) return;
+  try { xfer.st = await api("/api/transfer", { background: true }); } catch (err) {
+    if (xfer.waiting) {  // Spotvervanger start opnieuw: even weg. Daarna laadt de pagina zichzelf opnieuw.
+      xfer.timer = setTimeout(() => refreshTransfer(), 1500);
+      return;
+    }
+    $("#transfer-body").innerHTML = `<p class="err-text">${esc(err.message)}</p>`;
+    return;
+  }
+  const job = xfer.st.job, running = job && job.state === "running";
+  if (full || !running || !$("#xfer-progress")) renderTransfer();
+  else renderXferProgress(job);
+  if (running || xfer.waiting) xfer.timer = setTimeout(() => refreshTransfer(), xfer.waiting ? 1500 : 800);
+}
+function xferError(text) {
+  const el = $("#xfer-err");
+  if (!el) return toast(esc(text), "err", 10000);
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+}
+function renderXferProgress(job) {
+  const box = $("#xfer-progress");
+  if (!box) return;
+  box.classList.remove("hidden");
+  $("#xfer-fill").style.width = Math.min(100, job.pct || 0) + "%";
+  $("#xfer-phase").textContent = job.phase || "";
+}
+const xferBar = (hidden = true) => `<div id="xfer-progress" class="desc-panel ${hidden ? "hidden" : ""}"><div class="desc-bar"><span id="xfer-fill"></span></div>
+  <p id="xfer-phase" class="desc-state"></p></div>`;
+const pwFields = (id, note) => `<div class="row2"><label>${esc(t("Wachtwoord"))} <input id="${id}1" type="password" autocomplete="new-password" maxlength="1024"></label>
+  <label>${esc(t("Wachtwoord herhalen"))} <input id="${id}2" type="password" autocomplete="new-password" maxlength="1024"></label></div>
+  <p class="hint">${esc(note)}</p>`;
+function readPassword(id) {  // nieuw wachtwoord, twee keer ingevuld
+  const a = $(`#${id}1`).value, b = $(`#${id}2`).value;
+  if (a.length < 8) { xferError(t("Kies een wachtwoord van minstens {n} tekens", { n: 8 })); return null; }
+  if (a !== b) { xferError(t("De twee wachtwoorden zijn niet gelijk")); return null; }
+  return a;
+}
+function identityLine(idn) {
+  return idn.exists
+    ? (idn.name ? t("Je spotter-ID is {id}, met de naam {name}.", { id: idn.spotter_id, name: idn.name }) : t("Je spotter-ID is {id}.", { id: idn.spotter_id }))
+    : t("Er is nog geen spotteridentiteit op dit apparaat. Die maakt Spotvervanger bij je eerste reactie of spot.");
+}
+function saveText(name, text) {  // een bestand uit de pagina zelf opslaan (downloaden)
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function renderTransfer() {
+  const st = xfer.st, job = st.job, mode = xfer.mode;
+  const mine = job && ({ "db-export": ["export"], "db-import": ["check", "import"] }[mode] || []).includes(job.kind);
+  const running = mine && job.state === "running", failed = mine && job.state === "error";
+  const other = job && job.state === "running" && !mine;
+  let h = "";
+  if (mode === "db-export") {
+    h += `<h2>${esc(t("Database exporteren"))}</h2>
+      <p class="hint">${esc(t("Een bestand met je spots, ingetrokken spots, geblokkeerde afzenders, opgehaalde reacties en voorkeuren. Zonder je Usenet- en SABnzbd-gegevens: die vul je op het andere apparaat zelf in."))}</p>
+      <label class="chk"><input type="checkbox" id="xe-history" ${xfer.exp.history ? "checked" : ""} ${running ? "disabled" : ""}> ${esc(t("Downloadgeschiedenis meenemen (wat je naar SABnzbd hebt verstuurd)"))}</label>
+      <label class="chk"><input type="checkbox" id="xe-key" ${xfer.exp.key && st.identity.exists ? "checked" : ""} ${st.identity.exists && !running ? "" : "disabled"}> ${esc(t("Ook mijn spotteridentiteit meenemen (versleuteld met een wachtwoord)"))}</label>
+      <div id="xe-pw" class="${xfer.exp.key && st.identity.exists && !running ? "" : "hidden"}">${pwFields("xe-pw", t("Minstens 8 tekens. Dit wachtwoord heb je nodig bij het importeren; zonder kan de identiteit niet meer worden gebruikt."))}</div>
+      <p class="err-text hidden" id="xfer-err"></p>
+      <div class="update-actions"><button type="button" class="btn primary" id="xe-go" ${running || other ? "disabled" : ""}>${esc(t("Exporteren"))}</button></div>
+      ${xferBar(!running)}`;
+    if (!running && st.export) {
+      h += `<div class="xfer-done"><p>${esc(t("Klaar: {name} ({size})", { name: st.export.name, size: fmtBytes(st.export.size) }))}</p>
+        <div class="update-actions"><a class="btn primary" href="/api/transfer/export/file" download>${esc(t("Downloaden"))}</a></div>
+        <p class="hint">${esc(t("Zet het bestand op het andere apparaat en kies daar Database importeren. Het blijft tot morgen ook in de map data/transfer/export staan."))}</p></div>`;
+    }
+  } else if (mode === "db-import") {
+    h += `<h2>${esc(t("Database importeren"))}</h2>
+      <p class="sec-warn">${esc(t("Importeren vervangt de spotdatabase op dit apparaat door die uit het bestand. Je Usenet- en SABnzbd-instellingen, het wachtwoord van de app en de zoekdatabase voor omschrijvingen blijven zoals ze zijn. Je spotteridentiteit ook, tenzij je die uit het bestand kiest."))}</p>`;
+    const p = st.pending, c = st.checked;
+    if (p) {
+      h += `<p><b>${esc(t("Er staat een geïmporteerde database klaar ({n} spots).", { n: fmtNum(p.spots) }))}</b> `
+        + esc(st.can_restart ? t("Spotvervanger start opnieuw…") : t("Sluit Spotvervanger en start hem opnieuw; dan wordt de nieuwe database gebruikt.")) + `</p>
+        <div class="update-actions"><button type="button" class="btn small" id="xi-cancel">${esc(t("Annuleren"))}</button></div>`;
+      xfer.waiting = st.can_restart;
+    } else if (c && !running) {
+      const n = c.counts || {};
+      const parts = [t("{n} spots", { n: fmtNum(n.spots) }), t("{n} intrekkingen", { n: fmtNum(n.withdrawn) }),
+        t("{n} geblokkeerde afzenders", { n: fmtNum(n.blocked) }), t("{n} reacties", { n: fmtNum(n.comments) })];
+      if (c.history) parts.push(t("{n} verstuurde spots", { n: fmtNum(n.downloads) }));
+      h += `<p>${esc(t("Export van {date} (Spotvervanger {v}):", { date: fmtFull(c.created), v: c.app_version || "?" }))} ${esc(parts.join(", "))}.</p>`;
+      if (!c.configured && c.server) h += `<p class="hint">${esc(t("Usenet-server: {server}. Vul daarna bij Instellingen je gebruikersnaam en wachtwoord in.", { server: c.server }))}</p>`;
+      else if (!c.same_server) h += `<p class="sec-warn">${esc(t("Dit apparaat gebruikt een andere Usenet-server dan het apparaat van de export ({server}). Nieuwe spots worden gewoon opgehaald, maar de app loopt daarna de hele geschiedenis nog een keer na (spots die er al zijn, worden overgeslagen). Dat kan uren duren.", { server: c.server || "?" }))}</p>`;
+      h += `<label class="chk"><input type="checkbox" id="xi-backup"> ${esc(t("Eerst een reservekopie van mijn huidige database maken (in de map data/backup)"))}</label>`;
+      if (c.identity) {
+        h += `<label class="chk"><input type="checkbox" id="xi-id"> ${esc(t("Ook de spotteridentiteit uit het bestand gebruiken (spotter-ID {id})", { id: c.identity_id || "?" }))}</label>
+          <div id="xi-id-box" class="hidden"><label>${esc(t("Wachtwoord van het exportbestand"))} <input id="xi-pw" type="password" autocomplete="off" maxlength="1024"></label>`;
+        if (c.current_id && c.current_id !== c.identity_id) {
+          h += `<div class="sec-warn"><p>${esc(t("Je huidige spotteridentiteit (spotter-ID {id}) wordt dan vervangen. Exporteer die eerst als je hem wilt houden.", { id: c.current_id }))}</p>
+            <label class="chk"><input type="checkbox" id="xi-replace"> ${esc(t("Ja, vervang mijn huidige spotteridentiteit"))}</label>
+            <button type="button" class="btn small" data-xfer="id-export">${esc(t("Huidige identiteit eerst exporteren…"))}</button></div>`;
+        }
+        h += "</div>";
+      }
+      h += `<p class="err-text hidden" id="xfer-err"></p>
+        <div class="update-actions"><button type="button" class="btn danger" id="xi-go">${esc(t("Database vervangen"))}</button>
+        <button type="button" class="btn small" id="xi-cancel">${esc(t("Annuleren"))}</button></div>`;
+    } else {
+      h += `<label>${esc(t("Exportbestand (.zip)"))} <input type="file" id="xi-file" accept=".zip,application/zip" ${running || other ? "disabled" : ""}></label>
+        <p class="err-text hidden" id="xfer-err"></p>
+        <div class="update-actions"><button type="button" class="btn primary" id="xi-check" ${running || other ? "disabled" : ""}>${esc(t("Bestand controleren"))}</button>
+        ${running ? `<button type="button" class="btn small" id="xi-cancel">${esc(t("Annuleren"))}</button>` : ""}</div>`;
+    }
+    h += xferBar(!running);
+  } else if (mode === "id-export") {
+    h += `<h2>${esc(t("Spotteridentiteit exporteren"))}</h2><p>${esc(identityLine(st.identity))}</p>
+      <p class="hint">${esc(t("Het bestand bevat alleen je spotternaam, je spotter-ID en je sleutelpaar, plus je eigen spots van de afgelopen 5 dagen (zodat je die ook op het andere apparaat kunt intrekken). Geen Usenet- of SABnzbd-gegevens en geen database."))}</p>
+      <p class="sec-warn">${esc(t("Met dit bestand en het wachtwoord kan iemand onder jouw naam reageren en spots plaatsen. Bewaar het goed en geef het aan niemand."))}</p>`;
+    if (st.identity.exists) {
+      h += `${pwFields("ie-pw", t("Minstens 8 tekens. Zonder dit wachtwoord kan niemand het bestand gebruiken, jij ook niet."))}
+        <p class="err-text hidden" id="xfer-err"></p>
+        <div class="update-actions"><button type="button" class="btn primary" id="ie-go">${esc(t("Exporteren"))}</button></div>`;
+    }
+  } else if (mode === "id-import") {
+    h += `<h2>${esc(t("Spotteridentiteit importeren"))}</h2><p>${esc(identityLine(st.identity))}</p>
+      <label>${esc(t("Bestand met je spotteridentiteit (.json)"))} <input type="file" id="ii-file" accept=".json,application/json"></label>
+      ${xfer.idFile ? `<p class="hint">${esc(t("Gekozen: {name}", { name: xfer.idFile.name }))}</p>` : ""}
+      <label>${esc(t("Wachtwoord"))} <input id="ii-pw" type="password" autocomplete="off" maxlength="1024"></label>`;
+    if (xfer.confirm) {
+      h += `<div class="sec-warn"><p>${esc(t("Op dit apparaat staat al een andere spotteridentiteit (spotter-ID {current}). Die wordt vervangen door {new}.", { current: xfer.confirm.current, new: xfer.confirm.new }))} ${esc(t("Exporteer je huidige identiteit eerst als je hem wilt houden."))}</p>
+        <label class="chk"><input type="checkbox" id="ii-replace"> ${esc(t("Ja, vervang mijn huidige spotteridentiteit"))}</label>
+        <button type="button" class="btn small" data-xfer="id-export">${esc(t("Huidige identiteit eerst exporteren…"))}</button></div>`;
+    } else if (st.identity.exists) {
+      h += `<p class="hint">${esc(t("Is het een andere identiteit dan die van dit apparaat, dan vraagt Spotvervanger eerst of je die wilt vervangen."))}</p>`;
+    }
+    h += `<p class="err-text hidden" id="xfer-err"></p>
+      <div class="update-actions"><button type="button" class="btn primary" id="ii-go">${esc(t("Importeren"))}</button></div>`;
+  }
+  if (other) h += `<p class="hint">${esc(t("Er loopt al een export of import; wacht tot die klaar is"))}</p>`;
+  $("#transfer-body").innerHTML = h;
+  if (running) renderXferProgress(job);
+  if (failed) xferError(job.error);
+}
+// Wachtwoordvelden tonen bij "ook mijn spotteridentiteit"
+$("#transfer-body").addEventListener("change", (e) => {
+  if (e.target.id === "xe-key") $("#xe-pw").classList.toggle("hidden", !e.target.checked);
+  if (e.target.id === "xi-id") $("#xi-id-box").classList.toggle("hidden", !e.target.checked);
+});
+// Een bestand uploaden met voortgang (fetch kan dat niet laten zien)
+function uploadFile(file, progress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    xfer.upload = x;
+    x.open("POST", "/api/transfer/upload");
+    x.setRequestHeader("X-CSRF-Token", auth.csrf);
+    x.setRequestHeader("Content-Type", "application/octet-stream");
+    x.upload.onprogress = (e) => { if (e.lengthComputable) progress(e.loaded / e.total); };
+    x.onload = () => {
+      let d = null;
+      try { d = JSON.parse(x.responseText); } catch { /* leeg */ }
+      xfer.upload = null;
+      if (x.status === 401 && d?.auth) location.assign("/login");
+      x.status < 300 ? resolve(d) : reject(new Error(d?.detail || t("Fout {status}", { status: x.status })));
+    };
+    x.onerror = () => { xfer.upload = null; reject(new Error(t("Uploaden mislukt"))); };
+    x.onabort = () => { xfer.upload = null; reject(new Error(t("Geannuleerd"))); };
+    x.send(file);
+  });
+}
+$("#transfer-body").addEventListener("click", async (e) => {
+  const id = e.target.id;
+  if (!["xe-go", "xi-check", "xi-go", "xi-cancel", "ie-go", "ii-go"].includes(id)) return;
+  xferError("");
+  const b = e.target;
+  if (id === "xe-go") {
+    const body = { history: $("#xe-history").checked, password: "" };
+    if ($("#xe-key").checked && (body.password = readPassword("xe-pw")) === null) return;
+    xfer.exp = { history: body.history, key: !!body.password };  // zo blijft het staan tijdens het exporteren
+    b.disabled = true;
+    try { await api("/api/transfer/export", { method: "POST", body }); } catch (err) { b.disabled = false; return xferError(err.message); }
+    return refreshTransfer(true);
+  }
+  if (id === "xi-check") {
+    const f = $("#xi-file").files[0];
+    if (!f) return xferError(t("Kies eerst een exportbestand"));
+    b.disabled = true;
+    const bar = $("#xfer-progress");
+    bar.classList.remove("hidden");
+    try {
+      await refreshCsrf();
+      await uploadFile(f, (p) => renderXferProgress({ pct: 100 * p, phase: t("Uploaden: {pct}%", { pct: Math.floor(100 * p) }) }));
+    } catch (err) { b.disabled = false; bar.classList.add("hidden"); return xferError(err.message); }
+    return refreshTransfer(true);
+  }
+  if (id === "xi-cancel") {
+    if (xfer.upload) xfer.upload.abort();
+    xfer.waiting = false;
+    try { await api("/api/transfer/cancel", { method: "POST" }); } catch (err) { return xferError(err.message); }
+    return refreshTransfer(true);
+  }
+  if (id === "xi-go") {
+    const useId = !!$("#xi-id")?.checked, body = { backup: $("#xi-backup").checked, identity: useId, password: "", replace: false };
+    if (useId) {
+      body.password = $("#xi-pw").value;
+      if (!body.password) return xferError(t("Vul het wachtwoord van het exportbestand in"));
+      if ($("#xi-replace")) {
+        if (!$("#xi-replace").checked) return xferError(t("Bevestig eerst dat je je huidige spotteridentiteit wilt vervangen"));
+        body.replace = true;
+      }
+    }
+    if (!b.dataset.sure) {  // eerst bevestigen: dit vervangt je database
+      b.dataset.sure = "1";
+      b.textContent = t("Zeker weten? Klik nogmaals");
+      setTimeout(() => { if (b.dataset.sure) { delete b.dataset.sure; b.textContent = t("Database vervangen"); } }, 6000);
+      return;
+    }
+    delete b.dataset.sure;
+    b.disabled = true;
+    b.textContent = t("Bezig…");
+    try { await api("/api/transfer/import", { method: "POST", body }); } catch (err) {
+      b.disabled = false;
+      b.textContent = t("Database vervangen");
+      return xferError(err.message);
+    }
+    return refreshTransfer(true);
+  }
+  if (id === "ie-go") {
+    const password = readPassword("ie-pw");
+    if (password === null) return;
+    b.disabled = true;
+    try {
+      const r = await api("/api/transfer/identity/export", { method: "POST", body: { password } });
+      saveText(r.name, r.content);
+      toast(esc(t("Spotteridentiteit geëxporteerd: {name}", { name: r.name })), "ok", 8000);
+      closeTransfer();
+    } catch (err) { b.disabled = false; xferError(err.message); }
+    return;
+  }
+  if (id === "ii-go") {
+    const f = $("#ii-file").files[0], password = $("#ii-pw").value;
+    if (f) {
+      if (f.size > 2 * 1024 * 1024) return xferError(t("Dit is geen spotteridentiteit van Spotvervanger"));
+      xfer.idFile = { name: f.name, text: await f.text() };
+    }
+    if (!xfer.idFile) return xferError(t("Kies eerst het bestand met je spotteridentiteit"));
+    if (!password) return xferError(t("Vul het wachtwoord in"));
+    const replace = !!$("#ii-replace")?.checked;
+    if (xfer.confirm && !replace) return xferError(t("Bevestig eerst dat je je huidige spotteridentiteit wilt vervangen"));
+    b.disabled = true;
+    try {
+      const r = await api("/api/transfer/identity/import", { method: "POST", body: { file: xfer.idFile.text, password, replace } });
+      xfer.confirm = null;
+      toast(esc(t("Spotteridentiteit geïmporteerd: spotter-ID {id}", { id: r.spotter_id })), "ok", 8000);
+      closeTransfer();
+    } catch (err) {
+      b.disabled = false;
+      if (err.data?.confirm) {  // er staat al een andere: eerst bevestigen
+        xfer.confirm = { current: err.data.current, new: err.data.new };
+        renderTransfer();
+        $("#ii-pw").value = password;
+        return;
+      }
+      xferError(err.message);
+    }
+  }
+});
+// Na een herstart: één keer melden dat de database is geïmporteerd (of dat het niet lukte)
+function importedNotice(r) {
+  if (!r || !r.at) return;
+  const key = "spotapp-imported";
+  try { if (localStorage.getItem(key) === String(r.at)) return; localStorage.setItem(key, String(r.at)); } catch { return; }
+  if (r.ok) {
+    toast(esc(t("Database geïmporteerd: {n} spots.", { n: fmtNum(r.spots) }))
+      + (r.backup ? " " + esc(t("De vorige staat in {path}.", { path: r.backup })) : ""), "ok", 15000);
+  } else {
+    toast(esc(t("Importeren is niet gelukt: {err}. De vorige database is nog in gebruik.", { err: r.error || "?" })), "err", 0);
+  }
+}
+
 // ---------- Versie en bijwerken (zie update.py) ----------
 const upd = { loaded: "", info: null, down: false };
 const LATER = "spotapp-update-later";  // "Later" geklikt bij deze versie
@@ -1454,6 +1792,9 @@ function renderVersionButton(u) {
   const b = $("#btn-version"), fresh = u.available && u.available !== later();
   b.textContent = u.phase ? phaseText(u) : fresh ? t("Nieuwe versie {v}", { v: u.available }) : "v" + u.version;
   b.classList.toggle("new", !!(u.phase || fresh));
+  const m = $("#btn-version-m");  // in het menu op een telefoon
+  m.textContent = u.phase || fresh ? b.textContent : t("Versie {v}", { v: u.version });
+  m.classList.toggle("primary", !!(u.phase || fresh));
   if (u.notice && !u.phase) showNotice(u.notice);
 }
 
@@ -1592,8 +1933,10 @@ async function runUpdate(path, b) {
 }
 
 // ---------- Start ----------
-// Meteen typen in de zoekbalk, als je nog nergens anders bent begonnen
+// Meteen typen in de zoekbalk, als je nog nergens anders bent begonnen. Niet op een telefoon of tablet: daar
+// zou het toetsenbord meteen over de lijst schuiven.
 function focusSearch() {
+  if (matchMedia("(pointer: coarse)").matches && !matchMedia("(pointer: fine)").matches) return;
   if (document.activeElement === document.body && state.view === "list") $("#q").focus({ preventScroll: true });
 }
 (async function init() {

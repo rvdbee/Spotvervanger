@@ -1,0 +1,506 @@
+"""Overzetten naar een ander apparaat (9.3b3, spotapp/transfer.py): database en spotteridentiteit exporteren en
+importeren, de versleuteling, de controles bij importeren en het wisselen bij de volgende start.
+
+Alles met nagemaakte gegevens: de demo-spots en sleutels die de test zelf maakt. Argon2id draait hier met weinig
+geheugen (de echte instelling kost ruim een tiende seconde per keer)."""
+import io
+import json
+import os
+import sqlite3
+import time
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from spotapp import signing, spotnet, transfer
+from spotapp.app import create_app
+from spotapp.auth import Auth
+from spotapp.db import HIDE_WITHDRAWN, SCHEMA_VERSION
+from spotapp.spotnet import Withdrawal
+from spotapp.transfer import TransferError
+
+os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")  # de TestClient heet 'testserver'
+PW = "lang genoeg wachtwoord"
+DAY = 86400
+
+
+@pytest.fixture(autouse=True)
+def quick_kdf(monkeypatch):
+    monkeypatch.setattr(transfer, "KDF", {"m": 8192, "t": 1, "p": 1})
+
+
+def make_app(folder, demo=False, **kw):
+    return create_app(db_path=str(folder / "spots.db"), data_dir=str(folder), start_scheduler=False, demo=demo, **kw)
+
+
+def wait(app, timeout=60):
+    end = time.time() + timeout
+    while app.state.transfer.busy():
+        assert time.time() < end, "taak blijft lopen"
+        time.sleep(0.05)
+    return TestClient(app).get("/api/transfer").json()
+
+
+def export_zip(app, **body):
+    c = TestClient(app)
+    r = c.post("/api/transfer/export", json=body)
+    assert r.status_code == 200, r.text
+    st = wait(app)
+    assert st["job"]["state"] == "done", st["job"]
+    r = c.get("/api/transfer/export/file")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert st["export"]["name"] in r.headers["content-disposition"]
+    return r.content
+
+
+def upload(app, data: bytes):
+    r = TestClient(app).post("/api/transfer/upload", content=data,
+                             headers={"Content-Type": "application/octet-stream"})
+    assert r.status_code == 200, r.text
+    return wait(app)
+
+
+def rezip(data: bytes, db=None, manifest=None, identity=None, keep_hash=False) -> bytes:
+    """Een export aanpassen zoals iemand met kwade bedoelingen zou doen: db(pad) wijzigt database.sqlite,
+    manifest(dict) het manifest. De grootte en SHA-256 kloppen daarna weer, tenzij keep_hash."""
+    import hashlib
+    import tempfile
+    from pathlib import Path
+    src = zipfile.ZipFile(io.BytesIO(data))
+    m = json.loads(src.read("manifest.json"))
+    raw = src.read("database.sqlite")
+    if db:
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "x.sqlite"
+            p.write_bytes(raw)
+            c = sqlite3.connect(p)
+            db(c)
+            c.commit()
+            c.close()
+            raw = p.read_bytes()
+    if not keep_hash:
+        m.update(db_size=len(raw), db_sha256=hashlib.sha256(raw).hexdigest())
+    if manifest:
+        manifest(m)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("database.sqlite", raw)
+        if identity is not None or "identity.json" in src.namelist():
+            z.writestr("identity.json", identity if identity is not None else src.read("identity.json"))
+        z.writestr("manifest.json", json.dumps(m))
+    return out.getvalue()
+
+
+@pytest.fixture
+def source(tmp_path):
+    """Apparaat A: demo-spots, een ingetrokken spot, een geblokkeerde afzender, een download, geheimen."""
+    app = make_app(tmp_path / "a", demo=True)
+    db, svc = app.state.db, app.state.svc
+    db.save_settings({"nntp_host": "news.example.org", "nntp_port": 563, "nntp_ssl": True, "nntp_user": "gebruiker",
+                      "nntp_pass": "geheim-usenet", "sab_apikey": "geheim-sab", "spot_name": "ProefSpotter",
+                      "comment_name": "Proef", "pref_resolution": 1080})
+    svc.comment_key()
+    spot = dict(db.conn().execute("SELECT * FROM spots ORDER BY id LIMIT 1").fetchone())
+    db.add_withdrawals([Withdrawal(target=spot["messageid"], messageid="", stamp=spot["stamp"], spotter="abc")])
+    assert db.hide_withdrawn([spot["messageid"]]) == 1
+    db.block_poster("SpamZender")
+    db.mark_downloaded(dict(db.conn().execute("SELECT * FROM spots ORDER BY id DESC LIMIT 1").fetchone()), "nzo1")
+    now = int(time.time())
+    sid = spotnet.key_spotter(svc.current_key())
+    db.add_own_spot("nieuw@spot.net", "Eigen spot", "ProefSpotter", 0, "a09", "film", 10, now - DAY, spotter=sid)
+    db.add_own_spot("oud@spot.net", "Oude spot", "ProefSpotter", 0, "a09", "film", 10, now - 9 * DAY, spotter=sid)
+    with db.conn() as c:
+        c.execute("INSERT OR REPLACE INTO sync_state(grp, last) VALUES (?, 12345)", (spotnet.SPOT_GROUP,))
+    return app, spot
+
+
+# ---------- versleuteling ----------
+
+def test_seal_round_trip_and_wrong_password():
+    box = transfer.seal(b"geheim" * 100, PW, {"format": "x"})
+    assert b"geheim" not in json.dumps(box).encode()
+    assert transfer.unseal(box, PW) == b"geheim" * 100
+    with pytest.raises(TransferError, match="wachtwoord klopt niet"):
+        transfer.unseal(box, PW + "!")
+    # elke keer een nieuwe salt: twee keer hetzelfde versleutelen geeft iets anders
+    assert transfer.seal(b"geheim", PW, {})["data"] != transfer.seal(b"geheim", PW, {})["data"]
+
+
+def test_seal_detects_changes_in_data_and_head():
+    box = transfer.seal(b"0123456789abcdef", PW, {"format": "x", "key_type": "rsa"})
+    data = bytearray(transfer._unb64(box["data"], 100))
+    data[3] ^= 1
+    for bad in ({**box, "data": transfer._b64(bytes(data))}, {**box, "key_type": "ec"},
+                {**box, "kdf": {**box["kdf"], "t": 2}}):
+        with pytest.raises(TransferError, match="wachtwoord klopt niet"):
+            transfer.unseal(bad, PW)
+
+
+def test_unseal_refuses_absurd_settings_before_computing():
+    box = transfer.seal(b"x", PW, {})
+    for kdf in ({**box["kdf"], "m": 1 << 30}, {**box["kdf"], "t": 1000}, {**box["kdf"], "name": "scrypt"}):
+        with pytest.raises(TransferError, match="beschadigd"):
+            transfer.unseal({**box, "kdf": kdf}, PW)
+    with pytest.raises(TransferError, match="nieuwere|kent"):
+        transfer.unseal({**box, "cipher": "aes-gcm"}, PW)
+
+
+def test_password_rules():
+    with pytest.raises(TransferError, match="minstens"):
+        transfer.check_password("kort")
+    with pytest.raises(TransferError, match="te lang"):
+        transfer.check_password("x" * 2000)
+
+
+# ---------- spotteridentiteit ----------
+
+def test_identity_file_checks_key_and_spotter_id():
+    key = signing.generate_key()
+    payload = transfer.identity_payload(key, {"spot_name": "Proef"}, [])
+    ident = transfer.open_identity(transfer.seal_identity(payload, PW), PW)
+    assert ident["key"] == key and ident["spotter_id"] == spotnet.key_spotter(key)
+    assert ident["names"] == {"spot_name": "Proef"}
+    # spotter-ID dat niet bij de sleutel hoort
+    with pytest.raises(TransferError, match="spotter-ID"):
+        transfer.open_identity(transfer.seal_identity({**payload, "spotter_id": "abcde"}, PW), PW)
+    # onderdelen die niet bij elkaar horen
+    other = signing.key_to_json(signing.generate_key())
+    broken = {**payload, "key": {**payload["key"], "d": other["d"]}}
+    with pytest.raises(TransferError, match="ongeldig"):
+        transfer.open_identity(transfer.seal_identity(broken, PW), PW)
+    broken = {**payload, "key": {**payload["key"], "p": other["p"]}}
+    with pytest.raises(TransferError, match="ongeldig"):
+        transfer.open_identity(transfer.seal_identity(broken, PW), PW)
+    # hoort bij een andere database-export
+    with pytest.raises(TransferError, match="hoort niet bij deze database"):
+        transfer.open_identity(transfer.seal_identity(payload, PW, context="a" * 64), PW, context="b" * 64)
+    # geen identiteit, of van een nieuwere versie
+    with pytest.raises(TransferError, match="geen spotteridentiteit"):
+        transfer.open_identity('{"format": "iets anders"}', PW)
+    newer = json.loads(transfer.seal_identity(payload, PW))
+    newer["version"] = 99
+    with pytest.raises(TransferError, match="nieuwere versie"):
+        transfer.open_identity(json.dumps(newer), PW)
+
+
+def test_identity_export_and_import_between_devices(tmp_path, source):
+    a, _ = source
+    b = make_app(tmp_path / "b")
+    ca, cb = TestClient(a), TestClient(b)
+    # B heeft nog niets: exporteren kan niet
+    r = cb.post("/api/transfer/identity/export", json={"password": PW})
+    assert r.status_code == 409 and "nog geen spotteridentiteit" in r.json()["detail"]
+    assert ca.post("/api/transfer/identity/export", json={"password": "kort"}).status_code == 400
+    r = ca.post("/api/transfer/identity/export", json={"password": PW})
+    assert r.status_code == 200
+    out = r.json()
+    sid = spotnet.key_spotter(a.state.svc.current_key())
+    assert out["name"].startswith(f"Spotvervanger-identiteit-{sid}-") and out["name"].endswith(".json")
+    head = json.loads(out["content"])
+    assert head["format"] == "spotvervanger-identity" and "ProefSpotter" not in out["content"]
+    assert str(a.state.svc.current_key()["d"]) not in out["content"]
+    # fout wachtwoord: niets veranderd
+    r = cb.post("/api/transfer/identity/import", json={"file": out["content"], "password": PW + "x"})
+    assert r.status_code == 400 and b.state.svc.current_key() is None
+    r = cb.post("/api/transfer/identity/import", json={"file": out["content"], "password": PW})
+    assert r.status_code == 200, r.text
+    assert r.json()["spotter_id"] == sid and r.json()["replaced"] == "" and r.json()["own_spots"] == 1
+    assert b.state.svc.current_key() == a.state.svc.current_key()
+    assert b.state.db.settings()["spot_name"] == "ProefSpotter"
+    own = {o["messageid"]: o for o in b.state.svc.own_spots()}
+    assert set(own) == {"nieuw@spot.net"}  # alleen de laatste 5 dagen
+    assert own["nieuw@spot.net"]["can_withdraw"] and not own["nieuw@spot.net"]["other_key"]
+    # nog een keer: dezelfde identiteit, geen vraag
+    assert cb.post("/api/transfer/identity/import", json={"file": out["content"], "password": PW}).status_code == 200
+
+
+def test_identity_import_asks_before_replacing_another(tmp_path, source):
+    a, _ = source
+    b = make_app(tmp_path / "b")
+    old = b.state.svc.comment_key()
+    old_id = spotnet.key_spotter(old)
+    b.state.db.add_own_spot("b@spot.net", "Spot van B", "B", 0, "a09", "film", 1, int(time.time()) - DAY)
+    content = TestClient(a).post("/api/transfer/identity/export", json={"password": PW}).json()["content"]
+    cb = TestClient(b)
+    r = cb.post("/api/transfer/identity/import", json={"file": content, "password": PW})
+    new_id = spotnet.key_spotter(a.state.svc.current_key())
+    assert r.status_code == 409 and r.json()["confirm"] is True
+    assert r.json()["current"] == old_id and r.json()["new"] == new_id
+    assert b.state.svc.current_key() == old
+    r = cb.post("/api/transfer/identity/import", json={"file": content, "password": PW, "replace": True})
+    assert r.status_code == 200 and r.json()["replaced"] == old_id
+    own = {o["messageid"]: o for o in b.state.svc.own_spots()}
+    # de spot van B is met de oude sleutel geplaatst: niet meer in te trekken op dit apparaat
+    assert own["b@spot.net"]["spotter"] == old_id and own["b@spot.net"]["other_key"]
+    assert not own["b@spot.net"]["can_withdraw"] and own["nieuw@spot.net"]["can_withdraw"]
+    with pytest.raises(ValueError, match="andere spotteridentiteit"):
+        b.state.svc.withdraw_spot("b@spot.net")
+
+
+# ---------- database ----------
+
+def test_database_export_contains_no_secrets(source):
+    a, _ = source
+    data = export_zip(a, history=True)
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert set(z.namelist()) == {"database.sqlite", "manifest.json"}  # zonder wachtwoord geen identiteit
+    m = json.loads(z.read("manifest.json"))
+    assert m["format"] == "spotvervanger-database" and m["schema"] == SCHEMA_VERSION and m["identity"] is False
+    assert m["counts"]["spots"] == a.state.db.count() + 1  # plus de ingetrokken spot
+    assert m["server"] == {"host": "news.example.org", "port": 563, "ssl": True}
+    raw = z.read("database.sqlite")
+    for secret in (b"geheim-usenet", b"geheim-sab", b"gebruiker", b"ProefSpotter", b"comment_key"):
+        assert secret not in raw and secret not in z.read("manifest.json")
+    c = sqlite3.connect(":memory:")
+    c.deserialize(raw)
+    keys = {r[0] for r in c.execute("SELECT key FROM settings")}
+    assert "pref_resolution" in keys and not keys & transfer.DEVICE_SETTINGS
+    tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master")}
+    assert "own_spots" not in tables and "spots_fts" not in tables  # eigen spots alleen met de identiteit
+    assert c.execute("SELECT COUNT(*) FROM downloads").fetchone()[0] == 1
+    assert c.execute("SELECT COUNT(*) FROM spots WHERE hidden & 4").fetchone()[0] == 1
+    # zonder downloadgeschiedenis
+    z = zipfile.ZipFile(io.BytesIO(export_zip(a, history=False)))
+    assert "downloads" not in json.loads(z.read("manifest.json"))["counts"]
+
+
+def test_database_import_round_trip(tmp_path, source):
+    a, spot = source
+    data = export_zip(a, history=True)
+    folder = tmp_path / "b"
+    b = make_app(folder)
+    b.state.db.save_settings({"nntp_host": "news.example.org", "nntp_user": "ander", "nntp_pass": "pw-b",
+                              "sab_apikey": "sab-b", "spot_name": "SpotterB"})
+    key_b = b.state.svc.comment_key()
+    b.state.db.add_own_spot("b@spot.net", "Spot van B", "SpotterB", 0, "a09", "film", 1, int(time.time()) - DAY)
+    st = upload(b, data)
+    assert st["job"]["state"] == "done", st["job"]
+    chk = st["checked"]
+    assert chk["counts"]["spots"] == a.state.db.count() + 1 and chk["same_server"] and chk["configured"]
+    assert chk["identity"] is False and chk["history"] is True
+    r = TestClient(b).post("/api/transfer/import", json={"backup": True})
+    assert r.status_code == 200
+    st = wait(b)
+    assert st["job"]["state"] == "done", st["job"]
+    assert st["pending"]["spots"] == a.state.db.count() + 1 and st["can_restart"] is False
+    assert b.state.db.count() == 0  # nog niets gewisseld: dat gebeurt bij de volgende start
+    # opnieuw starten
+    b2 = make_app(folder)
+    status = TestClient(b2).get("/api/status").json()
+    assert status["imported"]["ok"] is True and status["imported"]["spots"] == st["pending"]["spots"]
+    db = b2.state.db
+    assert db.count() == a.state.db.count()
+    row = db.conn().execute("SELECT hidden FROM spots WHERE messageid = ?", (spot["messageid"],)).fetchone()
+    assert row and row[0] & HIDE_WITHDRAWN  # ingetrokken: nog verborgen, niet gewist
+    assert db.conn().execute("SELECT COUNT(*) FROM withdrawn").fetchone()[0] == 1
+    assert [x["name"] for x in db.blocked_list()] == ["SpamZender"]
+    assert len(db.history()) == 1
+    s = db.settings()
+    assert (s["nntp_user"], s["nntp_pass"], s["sab_apikey"]) == ("ander", "pw-b", "sab-b")  # van dit apparaat
+    assert s["spot_name"] == "SpotterB" and s["pref_resolution"] == 1080
+    assert b2.state.svc.current_key() == key_b  # de identiteit van B blijft
+    assert [o["messageid"] for o in b2.state.svc.own_spots()] == ["b@spot.net"]
+    assert db.conn().execute("SELECT last FROM sync_state WHERE grp = ?", (spotnet.SPOT_GROUP,)).fetchone()[0] == 12345
+    backups = list((folder / "backup").glob("spots-voor-import-*.db"))
+    assert len(backups) == 1
+    old = sqlite3.connect(backups[0])
+    assert old.execute("SELECT COUNT(*) FROM own_spots").fetchone()[0] == 1 and old.execute(
+        "SELECT COUNT(*) FROM spots").fetchone()[0] == 0
+    old.close()
+    assert not (folder / "transfer" / "pending.json").exists()
+
+
+def test_import_on_new_device_takes_server_but_no_login(tmp_path, source):
+    a, _ = source
+    data = export_zip(a, history=False)
+    folder = tmp_path / "b"
+    b = make_app(folder)
+    st = upload(b, data)
+    assert st["checked"]["configured"] is False and st["checked"]["same_server"] is True
+    TestClient(b).post("/api/transfer/import", json={"backup": False})
+    wait(b)
+    b2 = make_app(folder)
+    s = b2.state.db.settings()
+    assert (s["nntp_host"], s["nntp_port"], s["nntp_ssl"]) == ("news.example.org", 563, True)
+    assert s["nntp_user"] == "" and s["nntp_pass"] == ""
+    assert b2.state.db.history() == [] and not (folder / "backup").exists()
+
+
+def test_other_server_does_not_take_sync_position(tmp_path, source):
+    a, _ = source
+    b = make_app(tmp_path / "b")
+    b.state.db.save_settings({"nntp_host": "news.andere.example", "nntp_user": "x"})
+    st = upload(b, export_zip(a))
+    assert st["checked"]["same_server"] is False
+    TestClient(b).post("/api/transfer/import", json={})
+    wait(b)
+    b2 = make_app(tmp_path / "b")
+    assert b2.state.db.conn().execute("SELECT COUNT(*) FROM sync_state").fetchone()[0] == 0
+    assert b2.state.db.settings()["nntp_host"] == "news.andere.example"
+
+
+def test_database_with_identity(tmp_path, source):
+    a, _ = source
+    data = export_zip(a, history=True, password=PW)
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert "identity.json" in z.namelist() and b"ProefSpotter" not in z.read("identity.json")
+    folder = tmp_path / "b"
+    b = make_app(folder)
+    b.state.svc.comment_key()
+    st = upload(b, data)
+    sid = spotnet.key_spotter(a.state.svc.current_key())
+    assert st["checked"]["identity"] is True and st["checked"]["identity_id"] == sid
+    cb = TestClient(b)
+    r = cb.post("/api/transfer/import", json={"identity": True, "password": PW + "x"})
+    assert r.status_code == 400 and "wachtwoord" in r.json()["detail"]
+    r = cb.post("/api/transfer/import", json={"identity": True, "password": PW})
+    assert r.status_code == 409 and r.json()["confirm"] and r.json()["new"] == sid
+    r = cb.post("/api/transfer/import", json={"identity": True, "password": PW, "replace": True})
+    assert r.status_code == 200
+    assert wait(b)["job"]["state"] == "done"
+    b2 = make_app(folder)
+    assert b2.state.svc.current_key() == a.state.svc.current_key()
+    assert b2.state.db.settings()["spot_name"] == "ProefSpotter"
+    own = {o["messageid"]: o for o in b2.state.svc.own_spots()}  # alle eigen spots uit de database
+    assert set(own) == {"nieuw@spot.net", "oud@spot.net"}
+    assert own["nieuw@spot.net"]["can_withdraw"] and not own["oud@spot.net"]["can_withdraw"]
+
+
+def test_identity_from_another_export_is_refused(tmp_path, source):
+    a, _ = source
+    first = export_zip(a, password=PW)
+    a.state.db.block_poster("Nog een")
+    second = export_zip(a, password=PW)
+    mixed = rezip(second, identity=zipfile.ZipFile(io.BytesIO(first)).read("identity.json"))
+    b = make_app(tmp_path / "b")
+    upload(b, mixed)
+    r = TestClient(b).post("/api/transfer/import", json={"identity": True, "password": PW})
+    assert r.status_code == 400 and "hoort niet bij deze database" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda c: c.execute("CREATE TRIGGER t AFTER INSERT ON spots BEGIN DELETE FROM spots; END"), "onbekend onderdeel"),
+    (lambda c: c.execute("CREATE VIEW v AS SELECT 1"), "onbekend onderdeel"),
+    (lambda c: c.execute("CREATE INDEX i ON spots(title)"), "onbekend onderdeel"),
+    (lambda c: c.execute("CREATE TABLE extra (x)"), "onbekend onderdeel"),
+    (lambda c: (c.execute("DROP TABLE blocked"),
+                c.execute("CREATE TABLE blocked (name TEXT DEFAULT (random()), at INTEGER)")), "onbekend onderdeel"),
+    (lambda c: c.execute("DROP TABLE withdrawn"), "beschadigd"),
+])
+def test_import_refuses_databases_with_other_contents(tmp_path, source, change, message):
+    a, _ = source
+    b = make_app(tmp_path / "b")
+    st = upload(b, rezip(export_zip(a), db=change))
+    assert st["job"]["state"] == "error" and message in st["job"]["error"], st["job"]
+    assert st["checked"] is None
+    r = TestClient(b).post("/api/transfer/import", json={})
+    assert r.status_code == 409
+
+
+def test_import_checks_manifest_and_hash(tmp_path, source):
+    a, _ = source
+    data = export_zip(a)
+    b = make_app(tmp_path / "b")
+    st = upload(b, rezip(data, db=lambda c: c.execute("UPDATE spots SET title = 'x'"), keep_hash=True))
+    assert st["job"]["state"] == "error" and "beschadigd" in st["job"]["error"]
+
+    def newer(m):
+        m.update(schema=SCHEMA_VERSION + 1, app_version="99.0")
+    st = upload(b, rezip(data, manifest=newer))
+    assert st["job"]["state"] == "error" and "nieuwere versie" in st["job"]["error"] and "99.0" in st["job"]["error"]
+    st = upload(b, rezip(data, manifest=lambda m: m.update(format="iets")))
+    assert st["job"]["state"] == "error" and "geen database-export" in st["job"]["error"]
+    st = upload(b, b"PK\x03\x04 dit is geen zip")
+    assert st["job"]["state"] == "error" and "geen database-export" in st["job"]["error"]
+    r = TestClient(b).post("/api/transfer/upload", content=b"")
+    assert r.status_code == 400
+
+
+def test_import_fixes_types_and_unknown_flags(tmp_path, source):
+    a, _ = source
+
+    def mess(c):
+        c.execute("UPDATE spots SET size = 'veel', hidden = 255 WHERE id = (SELECT MIN(id) FROM spots)")
+        c.execute("UPDATE spots SET title = NULL WHERE id = (SELECT MAX(id) FROM spots)")
+    b = make_app(tmp_path / "b")
+    st = upload(b, rezip(export_zip(a), db=mess))
+    assert st["job"]["state"] == "done", st["job"]
+    TestClient(b).post("/api/transfer/import", json={})
+    wait(b)
+    b2 = make_app(tmp_path / "b")
+    rows = b2.state.db.conn().execute("SELECT size, hidden FROM spots ORDER BY id LIMIT 1").fetchone()
+    assert tuple(rows) == (0, 7)
+    total = a.state.db.conn().execute("SELECT COUNT(*) FROM spots").fetchone()[0]
+    assert b2.state.db.conn().execute("SELECT COUNT(*) FROM spots").fetchone()[0] == total - 1  # zonder titel: niet
+
+
+def test_cancel_and_failed_switch_keep_the_old_database(tmp_path, source):
+    a, _ = source
+    data = export_zip(a)
+    folder = tmp_path / "b"
+    b = make_app(folder)
+    b.state.db.block_poster("Blijft")
+    upload(b, data)
+    cb = TestClient(b)
+    cb.post("/api/transfer/import", json={})
+    assert wait(b)["pending"]
+    assert cb.post("/api/transfer/upload", content=b"x").status_code == 409  # er staat er al een klaar
+    st = cb.post("/api/transfer/cancel").json()
+    assert st["pending"] is None and not list((folder / "transfer" / "import").glob("*"))
+    assert [x["name"] for x in make_app(folder).state.db.blocked_list()] == ["Blijft"]
+    # klaargezet, maar het bestand is weg: de oude blijft en de interface hoort waarom
+    upload(b, data)
+    cb.post("/api/transfer/import", json={})
+    wait(b)
+    (folder / "transfer" / "import" / "ready.sqlite").unlink()
+    b3 = make_app(folder)
+    imported = TestClient(b3).get("/api/status").json()["imported"]
+    assert imported["ok"] is False and imported["error"]
+    assert [x["name"] for x in b3.state.db.blocked_list()] == ["Blijft"]
+
+
+def test_restart_after_import(tmp_path, source):
+    a, _ = source
+    folder = tmp_path / "b"
+    b = make_app(folder)
+    called = []
+    b.state.transfer.restart = lambda: called.append(True)
+    upload(b, export_zip(a))
+    st = TestClient(b).post("/api/transfer/import", json={}).json()
+    assert st["can_restart"] is True
+    wait(b)
+    end = time.time() + 5
+    while not called and time.time() < end:
+        time.sleep(0.05)
+    assert called and transfer.restart_flag(folder) and transfer.restart_flag(folder, take=True)
+    assert not transfer.restart_flag(folder)
+
+
+# ---------- wie mag overzetten ----------
+
+def test_only_this_pc_or_after_login(tmp_path, source):
+    a, _ = source
+    authz = Auth(tmp_path / "auth")
+    app = make_app(tmp_path / "c", auth=authz)
+    pc = TestClient(app, base_url="http://127.0.0.1:8765")
+    phone = TestClient(app, base_url="http://192.168.1.10:8765", client=("192.168.1.20", 50000))
+    paths = [("GET", "/api/transfer"), ("POST", "/api/transfer/export"), ("GET", "/api/transfer/export/file"),
+             ("POST", "/api/transfer/upload"), ("POST", "/api/transfer/import"), ("POST", "/api/transfer/cancel"),
+             ("POST", "/api/transfer/identity/export"), ("POST", "/api/transfer/identity/import")]
+    body = {"file": "{}", "password": PW}
+    for method, path in paths:
+        assert phone.request(method, path, json=body).status_code == 401, path  # nog geen wachtwoord: dicht
+    assert pc.post("/api/auth/settings", json={"password": PW}).json()["changed"]
+    for method, path in paths:
+        assert phone.request(method, path, json=body).status_code == 401, path  # niet ingelogd
+    # vraagt de app via het netwerk niet om een wachtwoord, dan toch niet zonder inloggen
+    assert pc.post("/api/auth/settings", json={"ask_network": False, "confirm": True, "current": PW}).status_code == 200
+    for method, path in paths:
+        r = phone.request(method, path, json=body)
+        assert r.status_code == 403 and "Overzetten kan alleen" in r.json()["detail"], path
+    assert pc.post("/api/auth/settings", json={"ask_network": True}).status_code == 200
+    assert phone.post("/api/login", json={"password": PW}).status_code == 200
+    assert phone.get("/api/transfer").status_code == 200
+    r = phone.post("/api/transfer/identity/export", json={"password": PW})
+    assert r.status_code == 409  # mag, maar er is nog geen identiteit

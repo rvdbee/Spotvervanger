@@ -19,16 +19,22 @@ echo De map app\%SPOTAPP_V% ontbreekt (zie app\current.txt). / Folder app\%SPOTA
 goto einde
 
 :zonder_app
-if exist python\python.exe (
-    python\python.exe -m spotapp %*
-    goto einde
-)
+REM Ook hier: code 75 = opnieuw starten (bijvoorbeeld na het importeren van een database)
+set "SPOTAPP_RESTART=1"
+if exist python\python.exe goto met_python
 if not exist .venv (
     echo Eerste keer: virtuele omgeving aanmaken... / First run: creating a virtual environment...
     py -3 -m venv .venv 2>nul || python -m venv .venv
     .venv\Scripts\python -m pip install --upgrade pip >nul
     .venv\Scripts\python -m pip install -r requirements.txt
 )
+:opnieuw_venv
 .venv\Scripts\python -m spotapp %*
+if errorlevel 75 if not errorlevel 76 goto opnieuw_venv
+goto einde
+
+:met_python
+python\python.exe -m spotapp %*
+if errorlevel 75 if not errorlevel 76 goto met_python
 :einde
 pause

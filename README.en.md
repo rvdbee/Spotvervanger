@@ -127,7 +127,8 @@ Want to look around first without setting anything up? Double-click **`start-dem
 ## From your phone or laptop
 
 By default the app can only be reached from your own PC. Start it with `start.bat --host 0.0.0.0` and open
-`http://<your-pc's-ip>:8765` to use it on your phone or laptop as well.
+`http://<your-pc's-ip>:8765` to use it on your phone or laptop as well. On a phone (from 9.4) the category menu sits
+behind the ☰ button at the top left and the search field spans the full width.
 
 **Password** (from 9.4). On the PC itself (`127.0.0.1`) everything stays as it was: no password. Over the network,
 the app asks for a password by default. Set it on the PC itself, under Settings → *Security*; as long as there is no
@@ -219,6 +220,35 @@ the new version, so there is nothing to set up again.
 Once everything works, you can delete the old folder. If you use the source code with your own Python, `start.bat`
 in the new folder creates a new `.venv` by itself the first time (about a minute).
 
+## Transferring to another device
+
+From 9.4 you can take your spot database to another PC (later also Docker), so you don't have to fetch the whole
+history there again. Or only your spotter identity: then you comment and post spots on the other device under the
+same name and with the same spotter ID. You find it under Settings → *Transfer to another device*. This works on
+the PC itself, or over the network after logging in.
+
+- **Export database** creates a zip with your spots, withdrawn spots (they stay hidden and are not deleted), blocked
+  posters, fetched comments, your preferences and your download history (can be unticked). Your Usenet and SABnzbd
+  details and the app's password never go along. If you tick *Also include my spotter identity*, your key goes
+  along encrypted, with a password you choose. Then click *Download* and put the file on the other device.
+- **Import database**: choose the file and let it be checked. The app checks that it is a Spotvervanger export,
+  which version it comes from, that nothing has been changed (SHA-256) and that the database is sound, and shows what
+  is in it. It then replaces the spot database and restarts itself. What belongs to the device stays: your Usenet
+  and SABnzbd details, the app's password, the search database for descriptions and your spotter identity (unless
+  you choose the one from the file). To keep the current database, tick *First make a backup*; it goes to
+  `data\backup`. If nothing has been set up on this device yet, the app also takes over the Usenet server (without
+  user name and password). After that it simply fetches the newest spots.
+- **Export spotter identity** creates a small file with your spotter name, your spotter ID and your key pair, plus
+  your own spots from the last 5 days (so you can withdraw them on the other device too). Always encrypted with a
+  password you choose. With that file and the password someone can comment and post spots under your name, so keep
+  it safe.
+- **Import spotter identity** checks that the keys belong together and that the spotter ID is correct. If there is
+  already another identity on this device, the app first asks whether you want to replace it (export it first if you
+  want to keep it). A spot you posted with the old identity can then only be withdrawn on a device with that old
+  identity.
+
+Measured with test data (300,000 spots): exporting takes 2 seconds and importing 6 seconds, plus the check.
+
 ## Files
 
 - `data/spots.db`: database with spots, settings (including your passwords, stored locally only), history and the
@@ -232,6 +262,10 @@ in the new folder creates a new `.venv` by itself the first time (about a minute
   (only as a hash) and the settings under *Security*. Deleting it (with the app closed) removes the password and logs
   everyone out.
 - `data/https/` (from 9.4, only with HTTPS on): `cert.pem` and `key.pem`, self-made or your own.
+- `data/transfer/` (from 9.4): your latest database export (cleaned up after a day) and temporary files while
+  importing.
+- `data/backup/`: backups of the database, from before a new version converts it, or from before importing (if
+  you tick that).
 
 ## Adding a language
 
