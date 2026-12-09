@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="">
 <title>Spotvervanger</title>
-<link rel="stylesheet" href="/static/style.css?v=19">
+<link rel="stylesheet" href="/static/style.css?v=20">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
 </head>
 <body class="i18n-wait">
@@ -149,6 +149,8 @@
       <fieldset><legend>Ophalen en weergave</legend>
         <div class="row2"><label>Geschiedenis ophalen (dagen, 0 = alles) <input name="history_days" type="number" min="0"></label>
         <label>Automatisch vernieuwen (min, 0 = alleen bij opstarten) <input name="sync_interval_min" type="number" min="0"></label></div>
+        <label>Thema <select name="theme"><option value="auto">Automatisch (zoals Windows of je telefoon)</option>
+          <option value="light">Altijd licht</option><option value="dark">Altijd donker</option></select></label>
         <label>Afbeeldingen bij spots <select name="images"><option value="all">Alle afbeeldingen</option>
           <option value="usenet">Alleen afbeeldingen van Usenet</option><option value="none">Geen afbeeldingen</option></select></label>
         <p class="hint">Een plaatje op een andere website haalt je browser daar rechtstreeks op: die website ziet dan je IP-adres en welke spot je opent. Plaatjes van Usenet komen via je eigen provider.</p>
@@ -289,6 +291,6 @@
 </div>
 
 <div id="toasts" class="toasts"></div>
-<script src="/static/app.js?v=19"></script>
+<script src="/static/app.js?v=20"></script>
 </body>
 </html>

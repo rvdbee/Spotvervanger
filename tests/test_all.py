@@ -339,6 +339,28 @@ def test_backfill_respects_days_and_resumes(tmp_path):
     srv.close()
 
 
+def test_history_setting_changes_during_fetch(tmp_path):
+    """'Geschiedenis ophalen' tijdens het ophalen korter of langer zetten werkt meteen, zonder herstart."""
+    srv = _mk_server(95)
+    svc, db = _svc(tmp_path, srv)  # alles
+    store, calls = svc._store, []
+
+    def shorten_after_first(*a, **kw):
+        out = store(*a, **kw)
+        calls.append(1)
+        if len(calls) == 2:  # na het eerste blok geschiedenis: toch maar 30 dagen
+            db.save_settings({"history_days": 30})
+        return out
+    svc._store = shorten_after_first
+    svc.sync(chunk=10)
+    assert 30 <= db.count() <= 41  # gestopt na het blok waarin 30 dagen bereikt is, niet alle 95
+    svc._store = store
+    db.save_settings({"history_days": 0})
+    svc.sync(chunk=10)
+    assert db.count() == 95  # langer: gaat verder waar hij was
+    srv.close()
+
+
 def test_migrate_old_database(tmp_path):
     """Database van versie 1 (alleen laatste 14 dagen, geen 'low'-markering) vult zich aan."""
     srv = _mk_server(50)
@@ -1520,3 +1542,16 @@ def test_sync_message_in_language(env3):
     db.save_settings({"sab_apikey": ""})
     assert client.post("/api/send", json={"messageids": ["w1@spot.net"]}, headers=en).json()["detail"] \
         == "First fill in the SABnzbd API key in Settings"
+
+
+def test_theme_setting(tmp_path):
+    """Thema: automatisch (zoals Windows of de telefoon) of altijd licht/donker, meteen goed in de pagina."""
+    app = create_app(db_path=str(tmp_path / "t.db"), data_dir=str(tmp_path), start_scheduler=False)
+    c = TestClient(app)
+    assert c.get("/api/settings").json()["theme"] == "auto"
+    assert 'data-theme' not in c.get("/").text.split(">", 2)[1]
+    for theme in ("dark", "light"):
+        assert c.post("/api/settings", json={"theme": theme}).json()["theme"] == theme
+        assert f'<html lang="nl" data-theme="{theme}">' in c.get("/").text
+    assert c.post("/api/settings", json={"theme": "paars\"><script>"}).json()["theme"] == "auto"
+    assert "data-theme" not in c.get("/").text.split(">", 2)[1]

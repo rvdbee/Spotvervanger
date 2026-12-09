@@ -123,6 +123,8 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **Dutch or English**: the app follows your browser's language (a browser in another language gets English).
   In Settings → *Language / Taal* you can choose a fixed language. You can add a language yourself:
   see [Adding a language](#adding-a-language).
+- **Light or dark** (from 9.4): by default the app follows Windows or your phone. In Settings → *Fetching and
+  display* → *Theme* you can also choose *Always light* or *Always dark*.
 
 ## From your phone or laptop
 
@@ -247,7 +249,8 @@ the PC itself, or over the network after logging in.
   want to keep it). A spot you posted with the old identity can then only be withdrawn on a device with that old
   identity.
 
-Measured with test data (300,000 spots): exporting takes 2 seconds and importing 6 seconds, plus the check.
+With the whole history (2.5 million spots) the zip is about 290 MB, and exporting and importing each take a few
+minutes.
 
 ## Files
 

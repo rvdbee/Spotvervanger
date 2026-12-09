@@ -123,6 +123,8 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Nederlands of Engels**: de app volgt de taal van je browser (een browser in een andere taal krijgt Engels).
   Bij Instellingen → *Taal / Language* kun je een vaste taal kiezen. Zelf een taal toevoegen kan ook,
   zie [Een taal toevoegen](#een-taal-toevoegen).
+- **Licht of donker** (vanaf 9.4): standaard volgt de app Windows of je telefoon. Bij Instellingen → *Ophalen en
+  weergave* → *Thema* kies je ook *Altijd licht* of *Altijd donker*.
 
 ## Vanaf telefoon of laptop
 
@@ -248,7 +250,8 @@ ander apparaat*. Dat kan op de pc zelf, of via het netwerk na inloggen.
   als je hem wilt houden). Een spot die je met de oude identiteit hebt geplaatst, kun je daarna alleen nog intrekken
   op een apparaat met die oude identiteit.
 
-Gemeten met testdata (300.000 spots): exporteren duurt 2 seconden en importeren 6 seconden, plus het controleren.
+Met de hele geschiedenis (2,5 miljoen spots) wordt de zip zo'n 290 MB, en duren exporteren en importeren elk een
+paar minuten.
 
 ## Bestanden
 

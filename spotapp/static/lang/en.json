@@ -862,5 +862,9 @@
  "{n} geblokkeerde afzenders": "{n} blocked posters",
  "{n} intrekkingen": "{n} withdrawals",
  "{n} verstuurde spots": "{n} sent spots",
- "Huidige identiteit eerst exporteren…": "Export current identity first…"
+ "Huidige identiteit eerst exporteren…": "Export current identity first…",
+ "Thema": "Theme",
+ "Automatisch (zoals Windows of je telefoon)": "Automatic (like Windows or your phone)",
+ "Altijd licht": "Always light",
+ "Altijd donker": "Always dark"
 }

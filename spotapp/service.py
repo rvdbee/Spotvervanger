@@ -248,9 +248,7 @@ class SpotService:
         st = self.status
         st.update(force=True, running=True, error="", added=0, msg=(N_("Verbinden met Usenet-server..."), {}))
         try:
-            s = self.db.settings()
-            days = int(s.get("history_days") or 0)
-            cutoff = int(time.time()) - days * 86400 if days else 0
+            days, cutoff = self._history_cutoff()
             with self.nntp() as n:
                 _, first, last = n.group(SPOT_GROUP)
                 done_upto = self.db.get_last(SPOT_GROUP)
@@ -289,6 +287,9 @@ class SpotService:
                     st.update(msg=(N_("Geschiedenis ophalen: terug tot {date} · {n} spots erbij · {pct}%"),
                                    {"date": low_stamp, "n": st.added, "pct": float(pct)}))
                     rounds += 1
+                    # De periode kan tussendoor veranderen (Instellingen): korter = hier stoppen en straks
+                    # opruimen, langer of alles = gewoon doorgaan. Zo is er geen herstart nodig.
+                    days, cutoff = self._history_cutoff()
                     if rounds % 25 == 0:  # tussendoor nieuwe spots meenemen
                         _, _, last2 = n.group(SPOT_GROUP)
                         self._forward(n, self.db.get_last(SPOT_GROUP), last2, chunk)
@@ -310,6 +311,12 @@ class SpotService:
         finally:
             st.update(force=True, running=False, last_run=int(time.time()))
             self._sync_lock.release()
+
+    def _history_cutoff(self) -> tuple[int, int]:
+        """(dagen, tijdstempel) van 'Geschiedenis ophalen'; 0 = alles. Steeds opnieuw gelezen: het ophalen draait
+        in een eigen proces, en de instelling kan intussen in de interface veranderen."""
+        days = max(0, int(self.db.settings().get("history_days") or 0))
+        return days, (int(time.time()) - days * 86400 if days else 0)
 
     def _refresh_hidden(self):
         """Wie inmiddels genoeg spots heeft (of lang genoeg actief is), is geen nieuwe afzender meer."""

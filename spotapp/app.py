@@ -217,6 +217,7 @@ NO_PASSWORD_YET = N_("Op deze Spotvervanger is nog geen wachtwoord ingesteld. St
 MAX_BODY = 1 << 20                       # 1 MB voor een gewoon verzoek
 MAX_BODY_POST_SPOT = 48 << 20            # eigen spot: NZB tot 32 MB + afbeelding tot 1 MB, in base64
 MAX_SEND = 5000                          # spots in één keer naar SABnzbd
+THEMES = ("auto", "light", "dark")       # Instellingen > Ophalen en weergave > Thema
 MAX_UPLOAD = 256 << 30                   # database importeren (zie transfer.py): vooral de vrije schijfruimte telt
 BODY_LIMITS = {"/api/own-spots": MAX_BODY_POST_SPOT, "/api/transfer/upload": MAX_UPLOAD}
 MAX_COMMENT_IN = 20_000                  # tekens in een reactie vóór het opschonen (daarna hooguit 900)
@@ -540,6 +541,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                             f'<meta name="csrf-token" content="{authz.csrf(request.state.sid)}">', 1)
         if i18n.current() == i18n.BASE:
             html = html.replace('<body class="i18n-wait">', "<body>", 1)
+        theme = db.settings().get("theme")
+        if theme in ("light", "dark"):  # meteen goed, zonder eerst even de andere kleuren (zie style.css)
+            html = html.replace('<html lang="nl">', f'<html lang="nl" data-theme="{theme}">', 1)
         return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
 
     @app.get("/")
@@ -1052,6 +1056,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             clean["language"] = ""  # automatisch (taal van de browser)
         if "images" in clean:
             clean["images"] = image_mode(clean)
+        if "theme" in clean and clean["theme"] not in THEMES:
+            clean["theme"] = "auto"
         if "desc_days" in clean:
             clean["desc_days"] = norm_days(clean["desc_days"])
         if "desc_connections" in clean:
@@ -1068,6 +1074,11 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         images["v"] = image_mode(saved)
         svc.server_changed()  # mogelijk andere server of inlog
         desc.changed()        # zoeken in omschrijvingen aan of uit, andere periode of server
+        if (int(old.get("history_days") or 0) != int(saved.get("history_days") or 0) and saved.get("nntp_user")
+                and start_scheduler):
+            # Andere periode: meteen verder ophalen (langer) of opruimen (korter). Loopt het ophalen al, dan
+            # leest dat de nieuwe instelling zelf tussendoor (zie SpotService.sync).
+            svc.start_sync()
         try:  # 'nieuwe afzenders verbergen' meteen toepassen (of terugdraaien)
             if db.refresh_new_posters():
                 cache.clear()
