@@ -30,10 +30,12 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [x] SABnzbd sneller bereiken: bij `localhost` direct 127.0.0.1 gebruiken (Windows probeert eerst IPv6 en verliest daar 2 seconden per aanroep) en de verbinding hergebruiken. Een ander ingesteld adres of andere naam blijft ongewijzigd.
 - [x] Sneller openen: de zoekbalk is meteen te gebruiken, taal, status en lijst worden tegelijk opgehaald, en een lange lijst wordt in stukjes getekend (eerst wat in beeld staat).
 
-## Versie 9.3 – Zoeken in omschrijvingen en beveiliging van de webinterface (in ontwikkeling)
-Twee onderdelen die los van elkaar worden ontwikkeld en getest, zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is: eerst 9.3b1 met zoeken in omschrijvingen, dan 9.3b2 met de beveiliging van de webinterface, zo nodig gevolgd door extra bèta's voor bugfixes en beveiligingstests. De stabiele 9.3 verschijnt pas als beide onderdelen volledig getest zijn.
+## Versie 9.4 – Zoeken in omschrijvingen, beveiliging, overzetten en Docker (in ontwikkeling)
+9.4 wordt de eerstvolgende gepubliceerde versie na 9.2. Versie 9.3 (9.3b1, 9.3b2, enzovoort) bestaat alleen uit interne testversies en wordt niet gepubliceerd; alles daaruit komt in 9.4.
 
-**Zoeken in omschrijvingen.** Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van. Gebouwd in bèta 9.3b1.
+De onderdelen worden los van elkaar ontwikkeld en intern getest, zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is. Naar aanleiding van gebruikersfeedback komt Docker vóór de native Linux-versie: 9.4 verschijnt tegelijk voor Windows en als eerste Docker-release, onder hetzelfde versienummer. Eerst komen er openbare bèta's van 9.4; de stabiele 9.4 verschijnt pas als alle onderdelen volledig getest zijn.
+
+**Zoeken in omschrijvingen.** Optioneel en standaard uit. Het gewone zoeken op titel, afzender en tag wordt er nooit trager van. Gebouwd als interne testversie 9.3b1.
 - [x] Zoeken in de omschrijvingen van spots, niet alleen in titel, afzender en tag. Aan te zetten in Instellingen; daarna staat in de zoekbalk het vinkje *Ook zoeken in omschrijvingen*.
 - [x] Eigen, aparte zoekdatabase. Die kun je los wissen zonder dat er iets uit de gewone database verdwijnt; de gewone database wordt er niet voor aangepast.
 - [x] Zelf kiezen hoe ver terug: 30 dagen, 90 dagen (standaard bij aanzetten), 1, 3, 5 of 10 jaar, of alles. Bij een langere periode worden alleen de ontbrekende omschrijvingen opgehaald; bij een kortere periode worden de oudere uit de zoekdatabase gehaald.
@@ -43,7 +45,7 @@ Twee onderdelen die los van elkaar worden ontwikkeld en getest, zodat een proble
 - [x] Alleen tekst: afbeeldingen en NZB's worden niet opgehaald. Omschrijvingen die niet meer bij je Usenet-provider staan, worden onthouden en niet steeds opnieuw opgevraagd.
 - [x] Technisch: SQLite FTS5 met accentongevoelig zoeken (bijvoorbeeld *cafe* vindt ook *café*) en zoeken op het begin van woorden.
 
-**Beveiliging van de webinterface.** Nodig voor veilig gebruik via het netwerk en voor Docker (9.4). Lokaal gebruik onder Windows blijft net zo eenvoudig als nu. Bij netwerkgebruik en in Docker staat het wachtwoord standaard aan, maar het is nergens verplicht. Gebouwd in bèta 9.3b2.
+**Beveiliging van de webinterface.** Nodig voor veilig gebruik via het netwerk en voor Docker. Lokaal gebruik onder Windows blijft net zo eenvoudig als nu. Bij netwerkgebruik en in Docker staat het wachtwoord standaard aan, maar het is nergens verplicht. Gebouwd als interne testversie 9.3b2.
 - [x] Optionele wachtwoordbeveiliging bij lokaal gebruik (alleen op deze pc), standaard uit.
 - [x] Bij gebruik via het netwerk staat wachtwoordbeveiliging standaard aan; uitzetten kan, maar alleen na een duidelijke veiligheidswaarschuwing. Zolang er geen wachtwoord is, is het netwerk dicht.
 - [x] Veilige opslag van het wachtwoord met Argon2id.
@@ -56,32 +58,8 @@ Twee onderdelen die los van elkaar worden ontwikkeld en getest, zodat een proble
 - [x] Wachtwoord vergeten: op de pc zelf een nieuw instellen, of `--reset-password`.
 - [x] Een duidelijke melding als SABnzbd niet draait, in plaats van de foutmelding van Windows.
 
-## Versie 9.4 – Docker-ondersteuning (gepland)
-Naar aanleiding van gebruikersfeedback komt Docker vóór de native Linux-versie. 9.4 verschijnt tegelijk voor Windows en als eerste Docker-release, onder hetzelfde versienummer.
-
-**Images en platforms**
-- [ ] Docker-images voor AMD64 en ARM64.
-- [ ] Beoogde ondersteuning voor Synology, QNAP, Unraid, Proxmox en Raspberry Pi (64-bits).
-- [ ] Voorbeeldconfiguratie voor Docker Compose.
-- [ ] Verspreiding via GitHub Container Registry (GHCR).
-- [ ] Automatische multi-architecture builds met GitHub Actions.
-- [ ] Digitaal ondertekende containerimages.
-
-**Veilig draaien**
-- [ ] Persistente opslag voor databases, instellingen, cache en cryptografische sleutels (zoals je spotsleutel).
-- [ ] De container draait standaard als gewone gebruiker (non-root), met minimale rechten en zonder privileged mode.
-- [ ] Wachtwoordbeveiliging standaard aan, maar uit te zetten (zie 9.3).
-- [ ] Geen universeel standaardwachtwoord.
-- [ ] Optionele ondersteuning voor Docker secrets.
-- [ ] Healthchecks en netjes afsluiten.
-
-**Samenwerking en updates**
-- [ ] Werkt met een bestaande SABnzbd-installatie of SABnzbd-container.
-- [ ] De ingebouwde updater staat in Docker uit; bijwerken gaat door een nieuwe containerimage op te halen.
-- [ ] Getest: compatibiliteit van de database, migratie en terugdraaien naar een vorige image.
-
 **Database overzetten (alle platformen)**
-Het ophalen van de volledige geschiedenis (ruim 16 jaar, miljoenen spots) duurt lang, zeker op een NAS of Raspberry Pi. Daarom kun je je bestaande spotdatabase overzetten, bijvoorbeeld van Windows naar Docker of van de ene Windows-pc naar de andere. Er komt geen kant-en-klare database mee met de download.
+Het ophalen van de volledige geschiedenis (ruim 16 jaar, miljoenen spots) duurt lang, zeker op een NAS of Raspberry Pi. Daarom kun je je bestaande spotdatabase overzetten, bijvoorbeeld van Windows naar Docker of van de ene Windows-pc naar de andere. Er komt geen kant-en-klare database mee met de download. Wordt gebouwd als interne testversie 9.3b3, samen met het overzetten van je spotteridentiteit.
 - [ ] Eenvoudige knoppen Exporteren en Importeren onder Instellingen, voor Windows en Docker.
 - [ ] De export bevat standaard geen geheimen: geen Usenet-wachtwoord, geen SABnzbd-API-sleutel en niet je eigen spotsleutel.
 - [ ] Optioneel je eigen spotsleutel meenemen, alleen met een wachtwoord op het exportbestand.
@@ -102,6 +80,27 @@ Je spotteridentiteit kun je ook los overzetten, zonder de hele database. Zo reag
 - [ ] De optionele spotsleutel in de database-export gebruikt dezelfde versleuteling en dezelfde controles.
 - [ ] Beveiligings- en regressietests, onder meer voor een fout wachtwoord, een gewijzigd bestand en sleutels die niet bij elkaar horen.
 - [ ] Onderzoeken: ook je eigen spots van de laatste 5 dagen meenemen, zodat je ze op het nieuwe apparaat nog kunt intrekken.
+
+**Docker: images en platforms**
+- [ ] Docker-images voor AMD64 en ARM64.
+- [ ] Beoogde ondersteuning voor Synology, QNAP, Unraid, Proxmox en Raspberry Pi (64-bits).
+- [ ] Voorbeeldconfiguratie voor Docker Compose.
+- [ ] Verspreiding via GitHub Container Registry (GHCR).
+- [ ] Automatische multi-architecture builds met GitHub Actions.
+- [ ] Digitaal ondertekende containerimages.
+
+**Docker: veilig draaien**
+- [ ] Persistente opslag voor databases, instellingen, cache en cryptografische sleutels (zoals je spotsleutel).
+- [ ] De container draait standaard als gewone gebruiker (non-root), met minimale rechten en zonder privileged mode.
+- [ ] Wachtwoordbeveiliging standaard aan, maar uit te zetten (zie Beveiliging van de webinterface hierboven).
+- [ ] Geen universeel standaardwachtwoord.
+- [ ] Optionele ondersteuning voor Docker secrets.
+- [ ] Healthchecks en netjes afsluiten.
+
+**Docker: samenwerking en updates**
+- [ ] Werkt met een bestaande SABnzbd-installatie of SABnzbd-container.
+- [ ] De ingebouwde updater staat in Docker uit; bijwerken gaat door een nieuwe containerimage op te halen.
+- [ ] Getest: compatibiliteit van de database, migratie en terugdraaien naar een vorige image.
 
 **Documentatie**
 - [ ] Installatie en gebruik met Docker, in het Nederlands en Engels.
@@ -155,12 +154,10 @@ Niet gepland, alleen als er vraag naar is.
 Spotvervanger blijft één product met meerdere distributievormen.
 
 Releasevolgorde:
-1. 9.3b1: zoeken in omschrijvingen.
-2. 9.3b2: beveiliging van de webinterface.
-3. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
-4. 9.3 stabiel: beide onderdelen volledig getest.
-5. 9.4: Docker voor AMD64 en ARM64, naast de gewone Windows-release, met database en spotteridentiteit exporteren en importeren.
-6. 10.0: native Linux-ondersteuning.
+1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface) en 9.3b3 (database en spotteridentiteit exporteren en importeren), zo nodig gevolgd door meer.
+2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64 naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
+3. 9.4 stabiel: alle onderdelen volledig getest.
+4. 10.0: native Linux-ondersteuning.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -220,10 +217,12 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [x] Reach SABnzbd faster: use 127.0.0.1 directly for `localhost` (Windows tries IPv6 first and loses 2 seconds per call there) and reuse the connection. Any other configured address or name is left unchanged.
 - [x] Faster startup: the search bar can be used right away, language, status and list are fetched at the same time, and a long list is drawn in pieces (what is on screen first).
 
-### Version 9.3 – Search in descriptions and web interface security (in development)
-Two parts that are developed and tested separately, so a problem in one part is easy to recognise and isolate: first 9.3b1 with search in descriptions, then 9.3b2 with web interface security, followed if needed by extra betas for bug fixes and security testing. The stable 9.3 only comes out once both parts have been fully tested.
+### Version 9.4 – Search in descriptions, security, moving to another device and Docker (in development)
+9.4 will be the next published version after 9.2. Version 9.3 (9.3b1, 9.3b2 and so on) consists only of internal test builds and is not published; everything in it goes into 9.4.
 
-**Search in descriptions.** Optional and off by default. Regular search on title, poster and tag never gets slower because of it. Built in beta 9.3b1.
+The parts are developed and tested internally on their own, so a problem in one part is easy to recognise and isolate. Based on user feedback, Docker comes before the native Linux version: 9.4 comes out for Windows and as the first Docker release at the same time, under the same version number. Public betas of 9.4 come first; the stable 9.4 only comes out once all parts have been fully tested.
+
+**Search in descriptions.** Optional and off by default. Regular search on title, poster and tag never gets slower because of it. Built as internal test build 9.3b1.
 - [x] Search in spot descriptions, not just in title, poster and tag. Enable it in Settings; the search bar then shows the checkbox *Also search in descriptions*.
 - [x] Its own, separate search database. You can clear it on its own without losing anything from the regular database; the regular database is not changed for it.
 - [x] Choose how far back: 30 days, 90 days (default when enabled), 1, 3, 5 or 10 years, or everything. With a longer period only the missing descriptions are fetched; with a shorter period the older ones are removed from the search database.
@@ -233,7 +232,7 @@ Two parts that are developed and tested separately, so a problem in one part is 
 - [x] Text only: images and NZBs are not fetched. Descriptions no longer available at your Usenet provider are remembered and not requested again and again.
 - [x] Technical: SQLite FTS5 with accent-insensitive search (for example *cafe* also finds *café*) and matching on the start of words.
 
-**Web interface security.** Needed for safe use over the network and for Docker (9.4). Local use on Windows stays as simple as it is now. Over the network and in Docker the password is on by default, but it is never mandatory. Built in beta 9.3b2.
+**Web interface security.** Needed for safe use over the network and for Docker. Local use on Windows stays as simple as it is now. Over the network and in Docker the password is on by default, but it is never mandatory. Built as internal test build 9.3b2.
 - [x] Optional password protection for local use (on this PC only), off by default.
 - [x] For use over the network, password protection is on by default; it can be turned off, but only after a clear security warning. As long as there is no password, the network is closed.
 - [x] Secure password storage with Argon2id.
@@ -246,32 +245,8 @@ Two parts that are developed and tested separately, so a problem in one part is 
 - [x] Forgotten password: set a new one on the PC itself, or `--reset-password`.
 - [x] A clear message when SABnzbd is not running, instead of the Windows error message.
 
-### Version 9.4 – Docker support (planned)
-Based on user feedback, Docker comes before the native Linux version. 9.4 comes out for Windows and as the first Docker release at the same time, under the same version number.
-
-**Images and platforms**
-- [ ] Docker images for AMD64 and ARM64.
-- [ ] Intended support for Synology, QNAP, Unraid, Proxmox and Raspberry Pi (64-bit).
-- [ ] Example Docker Compose configuration.
-- [ ] Distribution through GitHub Container Registry (GHCR).
-- [ ] Automated multi-architecture builds with GitHub Actions.
-- [ ] Digitally signed container images.
-
-**Running safely**
-- [ ] Persistent storage for databases, settings, cache and cryptographic keys (such as your spot key).
-- [ ] The container runs as a regular user (non-root) by default, with minimal rights and without privileged mode.
-- [ ] Password protection on by default, but can be turned off (see 9.3).
-- [ ] No universal default password.
-- [ ] Optional support for Docker secrets.
-- [ ] Health checks and clean shutdown.
-
-**Integration and updates**
-- [ ] Works with an existing SABnzbd installation or SABnzbd container.
-- [ ] The built-in updater is off in Docker; you update by pulling a new container image.
-- [ ] Tested: database compatibility, migration and rolling back to a previous image.
-
 **Moving your database (all platforms)**
-Fetching the full history (over 16 years, millions of spots) takes a long time, especially on a NAS or Raspberry Pi. So you can move your existing spot database, for example from Windows to Docker or from one Windows PC to another. No ready-made database is included in the download.
+Fetching the full history (over 16 years, millions of spots) takes a long time, especially on a NAS or Raspberry Pi. So you can move your existing spot database, for example from Windows to Docker or from one Windows PC to another. No ready-made database is included in the download. To be built as internal test build 9.3b3, together with moving your spotter identity.
 - [ ] Simple Export and Import buttons under Settings, on Windows and Docker.
 - [ ] By default the export contains no secrets: no Usenet password, no SABnzbd API key and not your own spot key.
 - [ ] Optionally take your own spot key along, only with a password on the export file.
@@ -292,6 +267,27 @@ You can also move your spotter identity on its own, without the whole database. 
 - [ ] The optional spot key in the database export uses the same encryption and the same checks.
 - [ ] Security and regression tests, including a wrong password, a modified file and keys that do not belong together.
 - [ ] To investigate: also take your own spots from the last 5 days along, so you can still withdraw them on the new device.
+
+**Docker: images and platforms**
+- [ ] Docker images for AMD64 and ARM64.
+- [ ] Intended support for Synology, QNAP, Unraid, Proxmox and Raspberry Pi (64-bit).
+- [ ] Example Docker Compose configuration.
+- [ ] Distribution through GitHub Container Registry (GHCR).
+- [ ] Automated multi-architecture builds with GitHub Actions.
+- [ ] Digitally signed container images.
+
+**Docker: running safely**
+- [ ] Persistent storage for databases, settings, cache and cryptographic keys (such as your spot key).
+- [ ] The container runs as a regular user (non-root) by default, with minimal rights and without privileged mode.
+- [ ] Password protection on by default, but can be turned off (see Web interface security above).
+- [ ] No universal default password.
+- [ ] Optional support for Docker secrets.
+- [ ] Health checks and clean shutdown.
+
+**Docker: integration and updates**
+- [ ] Works with an existing SABnzbd installation or SABnzbd container.
+- [ ] The built-in updater is off in Docker; you update by pulling a new container image.
+- [ ] Tested: database compatibility, migration and rolling back to a previous image.
 
 **Documentation**
 - [ ] Installing and using with Docker, in Dutch and English.
@@ -345,12 +341,10 @@ Not planned, only if there is demand.
 Spotvervanger stays one product with several forms of distribution.
 
 Release order:
-1. 9.3b1: search in descriptions.
-2. 9.3b2: web interface security.
-3. Extra betas for bug fixes and security testing where needed.
-4. 9.3 stable: both parts fully tested.
-5. 9.4: Docker for AMD64 and ARM64, alongside the regular Windows release, with database and spotter identity export and import.
-6. 10.0: native Linux support.
+1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security) and 9.3b3 (database and spotter identity export and import), followed by more if needed.
+2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64 alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
+3. 9.4 stable: all parts fully tested.
+4. 10.0: native Linux support.
 
 Further development stays dependent on user feedback and interest.
 

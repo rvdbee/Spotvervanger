@@ -56,7 +56,7 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Geen dubbele downloads**: wat je al verstuurd hebt krijgt een vinkje, en wordt bij een seizoen overgeslagen.
 - **Filters**: periode, minimale kwaliteit, alleen NL-ondertitels, verberg wat je al hebt.
   Zoeken met `-woord` sluit iets uit (bijv. `-cam`). Druk op `/` om te zoeken.
-- **Zoeken in omschrijvingen** (vanaf 9.3b1, standaard uit): zet het aan bij Instellingen → *Zoeken in
+- **Zoeken in omschrijvingen** (vanaf 9.4, standaard uit): zet het aan bij Instellingen → *Zoeken in
   omschrijvingen* en kies hoe ver terug (30 dagen tot alles, standaard 90 dagen). De app haalt dan op de achtergrond
   de omschrijvingen op, nieuwste eerst, via eigen verbindingen met je Usenet-server (standaard 2), en zet ze in een
   aparte zoekdatabase. Het gewone ophalen van spots en downloads in SABnzbd gaan altijd voor. In de zoekbalk staat
@@ -129,7 +129,7 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 Standaard is de app alleen op je eigen pc bereikbaar. Start met `start.bat --host 0.0.0.0` en open
 `http://<ip-van-je-pc>:8765` om hem ook op je telefoon of laptop te gebruiken.
 
-**Wachtwoord** (vanaf 9.3b2). Op de pc zelf (`127.0.0.1`) blijft alles zoals het was: geen wachtwoord. Via het
+**Wachtwoord** (vanaf 9.4). Op de pc zelf (`127.0.0.1`) blijft alles zoals het was: geen wachtwoord. Via het
 netwerk vraagt de app standaard wel om een wachtwoord. Stel dat in op de pc zelf, bij Instellingen → *Beveiliging*;
 zolang er geen wachtwoord is, krijgen telefoon en laptop alleen te zien dat dat nog moet. Daarna log je op je
 telefoon één keer in en blijf je 30 dagen ingelogd (of korter: kies bij *Automatisch uitloggen* na hoe lang niet
@@ -144,7 +144,7 @@ pogingen moet dat apparaat even wachten (1 minuut, dan 2, 4, ... tot een uur). W
 stel je bij *Beveiliging* een nieuw in zonder het oude (als daar geen wachtwoord gevraagd wordt). Anders: start op
 de pc één keer `start.bat --reset-password` (of stel er meteen een nieuw in met `start.bat --set-password`).
 
-**HTTPS** (vanaf 9.3b2, standaard uit). Zonder HTTPS gaat het wachtwoord onversleuteld door je thuisnetwerk. Zet bij
+**HTTPS** (vanaf 9.4, standaard uit). Zonder HTTPS gaat het wachtwoord onversleuteld door je thuisnetwerk. Zet bij
 *Beveiliging* het vinkje *HTTPS gebruiken* aan en start de app opnieuw. De app maakt dan zelf een certificaat (in
 `data\https`). Je browser kent de maker daarvan niet en waarschuwt de eerste keer; vergelijk dan de vingerafdruk
 (SHA-256) die bij *Beveiliging* staat en ga verder. Ook op de pc zelf open je de app dan via
@@ -167,7 +167,7 @@ De app is getest met 2,2 miljoen spots en 3 miljoen reacties: de lijst en het se
 interface ook tijdens het binnenhalen even snel blijft. De database wordt ruim 1 GB.
 Reacties ophalen bij een spot kost een paar steekproeven en één zoekopdracht op de server, meestal 1 tot 3 seconden.
 
-*Zoeken in omschrijvingen* (vanaf 9.3b1) is getest met 2,5 miljoen spots en testteksten van gemiddeld 100 woorden.
+*Zoeken in omschrijvingen* (vanaf 9.4) is getest met 2,5 miljoen spots en testteksten van gemiddeld 100 woorden.
 De zoekdatabase werd zo'n 50 MB per 100.000 spots: 200 MB voor de 412.000 spots van de laatste 90 dagen in de test,
 1,2 GB voor alles. Hoe groot hij bij jou is, zie je bij Instellingen. Zoeken op hele woorden duurt ook met alles 0,01
 tot 0,03 seconde; met een sterretje (`seizoen*`) 0,1 tot 0,5 seconde, bij een heel kort begin (`ka*`) tot
@@ -228,10 +228,10 @@ in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
 - `data/image-cache/`: afbeeldingen van spots die je hebt geopend.
 - `data/descriptions.db`: de zoekdatabase voor *Zoeken in omschrijvingen* (alleen als je dat aanzet). Los te wissen
   bij Instellingen; de spots zelf staan in `spots.db` en blijven gewoon staan.
-- `data/auth.db` (vanaf 9.3b2): het wachtwoord van de app (alleen als Argon2id-hash), de sessies van wie ingelogd is
+- `data/auth.db` (vanaf 9.4): het wachtwoord van de app (alleen als Argon2id-hash), de sessies van wie ingelogd is
   (alleen als hash) en de instellingen bij *Beveiliging*. Weggooien (met de app gesloten) wist het wachtwoord en
   logt iedereen uit.
-- `data/https/` (vanaf 9.3b2, alleen met HTTPS aan): `cert.pem` en `key.pem`, zelfgemaakt of je eigen.
+- `data/https/` (vanaf 9.4, alleen met HTTPS aan): `cert.pem` en `key.pem`, zelfgemaakt of je eigen.
 
 ## Een taal toevoegen
 
