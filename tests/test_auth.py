@@ -512,8 +512,10 @@ def test_self_made_certificate_works_with_tls(tmp_path):
     (tmp_path / "c.pem").write_bytes(cert)
     (tmp_path / "k.pem").write_bytes(key)
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.minimum_version = ssl.TLSVersion.TLSv1_2
     server.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
     client = ssl.create_default_context(cafile=str(tmp_path / "c.pem"))  # vertrouwt alleen dit certificaat
+    client.minimum_version = ssl.TLSVersion.TLSv1_2
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
@@ -587,6 +589,7 @@ def test_https_end_to_end(tmp_path):
                 break
             time.sleep(0.05)
         ctx = ssl.create_default_context(cafile=https["cert"])
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         import http.client
         conn = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=10)
         conn.request("GET", "/api/auth")
