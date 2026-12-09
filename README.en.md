@@ -58,7 +58,7 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **No double downloads**: whatever you have sent gets a tick, and is skipped when you send a season.
 - **Filters**: period, minimum quality, Dutch subtitles only, hide what you already have.
   Searching with `-word` excludes something (e.g. `-cam`). Press `/` to search.
-- **Search in descriptions** (from 9.3b1, off by default): turn it on under Settings → *Search in descriptions*
+- **Search in descriptions** (from 9.4, off by default): turn it on under Settings → *Search in descriptions*
   and choose how far back (30 days up to everything, 90 days by default). The app then fetches the descriptions in
   the background, newest first, over separate connections to your Usenet server (2 by default), and stores them in
   a separate search database. Regular spot fetching and downloads in SABnzbd always come first. The search bar then
@@ -129,7 +129,7 @@ Want to look around first without setting anything up? Double-click **`start-dem
 By default the app can only be reached from your own PC. Start it with `start.bat --host 0.0.0.0` and open
 `http://<your-pc's-ip>:8765` to use it on your phone or laptop as well.
 
-**Password** (from 9.3b2). On the PC itself (`127.0.0.1`) everything stays as it was: no password. Over the network,
+**Password** (from 9.4). On the PC itself (`127.0.0.1`) everything stays as it was: no password. Over the network,
 the app asks for a password by default. Set it on the PC itself, under Settings → *Security*; as long as there is no
 password, phones and laptops are only told that one still needs to be set. After that you log in once on your phone
 and stay logged in for 30 days (or shorter: choose after how long without use under *Log out automatically*).
@@ -145,7 +145,7 @@ after 5 attempts that device has to wait (1 minute, then 2, 4, ... up to an hour
 itself you can set a new one under *Security* without the old one (if no password is asked there). Otherwise, run
 `start.bat --reset-password` once on the PC (or set a new one straight away with `start.bat --set-password`).
 
-**HTTPS** (from 9.3b2, off by default). Without HTTPS the password travels unencrypted through your home network. Tick
+**HTTPS** (from 9.4, off by default). Without HTTPS the password travels unencrypted through your home network. Tick
 *Use HTTPS* under *Security* and restart the app. The app then creates its own certificate (in `data\https`). Your
 browser does not know who made it and warns you the first time; compare the fingerprint (SHA-256) shown under
 *Security* and continue. On the PC itself you then also open the app via `https://127.0.0.1:8765`. If you have your
@@ -167,7 +167,7 @@ about 0.01 seconds, and searching for a word usually takes 0.01 to 0.15 seconds.
 process, so the interface stays just as fast while spots are coming in. The database grows to over 1 GB.
 Fetching the comments on a spot takes a few samples and one search on the server, usually 1 to 3 seconds.
 
-*Search in descriptions* (from 9.3b1) has been tested with 2.5 million spots and test texts of 100 words on average.
+*Search in descriptions* (from 9.4) has been tested with 2.5 million spots and test texts of 100 words on average.
 The search database came to about 50 MB per 100,000 spots: 200 MB for the 412,000 spots of the last 90 days in the
 test, 1.2 GB for everything. Settings shows how big yours is. Searching for whole words takes 0.01 to 0.03 seconds,
 even with everything; with an asterisk (`season*`) 0.1 to 0.5 seconds, and up to 1.5 seconds for a very short
@@ -228,10 +228,10 @@ in the new folder creates a new `.venv` by itself the first time (about a minute
 - `data/image-cache/`: images of spots you have opened.
 - `data/descriptions.db`: the search database for *Search in descriptions* (only if you turn it on). Can be cleared
   separately under Settings; the spots themselves are in `spots.db` and stay where they are.
-- `data/auth.db` (from 9.3b2): the app's password (only as an Argon2id hash), the sessions of whoever is logged in
+- `data/auth.db` (from 9.4): the app's password (only as an Argon2id hash), the sessions of whoever is logged in
   (only as a hash) and the settings under *Security*. Deleting it (with the app closed) removes the password and logs
   everyone out.
-- `data/https/` (from 9.3b2, only with HTTPS on): `cert.pem` and `key.pem`, self-made or your own.
+- `data/https/` (from 9.4, only with HTTPS on): `cert.pem` and `key.pem`, self-made or your own.
 
 ## Adding a language
 
