@@ -240,10 +240,14 @@ def test_hold_reason_from_sync_and_sab(world, monkeypatch):
 
     class Svc:
         busy = False
+        phase = ""
         queue = {"paused": False, "status": "Idle", "slots": []}
 
         def sync_running(self):
             return self.busy
+
+        def sync_phase(self):
+            return self.phase if self.busy else ""
 
         def sab(self):
             return self
@@ -258,7 +262,9 @@ def test_hold_reason_from_sync_and_sab(world, monkeypatch):
     assert d._hold_reason(s) == 0
     svc.busy = True
     assert d._hold_reason(s) == HOLD_SYNC
-    svc.busy = False
+    svc.phase = "backfill"  # spotteridentiteit aanvullen (9.3b5): dan hoeft het niet te wachten
+    assert d._hold_reason(s) == 0
+    svc.busy, svc.phase = False, ""
     Svc.q = {"paused": False, "status": "Downloading", "slots": [{"status": "Downloading"}]}
     d._sab_checked = 0
     assert d._hold_reason(s) == HOLD_SAB

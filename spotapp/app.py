@@ -285,6 +285,11 @@ class PosterReq(BaseModel):
     name: str
 
 
+class KeyReq(BaseModel):
+    fingerprint: str
+    name: str = ""
+
+
 class CommentReq(BaseModel):
     messageid: str
     body: str
@@ -799,6 +804,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if not s:
             raise HTTPException(404, tr("Spot niet gevonden"))
         out = slim(s, svc.prefs())
+        out.update(db.spot_identity(s))  # spotter-ID en of de handtekening klopt (sinds 9.3b5)
         try:
             full = svc.spot_full(messageid)
             web = lambda u: u if (u or "").lower().startswith(("http://", "https://")) else ""  # geen javascript: e.d.
@@ -917,7 +923,46 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     # --- afzenders blokkeren ---
     @app.get("/api/blocked")
     def blocked_list():
-        return {"items": db.blocked_list(), "hidden": db.hidden_counts()}
+        return {"items": db.blocked_list(), "keys": db.blocked_keys(), "hidden": db.hidden_counts()}
+
+    # --- spotters blokkeren op hun sleutel (sinds 9.3b5) ---
+    @app.post("/api/blocked/key")
+    def block_key(req: KeyReq):
+        fp = req.fingerprint.strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", fp):
+            raise HTTPException(400, tr("Onbekende spotter"))
+        try:
+            hidden = db.block_key(fp, req.name.strip()[:80])
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        if hidden < 0:
+            raise HTTPException(404, tr("Onbekende spotter"))
+        cache.clear()
+        return {"fingerprint": fp, "hidden": hidden}
+
+    @app.post("/api/unblock/key")
+    def unblock_key(req: KeyReq):
+        try:
+            shown = db.unblock_key(req.fingerprint.strip().lower())
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        cache.clear()
+        return {"fingerprint": req.fingerprint.strip().lower(), "shown": shown}
+
+    # --- spotteridentiteit van oudere spots aanvullen (sinds 9.3b5, zie SpotService._backfill) ---
+    @app.get("/api/identity")
+    def identity_status():
+        return svc.backfill_status()
+
+    @app.post("/api/identity/pause")
+    def identity_pause():
+        svc.set_backfill_paused(True)
+        return svc.backfill_status()
+
+    @app.post("/api/identity/resume")
+    def identity_resume():
+        svc.set_backfill_paused(False)
+        return svc.backfill_status()
 
     @app.post("/api/blocked")
     def block(req: PosterReq):
@@ -1075,8 +1120,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         images["v"] = image_mode(saved)
         svc.server_changed()  # mogelijk andere server of inlog
         desc.changed()        # zoeken in omschrijvingen aan of uit, andere periode of server
-        if (int(old.get("history_days") or 0) != int(saved.get("history_days") or 0) and saved.get("nntp_user")
-                and start_scheduler):
+        if ((int(old.get("history_days") or 0) != int(saved.get("history_days") or 0)
+             or (saved.get("id_backfill") and not old.get("id_backfill"))) and saved.get("nntp_user") and start_scheduler):
             # Andere periode: meteen verder ophalen (langer) of opruimen (korter). Loopt het ophalen al, dan
             # leest dat de nieuwe instelling zelf tussendoor (zie SpotService.sync).
             svc.start_sync()

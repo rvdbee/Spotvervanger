@@ -325,6 +325,8 @@ class SpotHeader:
     stamp: int = 0
     artnum: int = 0
     owner: str = ""  # spotter-id uit de From-header (owner_of); alleen om intrekkingen te controleren
+    key: bytes = b""  # sinds 9.3b5: eigen sleutel (modulus) uit de From-header, zie check_header
+    sig: int = 0      # ...en of de handtekening klopt: SIG_TODO, SIG_VALID, SIG_INVALID of SIG_UNKNOWN
 
     @property
     def category(self) -> str:
@@ -539,6 +541,71 @@ def parse_withdrawal(subject: str, from_: str, date: str, messageid: str) -> Wit
     except ValueError:  # ook UnicodeEncodeError en ongeldige base64
         pass
     return w
+
+
+# --- Spotteridentiteit (sinds 9.3b5) ---
+# Nieuwere spots hebben een eigen sleutel (sleutelnummer 7): de From-header is dan
+# "afzender <SLEUTEL.HANDTEKENING@KOP.KOPHANDTEKENING>". De kophandtekening gaat over de titel, de kop zonder
+# laatste veld en de afzender, zoals Spotweb controleert. Veel programma's ondertekenen niet alleen de titel
+# maar het hele onderwerp (titel + " | tag"): eerst de titel proberen, dan het hele onderwerp. Nagerekend op
+# 100.000 echte koppen: zo klopt 99,9% van de spots met een eigen sleutel. Daarnaast het rekenwerk (hashcash)
+# in het message-id, net als bij intrekberichten. Oudere spots zijn ondertekend met een sleutel van Spotnet
+# zelf (sleutelnummer 2, 3 of 4); die controleren we met de bekende publieke sleutel, maar ze hebben geen
+# spotter-ID. Wat we niet kunnen nakijken (onbekend sleutelnummer, geen handtekening), is SIG_UNKNOWN.
+SIG_TODO, SIG_VALID, SIG_INVALID, SIG_UNKNOWN = 0, 1, 2, 3
+SERVER_KEYS = {k: int.from_bytes(signing.unspecial_b64(v), "big") for k, v in {
+    2: "ys8WSlqonQMWT8ubG0tAA2Q07P36E+CJmb875wSR1XH7IFhEi0CCwlUzNqBFhC+P",
+    3: "uiyChPV23eguLAJNttC/o0nAsxXgdjtvUvidV2JL+hjNzc4Tc/PPo2JdYvsqUsat",
+    4: "1k6RNDVD6yBYWR6kHmwzmSud7JkNV4SMigBrs+jFgOK5Ldzwl17mKXJhl+su/GR9"}.items()}  # zoals in Spotweb
+MAX_KEY_BITS = 4096  # Spotnet gebruikt 384 bits; een veel grotere sleutel kost alleen rekentijd
+
+
+def key_fingerprint(modulus: bytes) -> str:
+    """Vaste vingerafdruk van een sleutel: SHA-256 (hex) over de modulus zonder voorloopnullen. Langer en
+    botsingsvrij, anders dan het korte spotter-ID (CRC32)."""
+    n = int.from_bytes(modulus, "big")
+    return hashlib.sha256(n.to_bytes((n.bit_length() + 7) // 8, "big")).hexdigest()
+
+
+def check_header(subject: str, from_: str, messageid: str) -> tuple[bytes, int]:
+    """(eigen sleutel of b"", status) van een spot. subject en from_ zijn de onbewerkte headers (latin-1, zie
+    parse_withdrawal). Een eigen sleutel komt terug, ook als de handtekening niet klopt: dan zegt de status
+    dat iemand zich als die spotter voordoet (of dat het bericht onderweg is veranderd)."""
+    parts = _address(from_)
+    if not parts:
+        return b"", SIG_UNKNOWN
+    poster, local, header = parts
+    fields = header.split(".")
+    if len(fields) < 6:
+        return b"", SIG_UNKNOWN
+    keyid = int(fields[0][1]) if len(fields[0]) >= 2 and fields[0][1].isdigit() else -1
+    key = local.split(".", 1)[0]
+    try:
+        if len(key) > 50:
+            modulus = signing.unspecial_b64(key)
+            n = int.from_bytes(modulus, "big")
+            if not 64 <= n.bit_length() <= MAX_KEY_BITS:
+                return b"", SIG_INVALID
+        else:
+            modulus, n = b"", SERVER_KEYS.get(keyid, 0)
+            if not n:
+                return b"", SIG_UNKNOWN
+        signature = signing.unspecial_b64(fields[-1])
+        if not signature:
+            return modulus, SIG_INVALID
+        if modulus and not hashlib.sha1(f"<{strip_angle(messageid)}>".encode("latin-1")).hexdigest().startswith("0000"):
+            return modulus, SIG_INVALID
+        text = _signed_text(subject)
+        rest = (header[:header.rfind(".")] + poster).encode("latin-1")
+        title = text.split("|", 1)[0].strip(_PHP_WS)
+        if signing.verify(n, 65537, title.encode("latin-1") + rest, signature):
+            return modulus, SIG_VALID
+        whole = text.strip(_PHP_WS)
+        if whole != title and signing.verify(n, 65537, whole.encode("latin-1") + rest, signature):
+            return modulus, SIG_VALID
+        return modulus, SIG_INVALID
+    except ValueError:  # ook UnicodeEncodeError en ongeldige base64
+        return b"", SIG_INVALID
 
 
 def within_window(w: Withdrawal, spot_stamp: int) -> bool:

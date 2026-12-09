@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import time
 
-from .spotnet import SpotHeader, genre_of
+from .spotnet import SIG_VALID, SpotHeader, genre_of
 
 # Verzonnen titels, groepen en posters: de demo laat zien hoe het werkt zonder bestaande films of series.
 FILMS = [
@@ -81,6 +81,10 @@ def seed(db) -> int:
                       ("Het Dagblad 02-12-2026", 0, {"a": [11], "z": [2]})]:
         i += 1
         spots.append(_hdr(t, h, sub, "Duinvos", now - i * 900, i, random.randint(1, 20) * 1024 ** 3 // 4))
+    # Spotteridentiteit (sinds 9.3b5): elke afzender een eigen (nagemaakte) sleutel; de handtekening klopt
+    keys = {name: random.getrandbits(384).to_bytes(48, "big") for name in sorted({sp.poster for sp in spots})}
+    for sp in spots:
+        sp.key, sp.sig = keys[sp.poster], SIG_VALID
     # Artikelnummers in volgorde van binnenkomst (oud naar nieuw), zoals op een echte server
     spots.sort(key=lambda sp: sp.stamp)
     for n, sp in enumerate(spots, start=1):

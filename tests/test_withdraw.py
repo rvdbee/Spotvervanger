@@ -210,18 +210,35 @@ def test_sync_hides_withdrawn_spots(tmp_path, modkey):
     svc, db = _svc(tmp_path, srv)
     svc.sync()
     assert _visible(db) == ["b@spot.net", "d@spot.net"]  # geen DISPOSE-regels, geen ingetrokken spots
-    assert db.hidden_counts() == {"total": 0, "blocked": 0, "new": 0, "withdrawn": 3}
+    assert db.hidden_counts() == {"total": 0, "blocked": 0, "new": 0, "withdrawn": 3, "keys": 0}
     assert db.get_spot("a@spot.net")["hidden"] == HIDE_WITHDRAWN and db.count() == 2
     assert db.shows_list() == [] and (db.runtime_get(SWEEP_KEY) or {}).get("done")
 
 
-def test_forward_sync_looks_up_owner(tmp_path, modkey):
-    """Spot eerst, intrekbericht later: wie de spot plaatste, komt dan van de server (XOVER)."""
+def test_forward_sync_uses_stored_owner(tmp_path, modkey):
+    """Spot eerst, intrekbericht later: wie de spot plaatste, staat sinds 9.3b5 bij de spot (geen extra vraag)."""
     spots, ws = _scenario(modkey)
     srv = _server(spots)
     svc, db = _svc(tmp_path, srv)
     svc.sync()
     assert len(_visible(db)) == 5
+    srv.overview.extend({"num": 200 + i, "subject": t, "from": f, "date": date(st), "mid": m}
+                        for i, (t, f, st, m) in enumerate(ws))
+    n_cmds = len(srv.commands)
+    svc.sync()
+    assert _visible(db) == ["b@spot.net", "d@spot.net"]
+    assert not any(c.startswith("XOVER 100-100") for c in srv.commands[n_cmds:])
+
+
+def test_forward_sync_looks_up_owner(tmp_path, modkey):
+    """Een spot van een oudere versie (nog niet nagekeken): wie hem plaatste, komt dan van de server (XOVER)."""
+    spots, ws = _scenario(modkey)
+    srv = _server(spots)
+    svc, db = _svc(tmp_path, srv)
+    svc.sync()
+    db.conn().execute("UPDATE spots SET key_id = NULL, sig = 0")
+    db.conn().commit()
+    db.runtime_set("id_backfill", {"done": True, "top": 10**9})  # aanvullen even niet
     srv.overview.extend({"num": 200 + i, "subject": t, "from": f, "date": date(st), "mid": m}
                         for i, (t, f, st, m) in enumerate(ws))
     svc.sync()

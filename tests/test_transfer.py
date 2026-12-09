@@ -466,6 +466,62 @@ def test_import_fixes_types_and_unknown_flags(tmp_path, source):
     assert b2.state.db.conn().execute("SELECT COUNT(*) FROM spots").fetchone()[0] == total - 1  # zonder titel: niet
 
 
+def test_spotter_identity_and_blocked_spotters_move_along(tmp_path, source):
+    """Sinds 9.3b5 (formaat 2): spotter-ID en status per spot en de geblokkeerde spotters gaan mee. Sleutels worden
+    bij het importeren opnieuw nagerekend; wat niet klopt, valt weg (die spots worden later opnieuw nagekeken)."""
+    a, _ = source
+    db = a.state.db
+    keys = db.conn().execute("SELECT fingerprint, spotter, n FROM spot_keys ORDER BY n DESC").fetchall()
+    assert len(keys) >= 3 and db.conn().execute("SELECT COUNT(*) FROM spots WHERE sig != 1").fetchone()[0] == 0
+    hidden = db.block_key(keys[0][0], "Spammer")
+    assert hidden == keys[0][2]
+
+    def mess(c):  # een vervalste sleutel (andere vingerafdruk) en een kapotte
+        c.execute("UPDATE spot_keys SET spotter = 'nep', fingerprint = 'nep' WHERE fingerprint = ?", (keys[1][0],))
+        c.execute("UPDATE spot_keys SET modulus = '!!' WHERE fingerprint = ?", (keys[2][0],))
+    data = rezip(export_zip(a), db=mess)
+    assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("manifest.json"))["version"] == 2
+    b = make_app(tmp_path / "b")
+    st = upload(b, data)
+    assert st["job"]["state"] == "done", st["job"]
+    TestClient(b).post("/api/transfer/import", json={})
+    wait(b)
+    b2 = restart(b, tmp_path / "b")
+    new = b2.state.db
+    got = {r[0]: (r[1], r[2], r[3]) for r in new.conn().execute("SELECT fingerprint, spotter, n, blocked FROM spot_keys")}
+    assert got[keys[0][0]][:2] == (keys[0][1], keys[0][2]) and got[keys[0][0]][2]  # nog geblokkeerd
+    assert got[keys[1][0]][:2] == (keys[1][1], keys[1][2])  # opnieuw nagerekend uit de sleutel zelf
+    assert keys[2][0] not in got and "nep" not in got
+    lost = new.conn().execute("SELECT COUNT(*) FROM spots WHERE sig = 0 AND key_id IS NULL").fetchone()[0]
+    assert lost == keys[2][2]  # de spots van de kapotte sleutel: opnieuw nakijken bij het aanvullen
+    assert new.hidden_counts()["keys"] == hidden and [k["name"] for k in new.blocked_keys()] == ["Spammer"]
+
+
+def test_import_export_from_9_3b4(tmp_path, source):
+    """Een export van 9.3b3/9.3b4 (formaat 1, zonder spotteridentiteit) blijft te importeren."""
+    a, spot = source
+    v1 = ", ".join(f"{c} {t.rstrip('?')}" for c, t in transfer.V1_SPOT_COLUMNS)
+
+    def old(c):
+        cols = ", ".join(c for c, _ in transfer.V1_SPOT_COLUMNS)
+        c.execute(f"CREATE TEMP TABLE t AS SELECT {cols} FROM spots")
+        c.execute("DROP TABLE spots")
+        c.execute("DROP TABLE spot_keys")
+        c.execute(f"CREATE TABLE spots ({v1})")
+        c.execute(f"INSERT INTO spots SELECT {cols} FROM temp.t")
+    data = rezip(export_zip(a), db=old, manifest=lambda m: m.update(version=1, app_version="9.3b4"))
+    b = make_app(tmp_path / "b")
+    st = upload(b, data)
+    assert st["job"]["state"] == "done", st["job"]
+    TestClient(b).post("/api/transfer/import", json={})
+    wait(b)
+    b2 = restart(b, tmp_path / "b")
+    db = b2.state.db
+    assert db.count() == a.state.db.count()
+    assert db.conn().execute("SELECT COUNT(*) FROM spots WHERE sig != 0 OR key_id IS NOT NULL").fetchone()[0] == 0
+    assert db.get_spot(spot["messageid"])["hidden"] & HIDE_WITHDRAWN
+
+
 def test_cancel_and_failed_switch_keep_the_old_database(tmp_path, source):
     a, _ = source
     data = export_zip(a)

@@ -173,8 +173,15 @@
           <p class="hint">Wissen haalt alleen de aparte zoekdatabase weg, niet je spots. Zoeken in omschrijvingen gaat daarbij uit.</p>
         </div>
       </fieldset>
+      <fieldset id="id-box" class="hidden"><legend>Spotteridentiteit van oudere spots</legend>
+        <p class="hint">Sinds deze versie bewaart Spotvervanger bij elke spot het spotter-ID en of de handtekening klopt. Voor spots die er al stonden, haalt hij dat één keer op de achtergrond op, van nieuw naar oud, met één verbinding. Nieuwe spots gaan voor.</p>
+        <label class="chk"><input name="id_backfill" type="checkbox"> Oudere spots aanvullen</label>
+        <div class="desc-panel"><div class="desc-bar"><span id="id-fill"></span></div>
+          <p id="id-state" class="desc-state"></p>
+          <div class="update-actions"><button type="button" class="btn small" id="id-pause">Pauzeren</button></div></div>
+      </fieldset>
       <fieldset><legend>Afzenders</legend>
-        <p class="hint">Klik in de lijst op 🚫 bij een afzender om hem te blokkeren. Zijn spots verdwijnen dan overal: lijst, zoeken, tellers en series.</p>
+        <p class="hint">Klik in de lijst op 🚫 bij een afzender om hem te blokkeren. Zijn spots verdwijnen dan overal: lijst, zoeken, tellers en series. Bij een spot kun je ook de spotter zelf blokkeren (op zijn spotter-ID): dat werkt ook als hij een andere naam gebruikt.</p>
         <div id="blocked-list" class="blocked-list"></div>
         <div class="row-add"><input id="block-name" placeholder="Naam van een afzender" autocomplete="off">
           <button type="button" class="btn small" id="block-add">Blokkeren</button></div>
