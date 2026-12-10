@@ -30,6 +30,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import runtime
 from .i18n import tr
 
 log = logging.getLogger("spotapp")
@@ -55,7 +56,7 @@ _state: dict = {"icon": None}
 
 
 def supported() -> bool:
-    return sys.platform == "win32"
+    return runtime.windows()
 
 
 def is_child() -> bool:

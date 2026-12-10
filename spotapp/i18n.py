@@ -17,9 +17,10 @@ import json
 import locale
 import os
 import re
-import sys
 import time
 from pathlib import Path
+
+from . import runtime
 
 LANG_DIR = Path(__file__).parent / "static" / "lang"
 BASE = "nl"
@@ -203,7 +204,7 @@ def resolve(choice: str | None, accept: str | None = None) -> str:
 def system_lang() -> str:
     """Taal van de computer (voor het zwarte venster, waar geen browser bij is)."""
     names = []
-    if sys.platform == "win32":
+    if runtime.windows():
         try:
             import ctypes
             names.append(locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), ""))

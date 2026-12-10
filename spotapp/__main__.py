@@ -13,7 +13,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import auth, httpsport, i18n, tlscert, transfer, update, wintray
+from . import auth, httpsport, i18n, runtime, tlscert, transfer, update, wintray
 from .i18n import tr
 
 log = logging.getLogger("spotapp")
@@ -42,7 +42,7 @@ def _bind_once(host: str, port: int) -> socket.socket | None:
             s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         except (OSError, AttributeError):
             pass
-    if sys.platform != "win32":
+    if not runtime.windows():  # onder Windows zou SO_REUSEADDR een tweede app op dezelfde poort toelaten
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind((host, port))
@@ -114,7 +114,7 @@ def main():
     except OSError:
         print(tr("Poort {port} is al in gebruik: Spotvervanger draait waarschijnlijk al. Ik open {url}",
                  port=args.port, url=url))
-        if not args.no_browser:
+        if not args.no_browser and runtime.opens_browser():
             webbrowser.open(url)
         return
     sockets = [main_sock]
@@ -146,7 +146,8 @@ def main():
             print(tr("Demo: {n} voorbeeldspots toegevoegd", n=app.state.demo_added))
         print(tr("Spotvervanger {v} draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)",
                  v=update.app_version(), url=url))
-        if not args.no_browser and not restarted:  # na bijwerken laadt de open pagina zichzelf opnieuw
+        if not args.no_browser and not restarted and runtime.opens_browser():
+            # na bijwerken laadt de open pagina zichzelf opnieuw
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
         server = make_server(app, https)
         app.state.updater.restart = lambda: _stop_for_restart(app, server)
@@ -169,11 +170,8 @@ def main():
 
 
 def listen_host(arg: str | None, authz: auth.Auth) -> str:
-    """Waar de app luistert: --host als dat is opgegeven, anders de instelling bij Beveiliging ('Ook bereikbaar
-    vanaf telefoon en laptop', vanaf 9.3b9): alle adressen (0.0.0.0) of alleen deze pc."""
-    if arg is not None:
-        return arg
-    return "0.0.0.0" if authz.network else "127.0.0.1"
+    """Waar de app luistert: --host, anders de instelling bij Beveiliging (zie runtime.listen_host)."""
+    return runtime.listen_host(arg, authz.network)
 
 
 def _password_command(authz: auth.Auth, set_new: bool) -> int:
