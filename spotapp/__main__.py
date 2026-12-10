@@ -400,7 +400,9 @@ def _tray_child():
 
 
 if __name__ == "__main__":
-    if wintray.is_child():
+    # --selftest (proefstart bij bijwerken) moet altijd naar stdout schrijven: een app in het systeemvak (9.3b7 tot
+    # en met 9.4b1) geeft SPOTAPP_TRAY_CHILD door aan de proefstart, en dan kwam "OK" in het logboek terecht.
+    if wintray.is_child() and "--selftest" not in sys.argv[1:]:
         _tray_child()
     else:
         main()

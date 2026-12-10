@@ -382,9 +382,11 @@ def extract(zpath: Path, version: str, target: Path) -> dict[str, bytes]:
 
 def selftest(folder: Path, version: str) -> None:
     """Start de nieuwe versie één keer met --selftest (laadt alles, raakt geen gegevens aan)."""
+    from .wintray import CHILD_ENV
+    env = {k: v for k, v in os.environ.items() if k != CHILD_ENV}  # de proefstart draait nooit als systeemvak-app
     try:
         r = subprocess.run([str(folder / "python" / "python.exe"), "-m", "spotapp", "--selftest"],
-                           cwd=folder, capture_output=True, text=True, errors="replace", timeout=180,
+                           cwd=folder, env=env, capture_output=True, text=True, errors="replace", timeout=180,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
         raise UpdateError(N_("Proefstart van de nieuwe versie mislukt: {err}"), err=str(e))
