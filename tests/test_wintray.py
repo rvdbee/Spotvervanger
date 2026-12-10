@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+import warnings
 from pathlib import Path
 
 import pytest
@@ -283,18 +284,29 @@ def test_startup_shortcut_on_windows(tmp_path):
     assert winshortcut.remove(root, folder) and not lnk.exists()
 
 
+def test_batch_window():
+    """Alleen een cmd.exe die speciaal voor start.bat is geopend, wordt gestopt (zodat de pause wegvalt)."""
+    assert wintray.batch_window(r'C:\WINDOWS\system32\cmd.exe /c ""C:\Users\x\Spot vervanger\start.bat" "')
+    assert wintray.batch_window(r'C:\Windows\system32\cmd.exe /C "C:\x\start.bat" --no-browser')
+    assert wintray.batch_window(wintray.console_command(Path("C:/a b/start.bat"), ["--port", "1"]))
+    assert not wintray.batch_window(r'"C:\Windows\system32\cmd.exe" ')  # eigen opdrachtprompt
+    assert not wintray.batch_window(r'C:\Windows\system32\cmd.exe /k "C:\x\start.bat"')
+    assert not wintray.batch_window("cmd.exe /c dir") and not wintray.batch_window("")
+
+
+CHECK = ("import sys; sys.path.insert(0, sys.argv[1]); from spotapp import wintray; "
+         "open(sys.argv[2], 'w').write(str(wintray.close_console_later()))")
+
+
 @windows_only
 def test_close_console_later_on_windows(tmp_path):
-    """De Enter die het venster sluit: start.bat eindigt met pause, en die moet hem accepteren (ook de start.bat
-    van oudere versies, want die wordt nooit vervangen). In een nieuw venster, met spaties in het pad."""
+    """Het venster van start.bat (cmd /c) sluit zonder 'Druk op een toets': ook met de start.bat van oudere versies,
+    want die wordt nooit vervangen. In een nieuw venster, met spaties in het pad."""
     folder = tmp_path / "met spatie"
     folder.mkdir()
     bat = folder / "start.bat"
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); from spotapp import wintray; "
-            "sys.exit(0 if wintray.close_console_later() else 5)")
     bat.write_text("@echo off\r\n"
-                   f'"{sys.executable}" -c "{code}" "{ROOT}"\r\n'
-                   '>"%~dp0result.txt" echo %errorlevel%\r\n'
+                   f'"{sys.executable}" -c "{CHECK}" "{ROOT}" "%~dp0result.txt"\r\n'
                    "pause\r\n"
                    'echo klaar> "%~dp0done.txt"\r\n', encoding="utf-8")
     p = subprocess.Popen(wintray.console_command(bat, []), creationflags=wintray.CREATE_NEW_CONSOLE)
@@ -302,9 +314,33 @@ def test_close_console_later_on_windows(tmp_path):
         p.wait(30)
     except subprocess.TimeoutExpired:
         p.kill()
-        pytest.fail("pause wachtte nog op een toets: het venster zou blijven staan")
-    assert (folder / "result.txt").read_text().strip() == "0"
-    assert (folder / "done.txt").read_text().strip() == "klaar"
+        pytest.fail("pause wachtte nog op een toets: het venster zou blijven staan; "
+                    + ((folder / "result.txt").read_text() if (folder / "result.txt").exists() else "geen uitkomst"))
+    for _ in range(40):  # python schrijft de uitkomst net na het stoppen van cmd.exe
+        if (folder / "result.txt").exists() and (folder / "result.txt").read_text():
+            break
+        time.sleep(0.25)
+    assert (folder / "result.txt").read_text() == "True"
+    assert not (folder / "done.txt").exists()  # de rest van start.bat (pause) is overgeslagen
+
+
+@windows_only
+def test_own_prompt_stays_on_windows(tmp_path):
+    """In een eigen opdrachtprompt (cmd /k) blijft die gewoon staan."""
+    bat = tmp_path / "eigen.bat"
+    bat.write_text("@echo off\r\n"
+                   f'"{sys.executable}" -c "{CHECK}" "{ROOT}" "%~dp0result.txt"\r\n'
+                   'echo klaar> "%~dp0done.txt"\r\n', encoding="utf-8")
+    p = subprocess.Popen(f'cmd.exe /d /k "{bat}"', creationflags=wintray.CREATE_NEW_CONSOLE)
+    try:
+        for _ in range(60):
+            if (tmp_path / "done.txt").exists():
+                break
+            time.sleep(0.5)
+        assert (tmp_path / "result.txt").read_text() == "False"
+        assert (tmp_path / "done.txt").exists() and p.poll() is None  # de prompt draait nog
+    finally:
+        p.kill()
 
 
 def _taskbar_works() -> bool:
@@ -375,6 +411,7 @@ def test_tray_start_on_windows(tmp_path):
                     pass
             else:
                 pytest.fail("de app draait niet verder in het venster: " + _log(data))
+            warnings.warn("geen taakbalk op deze machine: alleen de terugval naar het venster getest")
             return
         assert con.wait(90) == 0, _log(data)
         pid = int((data / "logs" / "tray-ready").read_text(encoding="utf-8"))

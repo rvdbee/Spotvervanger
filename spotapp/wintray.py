@@ -23,6 +23,7 @@ import ctypes
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -197,44 +198,64 @@ def _echo(logf: Path, pos: int) -> int:
     return pos
 
 
+def batch_window(cmdline: str) -> bool:
+    """Is dit cmd.exe speciaal voor een batchbestand gestart (cmd /c ...start.bat: dubbelklikken, een
+    snelkoppeling, de map Opstarten, PowerShell)? Niet bij een eigen opdrachtprompt (cmd zonder /c, of /k)."""
+    m = re.search(r'(?i)(?:^|\s)/([ck])(?=[\s"]|$)', cmdline or "")
+    return bool(m) and m.group(1).lower() == "c" and ".bat" in cmdline.lower()
+
+
 def close_console_later() -> bool:
-    """start.bat eindigt met 'pause'. Een Enter alvast in de invoer van dit venster zetten, zodat die pause meteen
-    voorbij is en het venster sluit zodra wij stoppen. Werkt met elke start.bat (die wordt bij bijwerken nooit
-    vervangen). Lukt het niet, dan blijft het venster gewoon staan."""
+    """start.bat eindigt met 'pause' (ook in oudere versies: start.bat wordt bij bijwerken nooit vervangen). Is het
+    venster speciaal voor start.bat geopend (zie batch_window), dan stoppen we die cmd.exe hier; het venster sluit
+    dan zodra wij stoppen, zonder 'Druk op een toets'. In een eigen opdrachtprompt blijft alles staan.
+    (Een Enter vooraf in de invoer zetten werkt niet: pause gooit die eerst weg, gezien in Actions.)"""
     if not supported():
         return False
     try:
-        from ctypes import wintypes
-
-        class KEY_EVENT_RECORD(ctypes.Structure):
-            _fields_ = [("bKeyDown", wintypes.BOOL), ("wRepeatCount", wintypes.WORD),
-                        ("wVirtualKeyCode", wintypes.WORD), ("wVirtualScanCode", wintypes.WORD),
-                        ("uChar", wintypes.WCHAR), ("dwControlKeyState", wintypes.DWORD)]
-
-        class INPUT_RECORD(ctypes.Structure):
-            _fields_ = [("EventType", wintypes.WORD), ("Event", KEY_EVENT_RECORD)]
-
+        from ctypes import wintypes as w
         k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        k32.CreateFileW.restype = wintypes.HANDLE
-        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
-                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        k32.WriteConsoleInputW.argtypes = [wintypes.HANDLE, ctypes.POINTER(INPUT_RECORD), wintypes.DWORD,
-                                           ctypes.POINTER(wintypes.DWORD)]
-        k32.WriteConsoleInputW.restype = wintypes.BOOL
-        k32.CloseHandle.argtypes = [wintypes.HANDLE]
-        h = k32.CreateFileW("CONIN$", 0x80000000 | 0x40000000, 0x1 | 0x2, None, 3, 0, None)
-        if not h or h == wintypes.HANDLE(-1).value:
+        ntdll = ctypes.WinDLL("ntdll")
+        k32.OpenProcess.restype = w.HANDLE
+        k32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+        k32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
+        k32.GetConsoleProcessList.restype = w.DWORD
+        k32.GetConsoleProcessList.argtypes = [ctypes.POINTER(w.DWORD), w.DWORD]
+        k32.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
+        k32.CloseHandle.argtypes = [w.HANDLE]
+        ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+        ntdll.NtQueryInformationProcess.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.ULONG,
+                                                    ctypes.POINTER(w.ULONG)]
+        parent = os.getppid()
+        pids = (w.DWORD * 64)()
+        n = k32.GetConsoleProcessList(pids, 64)
+        if parent not in list(pids[:min(n, 64)]):  # niet in hetzelfde venster
+            return False
+        h = k32.OpenProcess(0x1000 | 0x0001, False, parent)  # QUERY_LIMITED_INFORMATION, TERMINATE
+        if not h:
             return False
         try:
-            recs = (INPUT_RECORD * 2)()
-            for i, down in enumerate((True, False)):
-                recs[i].EventType = 0x0001  # KEY_EVENT
-                recs[i].Event = KEY_EVENT_RECORD(down, 1, 0x0D, 0x1C, "\r", 0)
-            n = wintypes.DWORD()
-            return bool(k32.WriteConsoleInputW(h, recs, 2, ctypes.byref(n))) and n.value == 2
+            name = ctypes.create_unicode_buffer(1024)
+            size = w.DWORD(len(name))
+            if not k32.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size)):
+                return False
+            if Path(name.value).name.lower() != "cmd.exe":
+                return False
+
+            class UNICODE_STRING(ctypes.Structure):
+                _fields_ = [("Length", w.USHORT), ("MaximumLength", w.USHORT), ("Buffer", ctypes.c_void_p)]
+
+            buf = ctypes.create_string_buffer(65536)
+            got = w.ULONG()
+            if ntdll.NtQueryInformationProcess(h, 60, buf, len(buf), ctypes.byref(got)) != 0:  # opdrachtregel
+                return False
+            us = UNICODE_STRING.from_buffer(buf)
+            if not us.Buffer or not batch_window(ctypes.wstring_at(us.Buffer, us.Length // 2)):
+                return False
+            return bool(k32.TerminateProcess(h, 0))
         finally:
             k32.CloseHandle(h)
-    except Exception:  # noqa: BLE001 - dan blijft het venster staan; geen probleem
+    except Exception:  # noqa: BLE001 - dan blijft het venster staan (met 'Druk op een toets'); geen probleem
         return False
 
 
