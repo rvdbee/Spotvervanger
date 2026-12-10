@@ -202,7 +202,7 @@ Niet gepland, alleen als er vraag naar is.
 Spotvervanger blijft één product met meerdere distributievormen.
 
 Releasevolgorde:
-1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit), 9.3b6 (Mijn filters, sorteren en verder laden), 9.3b7 (pictogram in het systeemvak onder Windows), 9.3b8 (reactie-compatibiliteit met Spotnet) en 9.3b9 (netwerk als instelling, venster van het systeemvak), zo nodig gevolgd door meer.
+1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit), 9.3b6 (Mijn filters, sorteren en verder laden), 9.3b7 (pictogram in het systeemvak onder Windows), 9.3b8 (reactie-compatibiliteit met Spotnet), 9.3b9 (netwerk als instelling, venster van het systeemvak) en 9.3b10 (Opslaan bewaart ook Beveiliging, knop Nu herstarten), zo nodig gevolgd door meer.
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 10.0: native Linux-ondersteuning.
@@ -437,7 +437,7 @@ Not planned, only if there is demand.
 Spotvervanger stays one product with several forms of distribution.
 
 Release order:
-1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity), 9.3b6 (My filters, sorting and loading more), 9.3b7 (system tray icon on Windows), 9.3b8 (comment compatibility with Spotnet) and 9.3b9 (network as a setting, system tray window), followed by more if needed.
+1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity), 9.3b6 (My filters, sorting and loading more), 9.3b7 (system tray icon on Windows), 9.3b8 (comment compatibility with Spotnet), 9.3b9 (network as a setting, system tray window) and 9.3b10 (Save also stores Security, Restart now button), followed by more if needed.
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 10.0: native Linux support.

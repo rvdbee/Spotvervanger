@@ -1494,6 +1494,7 @@ document.addEventListener("click", (e) => {
   if (e.target.dataset.close) $("#" + e.target.dataset.close).classList.add("hidden");
   if (e.target.matches("[data-open-settings]")) { e.preventDefault(); setMenu(false); openSettings(); }
   if (e.target.matches("[data-open-update]")) { e.preventDefault(); setMenu(false); openUpdate(); }
+  if (e.target.matches("[data-restart-now]")) { e.preventDefault(); e.target.closest(".toast")?.remove(); restartNow(); }
   if (e.target.matches("[data-xfer]")) { e.preventDefault(); openTransfer(e.target.dataset.xfer); }
   if (e.target.matches("[data-search-all]")) { e.preventDefault(); leaveFilter(); state.category = ""; renderCats(); loadList().catch(toastError); }
 });
@@ -1737,8 +1738,13 @@ function renderSecurity() {
       + " " + (h.self_made ? t("Zelfgemaakt certificaat, geldig tot {date}.", { date: fmtFull(h.until) })
         : t("Eigen certificaat (cert.pem en key.pem)."));
   }
-  if (!h.error && s.https !== !!h.on) info += (info ? " " : "") + t("Wordt actief na een herstart van Spotvervanger.");
+  const httpsPending = !h.error && s.https !== !!h.on;
+  if (httpsPending) info += (info ? " " : "") + t("Wordt actief na een herstart van Spotvervanger.");
   $("#sec-https-info").textContent = info;
+  // Nu herstarten: als netwerk of HTTPS anders is ingesteld dan waarmee de app nu draait
+  const netPending = !s.host_arg && !!s.network !== (s.listen === "network");
+  $("#sec-restart").classList.toggle("hidden", !(s.here && s.can_restart && (netPending || httpsPending)));
+  $("#sec-restart").disabled = false;
   $("#sec-current-box").classList.toggle("hidden", !s.password);
   $("#sec-current-hint").textContent = s.trusted ? t("Vergeten? Op deze pc mag je dit leeg laten.")
     : t("Nodig om het wachtwoord te wijzigen of te verwijderen, of om een wachtwoordvraag uit te zetten.");
@@ -1761,19 +1767,37 @@ async function saveSecurity(body, done) {
   secError("");
   body.current = $("#sec-current").value;
   let r;
-  try { r = await api("/api/auth/settings", { method: "POST", body }); } catch (err) { return secError(err.message); }
+  try { r = await api("/api/auth/settings", { method: "POST", body }); } catch (err) { secError(err.message); return false; }
   await loadSecurity(r);
-  if (r.required && !r.logged_in) return location.assign("/login");  // bijv. net het wachtwoord verwijderd
-  toast(esc(done), "ok", 6000);
+  if (r.required && !r.logged_in) { location.assign("/login"); return false; }  // bijv. net het wachtwoord verwijderd
+  const restart = ("network" in body || "https" in body) && r.here && r.can_restart;
+  toast(esc(done) + (restart ? ` <a href="#" data-restart-now>${esc(t("Nu herstarten"))}</a>` : ""), "ok",
+    restart ? 15000 : 6000);
+  return true;
 }
-$("#sec-save").onclick = () => {
+// Nu herstarten (netwerk of HTTPS meteen laten gelden). Zonder nieuw browservenster; deze pagina laadt daarna opnieuw.
+async function restartNow(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/restart", { method: "POST" });
+    toast(esc(t("Spotvervanger start opnieuw…")), "ok");
+    setTimeout(() => location.reload(), 8000);
+  } catch (err) {
+    toastError(err);
+    if (btn) btn.disabled = false;
+  }
+}
+$("#sec-restart").onclick = (e) => restartNow(e.currentTarget);
+// Wat er bij Beveiliging is veranderd: { body, msg }, { error } of {} (niets). Ook voor de knop Opslaan onderaan,
+// anders zou een wijziging hier stil verloren gaan.
+function securityChanges() {
   const s = sec, body = {};
-  if (!s) return;
+  if (!s || s.ask_network === undefined) return {};
   const net = $("#sec-network").checked, here = $("#sec-local").checked;
   const idle = Number($("#sec-idle").value), https = $("#sec-https").checked;
   if (net !== s.ask_network) {
     body.ask_network = net;
-    if (!net && !$("#sec-network-ok").checked) return secError(t("Bevestig eerst dat je het risico begrijpt"));
+    if (!net && !$("#sec-network-ok").checked) return { error: t("Bevestig eerst dat je het risico begrijpt") };
     body.confirm = !net;
   }
   if (here !== s.ask_local) body.ask_local = here;
@@ -1783,15 +1807,21 @@ $("#sec-save").onclick = () => {
   if (listen !== !!s.network) body.network = listen;
   const pw = $("#sec-new").value, pw2 = $("#sec-new2").value;
   if (pw || pw2) {
-    if (pw !== pw2) return secError(t("De twee wachtwoorden zijn niet gelijk"));
+    if (pw !== pw2) return { error: t("De twee wachtwoorden zijn niet gelijk") };
     body.password = pw;
   }
-  if (!Object.keys(body).length) return secError(t("Er is niets gewijzigd"));
+  if (!Object.keys(body).length) return {};
   const msg = body.password ? t("Wachtwoord opgeslagen. Andere apparaten moeten opnieuw inloggen.")
     : "https" in body ? t("Opgeslagen. Start Spotvervanger opnieuw om HTTPS aan of uit te zetten.")
       : "network" in body ? t("Opgeslagen. Het geldt na een herstart van Spotvervanger.")
-      : t("Beveiliging opgeslagen");
-  saveSecurity(body, msg);
+        : t("Beveiliging opgeslagen");
+  return { body, msg };
+}
+$("#sec-save").onclick = () => {
+  const c = securityChanges();
+  if (c.error) return secError(c.error);
+  if (!c.body) return secError(t("Er is niets gewijzigd"));
+  saveSecurity(c.body, c.msg);
 };
 const removeLabel = () => t("Wachtwoord verwijderen");
 $("#sec-remove").onclick = (e) => {
@@ -1858,7 +1888,16 @@ $("#settings-form").addEventListener("submit", async (e) => {
   btn.disabled = true;
   btn.textContent = t("Opslaan…");
   let saved;
-  try { saved = await saveSettings(); } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = t("Opslaan"); }
+  try {
+    // Eerst wat er bij Beveiliging is veranderd (die heeft een eigen knop, maar Opslaan moet het ook bewaren)
+    const sc = securityChanges();
+    if (sc.error) secError(sc.error);
+    if (sc.error || (sc.body && !(await saveSecurity(sc.body, sc.msg)))) {
+      $("#sec-box").scrollIntoView({ block: "center" });
+      return;
+    }
+    saved = await saveSettings();
+  } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = t("Opslaan"); }
   if (await secretForgotten(saved)) return;
   const f = $("#settings-form");
   // Andere taal, of andere keuze voor afbeeldingen (die zit in de Content-Security-Policy van de pagina): opnieuw laden
