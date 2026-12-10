@@ -57,7 +57,7 @@ def _bind_once(host: str, port: int) -> socket.socket | None:
 def main():
     i18n.use(i18n.system_lang())  # tot de database open is: de taal van de computer
     ap = argparse.ArgumentParser(description="Spotvervanger")
-    ap.add_argument("--host", default="127.0.0.1", help=tr("0.0.0.0 om ook vanaf telefoon/laptop te openen"))
+    ap.add_argument("--host", default=None, help=tr("0.0.0.0 om ook vanaf telefoon/laptop te openen"))
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--data", default=None, help=tr("map voor database en NZB-cache (standaard ./data)"))
     ap.add_argument("--demo", action="store_true", help=tr("vul de database met voorbeeldspots om de app te proberen"))
@@ -105,6 +105,8 @@ def main():
             log.exception(tr("Versie {v} start niet goed, terug naar de vorige versie", v=lay.version))
             sys.exit(update.RESTART_CODE)
         raise
+    host_arg = args.host is not None
+    args.host = listen_host(args.host, authz)
     https = _https(authz, data) if (authz.https or args.https) and not args.no_https else {"on": False}
     url = f"{'https' if https['on'] else 'http'}://127.0.0.1:{args.port}"
     try:
@@ -130,6 +132,7 @@ def main():
         from .app import create_app
         app = create_app(demo=args.demo, layout=lay, auth=authz)
         app.state.https = https
+        app.state.host_arg = host_arg
         ip = auth.ip_of(args.host)
         app.state.listen = "local" if args.host == "localhost" or (ip and ip.is_loopback) else "network"
         if app.state.listen == "network":
@@ -163,6 +166,14 @@ def main():
         raise
     if getattr(app.state, "exit_code", 0):
         sys.exit(app.state.exit_code)
+
+
+def listen_host(arg: str | None, authz: auth.Auth) -> str:
+    """Waar de app luistert: --host als dat is opgegeven, anders de instelling bij Beveiliging ('Ook bereikbaar
+    vanaf telefoon en laptop', vanaf 9.3b9): alle adressen (0.0.0.0) of alleen deze pc."""
+    if arg is not None:
+        return arg
+    return "0.0.0.0" if authz.network else "127.0.0.1"
 
 
 def _password_command(authz: auth.Auth, set_new: bool) -> int:

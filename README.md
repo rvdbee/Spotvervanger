@@ -142,8 +142,10 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 
 ## Vanaf telefoon of laptop
 
-Standaard is de app alleen op je eigen pc bereikbaar. Start met `start.bat --host 0.0.0.0` en open
-`http://<ip-van-je-pc>:8765` om hem ook op je telefoon of laptop te gebruiken. Op een telefoon (vanaf 9.4) zit het
+Standaard is de app alleen op je eigen pc bereikbaar. Zet bij Instellingen → *Beveiliging* *Ook bereikbaar vanaf
+telefoon en laptop in je netwerk* aan en start Spotvervanger opnieuw (vanaf 9.4; dat geldt dan bij elke start, ook
+met het pictogram in het systeemvak). Starten met `start.bat --host 0.0.0.0` kan ook en gaat voor die instelling.
+Open daarna `http://<ip-van-je-pc>:8765` om hem ook op je telefoon of laptop te gebruiken. Op een telefoon (vanaf 9.4) zit het
 menu met categorieën achter de knop ☰ linksboven en staat het zoekveld over de hele breedte.
 
 **Wachtwoord** (vanaf 9.4). Op de pc zelf (`127.0.0.1`) blijft alles zoals het was: geen wachtwoord. Via het

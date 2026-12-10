@@ -142,8 +142,10 @@ Want to look around first without setting anything up? Double-click **`start-dem
 
 ## From your phone or laptop
 
-By default the app can only be reached from your own PC. Start it with `start.bat --host 0.0.0.0` and open
-`http://<your-pc's-ip>:8765` to use it on your phone or laptop as well. On a phone (from 9.4) the category menu sits
+By default the app can only be reached from your own PC. In Settings → *Security*, switch on *Also reachable from
+phones and laptops on your network* and restart Spotvervanger (from 9.4; it then applies at every start, also with
+the system tray icon). Starting with `start.bat --host 0.0.0.0` also works and takes precedence over that setting.
+Then open `http://<your-pc's-ip>:8765` to use it on your phone or laptop as well. On a phone (from 9.4) the category menu sits
 behind the ☰ button at the top left and the search field spans the full width.
 
 **Password** (from 9.4). On the PC itself (`127.0.0.1`) everything stays as it was: no password. Over the network,

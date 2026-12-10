@@ -42,6 +42,7 @@ READY_ENV = "SPOTAPP_TRAY_READY"  # alleen als er een zwart venster op ons wacht
 LOG_NAME = "spotvervanger.log"
 LOG_MAX = 2 << 20                # groter dan dit: bij het starten wordt hij spotvervanger.log.1
 TRAY_UNAVAILABLE = 3             # exitcode: geen pictogram mogelijk (geen taakbalk)
+HANDED_OFF = 76                  # exitcode van het zwarte venster: draait nu in het systeemvak (start.bat: geen pause)
 TASKBAR_WAIT = 60                # zo lang wachten op de taakbalk (bij aanmelden in Windows is die er soms nog niet)
 AUTOSTART_ARGS = "--no-browser"  # starten bij aanmelden: geen browservenster openen
 
@@ -117,8 +118,8 @@ def _spawn(cmd, *, cwd, env, flags: int) -> subprocess.Popen:
 
 def hand_off(data: Path, argv: list[str]) -> int | None:
     """In het zwarte venster: start de app zonder venster en wacht tot hij draait.
-    0 = draait (het venster mag dicht), 1 = mislukt (foutmelding staat in het venster),
-    None = geen pictogram mogelijk: gewoon in dit venster verder."""
+    HANDED_OFF = draait (start.bat vanaf 9.3b9 slaat dan de pause over), 1 = mislukt (foutmelding staat in het
+    venster), None = geen pictogram mogelijk: gewoon in dit venster verder."""
     pyw = _pythonw()
     if pyw is None:
         print(tr("pythonw.exe niet gevonden; Spotvervanger draait gewoon in dit venster."))
@@ -148,14 +149,11 @@ def hand_off(data: Path, argv: list[str]) -> int | None:
             code = child.poll()
             if _ready_from(ready, child.pid):
                 _echo(logf, pos)
-                print(tr("Spotvervanger draait nu in het systeemvak. Dit venster sluit vanzelf."))
-                close_console_later()
-                return 0
+                return _console_done()
             if code is not None:
                 _echo(logf, pos)
                 if code == 0:  # draaide al (poort bezet): de browser is geopend
-                    close_console_later()
-                    return 0
+                    return _console_done(running=False)
                 if code == TRAY_UNAVAILABLE:
                     print(tr("Het pictogram in het systeemvak lukte niet; Spotvervanger draait nu gewoon in dit "
                              "venster."))
@@ -167,6 +165,21 @@ def hand_off(data: Path, argv: list[str]) -> int | None:
     except KeyboardInterrupt:
         child.terminate()
         return 1
+
+
+def _console_done(running: bool = True) -> int:
+    """Overgegeven. Is dit venster speciaal voor start.bat geopend (dubbelklikken, snelkoppeling, Opstarten), dan
+    sluit het nu. In een eigen opdrachtprompt blijft die staan: start.bat (vanaf 9.3b9) gaat dan zonder pause terug
+    naar de prompt; een oudere start.bat vraagt nog om een toets."""
+    batch = close_console_later(terminate=False)
+    # Alleen dat cmd.exe en wij in dit venster: dan gaat het dicht (niet als het bijvoorbeeld PowerShell is)
+    alone = batch and set(console_pids()) <= {os.getpid(), os.getppid()}
+    if running:
+        print(tr("Spotvervanger draait nu in het systeemvak. Dit venster sluit vanzelf.") if alone
+              else tr("Spotvervanger draait nu in het systeemvak; je kunt dit venster gewoon sluiten."))
+    if batch:
+        close_console_later()  # de pause van een oudere start.bat valt zo ook weg
+    return HANDED_OFF
 
 
 def _ready_from(ready: Path, pid: int) -> bool:
@@ -205,10 +218,27 @@ def batch_window(cmdline: str) -> bool:
     return bool(m) and m.group(1).lower() == "c" and ".bat" in cmdline.lower()
 
 
-def close_console_later() -> bool:
+def console_pids() -> list[int]:
+    """De processen in dit venster (leeg als dat niet na te gaan is)."""
+    if not supported():
+        return []
+    try:
+        from ctypes import wintypes as w
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetConsoleProcessList.restype = w.DWORD
+        k32.GetConsoleProcessList.argtypes = [ctypes.POINTER(w.DWORD), w.DWORD]
+        pids = (w.DWORD * 64)()
+        n = k32.GetConsoleProcessList(pids, 64)
+        return list(pids[:n]) if 0 < n <= 64 else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def close_console_later(terminate: bool = True) -> bool:
     """start.bat eindigt met 'pause' (ook in oudere versies: start.bat wordt bij bijwerken nooit vervangen). Is het
     venster speciaal voor start.bat geopend (zie batch_window), dan stoppen we die cmd.exe hier; het venster sluit
     dan zodra wij stoppen, zonder 'Druk op een toets'. In een eigen opdrachtprompt blijft alles staan.
+    terminate=False: alleen nagaan of dat zo is.
     (Een Enter vooraf in de invoer zetten werkt niet: pause gooit die eerst weg, gezien in Actions.)"""
     if not supported():
         return False
@@ -219,17 +249,13 @@ def close_console_later() -> bool:
         k32.OpenProcess.restype = w.HANDLE
         k32.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
         k32.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)]
-        k32.GetConsoleProcessList.restype = w.DWORD
-        k32.GetConsoleProcessList.argtypes = [ctypes.POINTER(w.DWORD), w.DWORD]
         k32.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
         k32.CloseHandle.argtypes = [w.HANDLE]
         ntdll.NtQueryInformationProcess.restype = ctypes.c_long
         ntdll.NtQueryInformationProcess.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.ULONG,
                                                     ctypes.POINTER(w.ULONG)]
         parent = os.getppid()
-        pids = (w.DWORD * 64)()
-        n = k32.GetConsoleProcessList(pids, 64)
-        if parent not in list(pids[:min(n, 64)]):  # niet in hetzelfde venster
+        if parent not in console_pids():  # niet in hetzelfde venster
             return False
         h = k32.OpenProcess(0x1000 | 0x0001, False, parent)  # QUERY_LIMITED_INFORMATION, TERMINATE
         if not h:
@@ -252,7 +278,7 @@ def close_console_later() -> bool:
             us = UNICODE_STRING.from_buffer(buf)
             if not us.Buffer or not batch_window(ctypes.wstring_at(us.Buffer, us.Length // 2)):
                 return False
-            return bool(k32.TerminateProcess(h, 0))
+            return bool(k32.TerminateProcess(h, 0)) if terminate else True
         finally:
             k32.CloseHandle(h)
     except Exception:  # noqa: BLE001 - dan blijft het venster staan (met 'Druk op een toets'); geen probleem
