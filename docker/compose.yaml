@@ -1,0 +1,38 @@
+# Spotvervanger met Docker Compose. Uitleg (ook voor Synology, QNAP, Unraid en Raspberry Pi): docs/docker.md.
+#
+#   docker compose up -d          starten (en na elke wijziging hier)
+#   docker compose logs           het log, met de instellink voor je eerste wachtwoord
+#   docker compose pull && docker compose up -d     bijwerken naar de nieuwste image
+#
+# De app is daarna te openen op http://<adres-van-je-NAS>:8765.
+services:
+  spotvervanger:
+    image: ghcr.io/rvdbee/spotvervanger:latest   # of :beta voor bètaversies, of een vaste versie zoals :9.4
+    container_name: spotvervanger
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    volumes:
+      # Alles van Spotvervanger: spots, instellingen, wachtwoord, certificaat, back-ups. Maak de map eerst zelf aan
+      # (mkdir data), anders maakt Docker hem als root en kan de app er niet in schrijven. Op een lokale schijf van
+      # je NAS, niet op een netwerkshare (SMB/NFS): SQLite heeft betrouwbare bestandsvergrendeling nodig.
+      - ./data:/data
+    environment:
+      TZ: Europe/Amsterdam
+      # Namen waarmee je de app opent, behalve IP-adressen (die werken altijd), bijvoorbeeld nas.local
+      # SPOTAPP_ALLOW_HOSTS: nas.local
+      # Namen en IP-adressen voor het zelfgemaakte HTTPS-certificaat (Instellingen > Beveiliging)
+      # SPOTAPP_HTTPS_NAMES: nas.local,192.168.1.10
+      # Adres of netwerk van je reverse proxy, als je die gebruikt (anders weglaten)
+      # SPOTAPP_TRUSTED_PROXIES: 172.20.0.0/16
+    # Draait als gebruiker 1000:1000. Is de map ./data van een ander nummer (Synology vaak 1026:100,
+    # Unraid 99:100), zet dat dan hier:
+    # user: "1026:100"
+    stop_grace_period: 30s   # tijd om ophalen, indexeren en de databases netjes af te sluiten
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

@@ -1719,6 +1719,11 @@ function renderSecurity() {
   if (s.sessions) lines.push(t("Actieve inlogsessies: {n}.", { n: fmtNum(s.sessions) }));
   $("#sec-state").textContent = lines.join(" ");
   $("#sec-unavailable").classList.toggle("hidden", s.available);
+  // Docker: geen 'pc zelf', de container luistert altijd op het netwerk en herstart via docker (zie runtime.py)
+  $("#sec-listen-box").classList.toggle("hidden", !!s.docker);
+  $("#sec-local-box").classList.toggle("hidden", !!s.docker);
+  $("#sec-https-hint").classList.toggle("hidden", !!s.docker);
+  $("#sec-https-docker").classList.toggle("hidden", !s.docker);
   $("#sec-listen").checked = !!s.network;
   $("#sec-listen").disabled = !s.here;
   const listenInfo = s.host_arg ? t("Deze keer gestart met --host; dat gaat voor deze instelling.")
@@ -1739,7 +1744,8 @@ function renderSecurity() {
         : t("Eigen certificaat (cert.pem en key.pem)."));
   }
   const httpsPending = !h.error && s.https !== !!h.on;
-  if (httpsPending) info += (info ? " " : "") + t("Wordt actief na een herstart van Spotvervanger.");
+  if (httpsPending) info += (info ? " " : "") + (s.docker ? t("Wordt actief na een herstart van de container.")
+    : t("Wordt actief na een herstart van Spotvervanger."));
   $("#sec-https-info").textContent = info;
   // Nu herstarten: als netwerk of HTTPS anders is ingesteld dan waarmee de app nu draait
   const netPending = !s.host_arg && !!s.network !== (s.listen === "network");
@@ -1812,7 +1818,8 @@ function securityChanges() {
   }
   if (!Object.keys(body).length) return {};
   const msg = body.password ? t("Wachtwoord opgeslagen. Andere apparaten moeten opnieuw inloggen.")
-    : "https" in body ? t("Opgeslagen. Start Spotvervanger opnieuw om HTTPS aan of uit te zetten.")
+    : "https" in body ? (s.docker ? t("Opgeslagen. Herstart de container om HTTPS aan of uit te zetten.")
+      : t("Opgeslagen. Start Spotvervanger opnieuw om HTTPS aan of uit te zetten."))
       : "network" in body ? t("Opgeslagen. Het geldt na een herstart van Spotvervanger.")
         : t("Beveiliging opgeslagen");
   return { body, msg };

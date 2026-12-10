@@ -19,8 +19,18 @@
       <p class="err-text hidden" id="login-err" role="alert"></p>
       <button class="btn primary" type="submit" id="login-btn">Inloggen</button>
     </form>
+    <form id="setup-form" class="hidden" novalidate>
+      <input type="text" name="username" autocomplete="username" value="spotvervanger" hidden>
+      <p class="hint">Kies een wachtwoord voor Spotvervanger. Minstens 8 tekens. Lang is beter dan ingewikkeld, bijvoorbeeld een paar losse woorden.</p>
+      <label>Nieuw wachtwoord <input id="setup-pw" type="password" autocomplete="new-password" maxlength="1024"></label>
+      <label>Nieuw wachtwoord herhalen <input id="setup-pw2" type="password" autocomplete="new-password" maxlength="1024"></label>
+      <p class="err-text hidden" id="setup-err" role="alert"></p>
+      <button class="btn primary" type="submit" id="setup-btn">Wachtwoord instellen</button>
+    </form>
     <p class="hint hidden" id="login-setup">Op deze Spotvervanger is nog geen wachtwoord ingesteld. Stel er op de pc waar hij draait een in bij Instellingen → Beveiliging; daarna kun je hier inloggen.</p>
+    <p class="hint hidden" id="login-setup-docker">Op deze Spotvervanger is nog geen wachtwoord ingesteld. Open de instellink uit het log van de container (docker logs spotvervanger), of stel er een in met: docker exec -it spotvervanger spotvervanger --set-password</p>
     <p class="hint" id="login-forgot">Wachtwoord vergeten? Stel op de pc waar Spotvervanger draait een nieuw in bij Instellingen → Beveiliging, of start hem daar één keer met --reset-password.</p>
+    <p class="hint hidden" id="login-forgot-docker">Wachtwoord vergeten? Gebruik: docker exec -it spotvervanger spotvervanger --reset-password. In het log van de container staat dan een nieuwe instellink.</p>
   </div>
 </main>
 <script src="/static/login.js?v=20"></script>

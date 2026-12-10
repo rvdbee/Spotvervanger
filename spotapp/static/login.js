@@ -71,6 +71,36 @@ async function login(retried = false) {
   $("#login-pw").select();
 }
 
+// Docker: het eerste wachtwoord via de instellink uit het log van de container (/login#setup=<code>)
+function showSetup(code) {
+  $("#setup-form").classList.remove("hidden");
+  const err = (text) => { $("#setup-err").textContent = text; $("#setup-err").classList.toggle("hidden", !text); };
+  $("#setup-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pw = $("#setup-pw").value, pw2 = $("#setup-pw2").value;
+    if (!pw) return $("#setup-pw").focus();
+    if (pw !== pw2) return err(t("De twee wachtwoorden zijn niet gelijk"));
+    const btn = $("#setup-btn");
+    btn.disabled = true;
+    let r, data = {};
+    try {
+      r = await fetch("/api/auth/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ token: code, password: pw }),
+      });
+      try { data = await r.json(); } catch { /* leeg */ }
+    } catch {
+      btn.disabled = false;
+      return err(t("Spotvervanger is niet bereikbaar. Draait hij nog?"));
+    }
+    if (r.ok) return location.replace("/");  // zonder de code in de adresbalk
+    btn.disabled = false;
+    err(data.detail || t("Fout {status}", { status: r.status }));
+  });
+  $("#setup-pw").focus();
+}
+
 async function loadAuth() {
   const a = await (await fetch("/api/auth")).json();
   csrf = a.csrf || csrf;
@@ -88,11 +118,18 @@ async function loadAuth() {
   let a = null;
   try { a = await loadAuth(); } catch { /* dan gewoon het formulier */ }
   if (a && (!a.required || a.logged_in)) return location.replace("/");
+  const code = new URLSearchParams(location.hash.slice(1)).get("setup");
   if (a && !a.password) {  // nog geen wachtwoord: inloggen kan niet, uitleg wat wel
     $("#login-form").classList.add("hidden");
     $("#login-forgot").classList.add("hidden");
-    $("#login-setup").classList.remove("hidden");
+    if (a.docker && code) return showSetup(code);
+    $(a.docker ? "#login-setup-docker" : "#login-setup").classList.remove("hidden");
     return;
+  }
+  if (code) history.replaceState(null, "", location.pathname);  // instellink al gebruikt: gewoon inloggen
+  if (a && a.docker) {
+    $("#login-forgot").classList.add("hidden");
+    $("#login-forgot-docker").classList.remove("hidden");
   }
   if (a && a.wait) wait(a.wait);
   $("#login-form").addEventListener("submit", (e) => { e.preventDefault(); login(); });

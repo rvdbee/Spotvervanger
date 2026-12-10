@@ -124,7 +124,9 @@ def test_every_api_route_is_protected(env):
     set_password(app)
     c = phone(app)
     public = {("GET", "/login"), ("GET", "/api/auth"), ("POST", "/api/login"), ("POST", "/api/logout"),
-              ("GET", "/api/lang")}
+              ("GET", "/api/lang"),
+              ("POST", "/api/auth/setup"),  # 9.4: alleen in Docker en met de code uit het log (buiten Docker 404)
+              ("GET", "/healthz")}          # 9.4: zegt alleen "ok" (healthcheck van Docker)
     checked = 0
     for route in app.routes:
         if not isinstance(route, APIRoute):

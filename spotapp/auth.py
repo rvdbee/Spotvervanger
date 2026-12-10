@@ -9,6 +9,9 @@ Uitgangspunten
   Argon2id-hash, een sessie alleen als SHA-256 van het cookie. Wachtwoord vergeten: op de pc zelf een nieuw
   instellen (als daar geen wachtwoord gevraagd wordt), of één keer starten met --reset-password.
 - Geen gebruikersnamen: één wachtwoord voor de hele app.
+- In Docker (sinds 9.4) is er geen 'pc zelf' (zie runtime.local_pc): alles geldt als netwerk. Het eerste wachtwoord
+  stel je in via een eenmalige instellink in het log van de container, met --set-password of met een Docker secret
+  (SPOTAPP_PASSWORD_FILE).
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+from . import runtime
 from .i18n import N_
 
 try:  # argon2-cffi (requirements.txt). Ontbreekt het (oude .venv bij de broncode), dan kan er geen wachtwoord op.
@@ -57,6 +61,7 @@ GLOBAL_FAILS = 100
 GLOBAL_WINDOW = 3600
 MAX_TRACKED = 10_000                 # zoveel adressen onthouden (geheugen begrenzen)
 VERIFY_SLOTS = 2                     # zoveel wachtwoordcontroles tegelijk (elk 64 MiB geheugen)
+SETUP_SECONDS = 3600                 # zo lang werkt een instellink (Docker), en maar één keer
 # Headers die een reverse proxy meestuurt. Een browser stuurt ze zelf nooit: wie ze meestuurt, komt via de proxy
 # (of doet alsof) en geldt als netwerk, ook al komt het verzoek van 127.0.0.1.
 PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host", "x-forwarded-proto")
@@ -77,6 +82,7 @@ DEFAULTS = {
     "https": False,       # HTTPS gebruiken (na herstart; zie tlscert.py)
     "network": False,     # ook bereikbaar vanaf andere apparaten (0.0.0.0; na herstart; --host gaat voor; 9.3b9)
     "https_self": {},     # gegevens van het certificaat dat de app zelf maakte (tlscert.ensure)
+    "setup": {},          # instellink voor het eerste wachtwoord (Docker): SHA-256 van de code en tot wanneer
 }
 
 
@@ -123,7 +129,10 @@ def ip_of(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
 
 def from_this_pc(client_host: str, headers) -> bool:
     """Komt het verzoek van de pc zelf? Alleen 127.0.0.1/::1, en niet via een reverse proxy (zie PROXY_HEADERS).
-    Uvicorn zet het adres bij een proxy op 127.0.0.1 al om naar dat van de echte bezoeker (X-Forwarded-For)."""
+    Uvicorn zet het adres bij een proxy op 127.0.0.1 al om naar dat van de echte bezoeker (X-Forwarded-For).
+    In Docker nooit (zie runtime.local_pc)."""
+    if not runtime.local_pc():
+        return False
     ip = ip_of(client_host)
     if ip is None or not ip.is_loopback:
         return False
@@ -269,7 +278,47 @@ class Auth:
         problem = password_problem(password)
         if problem:
             raise AuthError(problem)
-        self._save(password=self._hash(password))
+        self._save(password=self._hash(password), setup={})
+
+    def sync_password(self, password: str) -> bool:
+        """Het wachtwoord uit een bestand (SPOTAPP_PASSWORD_FILE, een Docker secret): instellen als het nog niet
+        klopt, en dan iedereen uitloggen. Geeft True als het gewijzigd is. Alleen de hash wordt bewaard."""
+        password = password.rstrip("\r\n")
+        if self._matches(password):
+            return False
+        self.set_password(password)
+        self.end_all()
+        return True
+
+    # --- eerste wachtwoord via een instellink (Docker) ---
+    def new_setup_link(self) -> str:
+        """Een nieuwe eenmalige code voor /login#setup=<code>, een uur geldig; een eerdere vervalt. Alleen de
+        SHA-256 wordt bewaard, net als bij sessies."""
+        token = secrets.token_urlsafe(24)
+        self._save(setup={"hash": _sid(token), "until": int(self.clock()) + SETUP_SECONDS})
+        return token
+
+    @property
+    def setup_pending(self) -> bool:
+        s = self.cfg.get("setup") or {}
+        return not self.has_password and bool(s.get("hash")) and s.get("until", 0) > self.clock()
+
+    def use_setup_link(self, token: str, password: str, key: str) -> None:
+        """Het eerste wachtwoord instellen met de code uit de instellink. Daarna werkt de link niet meer."""
+        if self.has_password:
+            raise AuthError(N_("Er is al een wachtwoord ingesteld"), 409)
+        started = self._attempt(key, network=True)
+        s = self.cfg.get("setup") or {}
+        if not (token and len(token) < 200 and s.get("hash") and s.get("until", 0) > self.clock()
+                and hmac.compare_digest(_sid(token), s["hash"])):
+            raise AuthError(N_("Deze instellink klopt niet of is verlopen. Herstart de container: in het log staat "
+                               "dan een nieuwe."), 403)
+        self._succeeded(key, True, started)  # de code klopt: een te zwak wachtwoord telt niet als raden
+        problem = password_problem(password)
+        if problem:
+            raise AuthError(problem)
+        self._save(password=self._hash(password), setup={})
+        self.end_all()
 
     def remove_password(self) -> None:
         self._save(password="", ask_local=False)
