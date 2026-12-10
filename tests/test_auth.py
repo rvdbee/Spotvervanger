@@ -739,3 +739,24 @@ def test_network_setting(env, tmp_path):
     assert p.post("/api/auth/settings", json={"network": True}).status_code == 403
     assert p.post("/api/auth/settings", json={"network": True, "current": PW}).status_code == 200
     assert authz.network is True
+
+
+def test_restart_now(env):
+    """Nu herstarten (Beveiliging): alleen op de pc zelf, en alleen als iets ons opnieuw start (start.bat of het
+    systeemvak). Zonder nieuw browservenster (restart.flag)."""
+    app, authz, _ = env
+    assert pc(app).get("/api/auth").json()["can_restart"] is False
+    assert pc(app).post("/api/restart").status_code == 409
+    calls = []
+    app.state.transfer.restart = lambda: calls.append(1)
+    assert pc(app).get("/api/auth").json()["can_restart"] is True
+    set_password(app)
+    c = phone(app)
+    assert login(c).status_code == 200
+    assert c.post("/api/restart").status_code == 403
+    assert pc(app).post("/api/restart").json() == {"ok": True}
+    for _ in range(40):
+        if calls:
+            break
+        time.sleep(0.05)
+    assert calls == [1] and (app.state.transfer.dir / "restart.flag").exists()

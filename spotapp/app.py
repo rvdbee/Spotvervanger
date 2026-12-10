@@ -668,6 +668,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "idle_min": authz.idle_min, "idle_choices": list(IDLE_CHOICES),
             "https": authz.https, "https_now": request.url.scheme == "https",
             "network": authz.network, "host_arg": app.state.host_arg,
+            "can_restart": xfer.restart is not None,  # Nu herstarten (start.bat of het systeemvak start ons opnieuw)
             "https_info": {k: https.get(k) for k in ("on", "fingerprint", "self_made", "until", "error")},
             "sessions": len(authz.sessions),
             "trusted": st.here and not authz.ask_local,  # wijzigen zonder huidig wachtwoord (zie Auth.update)
@@ -1317,19 +1318,31 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise HTTPException(500, tr("Snelkoppeling verwijderen mislukt: {err}", err=str(e)))
         return windows_info(request)
 
-    @app.post("/api/windows/restart")
-    def windows_restart(request: Request):
-        """Nu herstarten, zodat de instelling voor het systeemvak meteen geldt. Zonder nieuw browservenster."""
-        shortcut_root(request)
+    def restart_soon() -> dict:
+        """Opnieuw starten (code 75), zonder nieuw browservenster. Alleen als iets ons opnieuw start: start.bat
+        (Windows-zip of broncode) of het systeemvak."""
         if xfer.restart is None:
             raise HTTPException(409, tr("Opnieuw starten kan hier niet; sluit Spotvervanger en start hem opnieuw."))
         try:
             xfer.dir.mkdir(parents=True, exist_ok=True)
-            (xfer.dir / "restart.flag").write_text("windows", encoding="utf-8")
+            (xfer.dir / "restart.flag").write_text("restart", encoding="utf-8")
         except OSError:
             pass
         threading.Timer(0.5, xfer.restart).start()
         return {"ok": True}
+
+    @app.post("/api/windows/restart")
+    def windows_restart(request: Request):
+        """Nu herstarten, zodat de instelling voor het systeemvak meteen geldt."""
+        shortcut_root(request)
+        return restart_soon()
+
+    @app.post("/api/restart")
+    def restart_now(request: Request):
+        """Nu herstarten, zodat netwerk of HTTPS (Beveiliging) meteen geldt. Alleen op de pc zelf, zoals bijwerken."""
+        if not local(request):
+            raise HTTPException(403, tr("Dit kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1)"))
+        return restart_soon()
 
     @app.get("/api/settings")
     def get_settings():
