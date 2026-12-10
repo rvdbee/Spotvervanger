@@ -119,6 +119,11 @@ async function loadAuth() {
   try { a = await loadAuth(); } catch { /* dan gewoon het formulier */ }
   if (a && (!a.required || a.logged_in)) return location.replace("/");
   const code = new URLSearchParams(location.hash.slice(1)).get("setup");
+  // Instellink geplakt terwijl deze pagina al open stond: alleen het deel na # verandert, dan laadt de browser de
+  // pagina niet opnieuw. Zelf herladen, zodat de code wordt gelezen.
+  window.addEventListener("hashchange", () => {
+    if (new URLSearchParams(location.hash.slice(1)).get("setup")) location.reload();
+  });
   if (a && !a.password) {  // nog geen wachtwoord: inloggen kan niet, uitleg wat wel
     $("#login-form").classList.add("hidden");
     $("#login-forgot").classList.add("hidden");
