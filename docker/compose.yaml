@@ -7,7 +7,9 @@
 # De app is daarna te openen op http://<adres-van-je-NAS>:8765.
 services:
   spotvervanger:
-    image: ghcr.io/rvdbee/spotvervanger:latest   # of :beta voor bètaversies, of een vaste versie zoals :9.4
+    # 'beta': de nieuwste bèta of stabiele versie. Vanaf de stabiele 9.4 kan ook 'latest' (alleen stabiele versies)
+    # of een vaste versie zoals :9.4. Zie docs/docker.md, Bijwerken.
+    image: ghcr.io/rvdbee/spotvervanger:beta
     container_name: spotvervanger
     restart: unless-stopped
     ports:

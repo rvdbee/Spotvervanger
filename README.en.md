@@ -60,7 +60,7 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **No double downloads**: whatever you have sent gets a tick, and is skipped when you send a season.
 - **Filters**: period, minimum quality, Dutch subtitles only, hide what you already have.
   Searching with `-word` excludes something (e.g. `-cam`). Press `/` to search.
-- **My filters** (since 9.3b6): your own filters with a name and icon, on category, genre, format, language, search words, poster, spotter ID and size, with the number of new spots. Sort on a column and load more at the bottom of the list.
+- **My filters** (from 9.4): your own filters with a name and icon, on category, genre, format, language, search words, poster, spotter ID and size, with the number of new spots. Sort on a column and load more at the bottom of the list.
 - **Search in descriptions** (from 9.4, off by default): turn it on under Settings → *Search in descriptions*
   and choose how far back (30 days up to everything, 90 days by default). The app then fetches the descriptions in
   the background, newest first, over separate connections to your Usenet server (2 by default), and stores them in
@@ -102,7 +102,7 @@ Want to look around first without setting anything up? Double-click **`start-dem
   disappear everywhere: list, search, counters and series, including spots they post later. Clicked by mistake?
   Choose *Undo* in the message. Settings → *Posters* has the list, with *Remove* to bring someone back.
   Blocking works by name (upper and lower case don't matter).
-- **Spotter ID and blocking a spotter** (since 9.3b5): an opened spot shows the spotter ID, with ✓ when the
+- **Spotter ID and blocking a spotter** (from 9.4): an opened spot shows the spotter ID, with ✓ when the
   signature matches (the spot really comes from the owner of that key) or a warning when it does not. *Block* next to
   the spotter ID hides all their spots, also when they use a different poster name. For spots that were already
   there, the app fills in the spotter ID once in the background (Settings → *Spotter identity of older spots*, can be

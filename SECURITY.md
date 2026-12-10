@@ -21,7 +21,7 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 - **Alleen je eigen pc**: standaard luistert de app alleen op `127.0.0.1`. Verzoeken via een onbekende hostnaam
   en opdrachten van andere websites worden geweigerd, en elke pagina gaat met beveiligingsheaders
   (Content-Security-Policy, X-Frame-Options en dergelijke) de deur uit.
-- **Wachtwoord via het netwerk** (vanaf 9.3b2): wie de app via het netwerk gebruikt (`--host 0.0.0.0`, een reverse
+- **Wachtwoord via het netwerk** (vanaf 9.4): wie de app via het netwerk gebruikt (`--host 0.0.0.0`, een reverse
   proxy, Docker), moet standaard inloggen; zolang er geen wachtwoord is, is het netwerk dicht. Het wachtwoord
   staat alleen als Argon2id-hash (64 MiB, 3 rondes) in `data/auth.db`. Een sessie is een willekeurig cookie van
   256 bits (HttpOnly, SameSite=Lax, via HTTPS ook Secure) dat alleen als SHA-256 wordt bewaard; hij vervalt na
@@ -37,9 +37,9 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   gebruiker 1000, alleen-lezen, zonder capabilities en met `no-new-privileges`; het image bevat alleen de vastgezette
   Python-basis en de pakketten uit `requirements.lock` (op hash), wordt bij elke build op bekende kwetsbaarheden
   nagekeken (Grype) en wordt bij publiceren ondertekend (cosign) met een herkomstverklaring.
-- **CSRF-token** (vanaf 9.3b2): elke wijziging moet het token van de pagina meesturen; een andere website kan het
+- **CSRF-token** (vanaf 9.4): elke wijziging moet het token van de pagina meesturen; een andere website kan het
   niet lezen. Dat komt bovenop de controle van Origin en Sec-Fetch-Site.
-- **HTTPS** (vanaf 9.3b2, optioneel): met je eigen certificaat of een zelfgemaakt (RSA 2048, 397 dagen, de app
+- **HTTPS** (vanaf 9.4, optioneel): met je eigen certificaat of een zelfgemaakt (RSA 2048, 397 dagen, de app
   vervangt het zelf op tijd). De vingerafdruk staat bij Instellingen, zodat je in de browser kunt nagaan dat het
   certificaat van jouw app is.
 - **Wat van Usenet komt is van onbekenden**: er zitten grenzen aan de grootte van berichten, NZB's en
@@ -55,7 +55,7 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   van de nieuwste gewone versie, nooit van een bèta. Er wordt niets gedwongen geïnstalleerd.
 - **Geschiedenis wissen** (vanaf 9.1): wat je wist, wordt ook in het databasebestand overschreven (SQLite
   `secure_delete`), samen met de bewaarde NZB-bestanden.
-- **Overzetten naar een ander apparaat** (vanaf 9.3b3): een database-export bevat nooit je Usenet- en
+- **Overzetten naar een ander apparaat** (vanaf 9.4): een database-export bevat nooit je Usenet- en
   SABnzbd-gegevens of het wachtwoord van de app. Je spotteridentiteit (sleutelpaar) gaat alleen mee als je dat
   kiest, en altijd versleuteld met een wachtwoord van minstens 8 tekens: Argon2id (128 MiB, 3 rondes, 4 sporen, een
   nieuwe salt van 16 bytes per bestand) maakt daaruit twee sleutels van 256 bits, één om te versleutelen (XOR met
@@ -119,7 +119,7 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 - **Your own PC only**: by default the app only listens on `127.0.0.1`. Requests through an unknown host name and
   commands from other websites are refused, and every page is sent with security headers
   (Content-Security-Policy, X-Frame-Options and the like).
-- **Password over the network** (from 9.3b2): anyone using the app over the network (`--host 0.0.0.0`, a reverse
+- **Password over the network** (from 9.4): anyone using the app over the network (`--host 0.0.0.0`, a reverse
   proxy, Docker) has to log in by default; as long as there is no password, the network is closed. The
   password is only stored as an Argon2id hash (64 MiB, 3 passes) in `data/auth.db`. A session is a random 256-bit
   cookie (HttpOnly, SameSite=Lax, and Secure over HTTPS) that is only stored as a SHA-256 hash; it expires after
@@ -135,9 +135,9 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   user 1000, read-only, without capabilities and with `no-new-privileges`; the image only contains the pinned Python
   base and the packages from `requirements.lock` (by hash), is checked for known vulnerabilities on every build
   (Grype) and is signed when published (cosign) with a provenance attestation.
-- **CSRF token** (from 9.3b2): every change has to include the page's token; another website cannot read it. This
+- **CSRF token** (from 9.4): every change has to include the page's token; another website cannot read it. This
   comes on top of checking Origin and Sec-Fetch-Site.
-- **HTTPS** (from 9.3b2, optional): with your own certificate or a self-made one (RSA 2048, 397 days, replaced by
+- **HTTPS** (from 9.4, optional): with your own certificate or a self-made one (RSA 2048, 397 days, replaced by
   the app in time). Settings shows its fingerprint, so you can check in your browser that the certificate is your
   app's.
 - **What comes from Usenet comes from strangers**: there are limits on the size of messages, NZBs and images
@@ -153,7 +153,7 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   the newest regular version, never from a beta. Nothing is ever installed by force.
 - **Clear history** (from 9.1): what you clear is also overwritten in the database file (SQLite `secure_delete`),
   together with the saved NZB files.
-- **Transferring to another device** (from 9.3b3): a database export never contains your Usenet and SABnzbd
+- **Transferring to another device** (from 9.4): a database export never contains your Usenet and SABnzbd
   details or the app's password. Your spotter identity (key pair) only goes along if you choose so, and always
   encrypted with a password of at least 8 characters: Argon2id (128 MiB, 3 passes, 4 lanes, a new 16-byte salt per
   file) turns it into two 256-bit keys, one to encrypt (XOR with HMAC-SHA256 in counter mode) and one to check

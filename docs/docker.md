@@ -60,7 +60,7 @@ Zonder Compose kan ook:
 ```sh
 docker run -d --name spotvervanger --restart unless-stopped -p 8765:8765 -v "$PWD/data:/data" \
   -e TZ=Europe/Amsterdam --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-  --stop-timeout 30 ghcr.io/rvdbee/spotvervanger:latest
+  --stop-timeout 30 ghcr.io/rvdbee/spotvervanger:beta
 ```
 
 Op een Synology maak je in *Container Manager* een project aan met dit compose-bestand. Kies daarbij een map op een
@@ -154,8 +154,8 @@ docker compose up -d
 De app meldt rechtsboven als er een nieuwe versie is, maar installeert die in Docker niet zelf: het image is de
 installatie. Je gegevens in `data` blijven staan. Welke versie je krijgt, kies je met de tag in het compose-bestand:
 
-- `latest`: de nieuwste stabiele versie (standaard);
-- `beta`: ook bètaversies, en de stabiele versie zodra die nieuwer is;
+- `beta`: de nieuwste bètaversie, en de stabiele versie zodra die nieuwer is (standaard in het compose-bestand);
+- `latest`: alleen stabiele versies. Die tag bestaat pas vanaf de stabiele 9.4; tot dan is er alleen `beta`;
 - een vaste versie, zoals `9.4`: blijft staan tot je hem zelf verandert.
 
 Een nieuwe versie kan de database bij de eerste start ombouwen; dat kan bij een grote database een paar minuten
