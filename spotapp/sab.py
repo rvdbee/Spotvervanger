@@ -5,6 +5,7 @@ import re
 
 import httpx
 
+from . import runtime
 from .i18n import N_
 
 
@@ -95,6 +96,10 @@ class Sab:
         return text.replace(self.apikey, "***") if len(self.apikey) >= 4 else text
 
     def _unreachable(self, e: Exception) -> SabError:
+        if runtime.docker() and httpx.URL(self.url).host in ("localhost", "127.0.0.1", "::1"):
+            # In een container is localhost de container zelf, niet de NAS of pc waar SABnzbd draait
+            return SabError(N_("In Docker is {url} de container zelf, niet de computer waar SABnzbd draait. Vul bij "
+                               "Instellingen het IP-adres van die computer in.").replace("{url}", self.url))
         if refused(e):  # niets luistert op dat adres: meestal is SABnzbd gewoon niet gestart
             return SabNotRunning(N_("SABnzbd draait niet (geen verbinding met {url}). Start SABnzbd en probeer het "
                                     "opnieuw, of kijk bij Instellingen of het adres klopt.").replace("{url}", self.url))

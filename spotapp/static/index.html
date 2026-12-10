@@ -212,22 +212,23 @@
       <fieldset id="sec-box"><legend>Beveiliging</legend>
         <p id="sec-state" class="hint sec-state"></p>
         <p id="sec-unavailable" class="hint err-text hidden">Een wachtwoord instellen kan niet: het pakket argon2-cffi ontbreekt. Installeer de pakketten opnieuw (pip install -r requirements.txt).</p>
-        <label class="chk"><input id="sec-listen" type="checkbox"> Ook bereikbaar vanaf telefoon en laptop in je netwerk (na een herstart)</label>
+        <div id="sec-listen-box"><label class="chk"><input id="sec-listen" type="checkbox"> Ook bereikbaar vanaf telefoon en laptop in je netwerk (na een herstart)</label>
         <p class="hint">Hetzelfde als starten met --host 0.0.0.0, maar dan bij elke start: ook met het pictogram in het systeemvak en bij automatisch starten. Dit kan alleen op deze pc.</p>
         <p id="sec-listen-info" class="hint hidden"></p>
-        <div class="update-actions"><button type="button" class="btn small hidden" id="sec-restart">Nu herstarten</button></div>
+        <div class="update-actions"><button type="button" class="btn small hidden" id="sec-restart">Nu herstarten</button></div></div>
         <label class="chk"><input id="sec-network" type="checkbox"> Wachtwoord vragen bij gebruik via het netwerk (aanbevolen)</label>
         <div id="sec-network-warn" class="sec-warn hidden">
           <p><b>Let op:</b> zonder wachtwoord kan iedereen in je netwerk alles in Spotvervanger: je instellingen bekijken, downloads starten, en reacties en spots plaatsen onder jouw naam en met jouw sleutel. Doe dit alleen als niemand anders je netwerk gebruikt, en nooit als Spotvervanger vanaf internet bereikbaar is.</p>
           <label class="chk" id="sec-network-ok-box"><input id="sec-network-ok" type="checkbox"> Ik begrijp het risico</label>
         </div>
-        <label class="chk"><input id="sec-local" type="checkbox"> Ook op deze pc om het wachtwoord vragen</label>
-        <p class="hint">Op de pc zelf (via 127.0.0.1) vraagt Spotvervanger standaard geen wachtwoord. Gebruik je een reverse proxy op deze pc, zet dit dan aan.</p>
+        <div id="sec-local-box"><label class="chk"><input id="sec-local" type="checkbox"> Ook op deze pc om het wachtwoord vragen</label>
+        <p class="hint">Op de pc zelf (via 127.0.0.1) vraagt Spotvervanger standaard geen wachtwoord. Gebruik je een reverse proxy op deze pc, zet dit dan aan.</p></div>
         <label>Automatisch uitloggen <select id="sec-idle"><option value="0">Nooit</option><option value="15">Na 15 minuten niet gebruikt</option>
           <option value="60">Na 1 uur niet gebruikt</option><option value="480">Na 8 uur niet gebruikt</option>
           <option value="1440">Na 1 dag niet gebruikt</option><option value="10080">Na 1 week niet gebruikt</option></select></label>
         <label class="chk"><input id="sec-https" type="checkbox"> HTTPS gebruiken (versleutelde verbinding, na een herstart)</label>
-        <p class="hint">Spotvervanger maakt dan zelf een certificaat; je browser waarschuwt de eerste keer, omdat hij de maker niet kent. Een eigen certificaat zet je als cert.pem en key.pem in de map data\https. Ook op deze pc open je de app dan via https://.</p>
+        <p class="hint" id="sec-https-hint">Spotvervanger maakt dan zelf een certificaat; je browser waarschuwt de eerste keer, omdat hij de maker niet kent. Een eigen certificaat zet je als cert.pem en key.pem in de map data\https. Ook op deze pc open je de app dan via https://.</p>
+        <p class="hint hidden" id="sec-https-docker">Spotvervanger maakt dan zelf een certificaat; je browser waarschuwt de eerste keer, omdat hij de maker niet kent. Zet de namen en IP-adressen waarmee je de app opent in SPOTAPP_HTTPS_NAMES, dan staan die in het certificaat. Een eigen certificaat zet je als cert.pem en key.pem in /data/https. Herstart daarna de container.</p>
         <p id="sec-https-info" class="hint sec-mono"></p>
         <div class="row2"><label>Nieuw wachtwoord <input id="sec-new" type="password" autocomplete="new-password" maxlength="1024"></label>
         <label>Nieuw wachtwoord herhalen <input id="sec-new2" type="password" autocomplete="new-password" maxlength="1024"></label></div>

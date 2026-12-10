@@ -1,0 +1,161 @@
+# Docker-image publiceren (sinds 9.4): zodra een release met de hand gepubliceerd wordt (Releases > concept > Edit >
+# Publish release), zet deze workflow precies de images uit die release op ghcr.io/rvdbee/spotvervanger. Dat zijn
+# de images die release.yml bouwde en testte, en die je als concept zelf kon proberen (docker load); er wordt niets
+# opnieuw gebouwd. Daarna:
+# - tags volgens docker/tags.py: de versie zelf, en 'beta' / 'latest' / '9' (nooit terug naar een oudere versie);
+# - ondertekend met cosign zonder sleutel (Sigstore, op naam van deze workflow) en met een herkomstverklaring van
+#   GitHub (gh attestation verify), ook voor de Windows-zip en de image-bestanden in de release, en per image de
+#   SBOM (wat erin zit) als verklaring.
+# Het pakket krijgt de zichtbaarheid van de repository (openbaar). Releases van vóór 9.4 hebben geen image: dan doet
+# deze workflow niets. Opnieuw draaien kan met 'Run workflow' en de tag (v9.4b1).
+# Actions staan vast op een commit-hash (zie release.yml); cosign vast op versie en SHA-256.
+name: Docker publiceren
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag van een gepubliceerde release, bijvoorbeeld v9.4b1"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-publish  # nooit twee tegelijk: 'latest' en 'beta' moeten kloppen
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  IMAGE: ghcr.io/rvdbee/spotvervanger
+  COSIGN_VERSION: "3.1.6"
+  COSIGN_SHA256: "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"  # cosign-linux-amd64
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write      # naar ghcr.io
+      id-token: write      # ondertekenen zonder sleutel (Sigstore) en de herkomstverklaring
+      attestations: write
+    steps:
+      - name: Release en broncode ophalen
+        id: rel
+        run: |
+          APPVER="${TAG#v}"
+          echo "APPVER=$APPVER" >> "$GITHUB_ENV"
+          DRAFT=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)
+          if [ "$DRAFT" != "false" ]; then echo "::error::$TAG is (nog) niet gepubliceerd"; exit 1; fi
+          mkdir rel && cd rel
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "Spotvervanger-$APPVER-docker-*.tar.gz" || true
+          if ! ls Spotvervanger-*-docker-*.tar.gz > /dev/null 2>&1; then
+            echo "::notice::$TAG heeft geen Docker-image (van vóór 9.4): niets te doen"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "Spotvervanger-$APPVER-windows.zip" \
+            -p "Spotvervanger-$APPVER-docker-*.spdx.json"
+          ls -la
+          COMMIT=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha)
+          echo "COMMIT=$COMMIT" >> "$GITHUB_ENV"
+          cd ..
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o src.zip \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/zipball/$COMMIT"
+          python3 -m zipfile -e src.zip src
+          SRC=$(ls -d "$PWD"/src/*/ | head -1)
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          if [ "$(tr -d '\r\n ' < "$SRC/VERSION")" != "$APPVER" ]; then
+            echo "::error::VERSION in $TAG is niet $APPVER"; exit 1
+          fi
+      - name: Images laden en nakijken
+        if: steps.rel.outputs.skip != 'true'
+        run: |
+          for a in amd64 arm64; do
+            f="rel/Spotvervanger-$APPVER-docker-$a.tar.gz"
+            [ -f "$f" ] || { echo "::error::$f ontbreekt in de release"; exit 1; }
+            ID=$(docker load -q -i "$f" | sed -n 's/^Loaded image[^:]*: //p' | tail -1)
+            GOT=$(docker image inspect "$ID" --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "org.opencontainers.image.revision"}}')
+            echo "$f: $GOT"
+            [ "$GOT" = "$a $APPVER $COMMIT" ] || { echo "::error::$f is niet het image van $APPVER ($a, $COMMIT)"; exit 1; }
+            docker tag "$ID" "$IMAGE:$APPVER-$a"
+          done
+      - name: Naar ghcr.io met de juiste tags
+        if: steps.rel.outputs.skip != 'true'
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for a in amd64 arm64; do docker push -q "$IMAGE:$APPVER-$a"; done
+          # Welke versie staat nu op de meeschuivende tags? (leeg als de tag nog niet bestaat)
+          CURRENT=""
+          for t in beta latest 9 $(echo "$APPVER" | cut -d. -f1-2); do
+            V=$(docker buildx imagetools inspect "$IMAGE:$t" --format '{{json .Image}}' 2> /dev/null | python3 -c '
+          import json, sys
+          try:
+              cfg = json.load(sys.stdin)
+          except ValueError:
+              sys.exit()
+          cfg = next(iter(cfg.values())) if "config" not in cfg else cfg
+          print(cfg["config"].get("Labels", {}).get("org.opencontainers.image.version", ""))' || true)
+            CURRENT="$CURRENT $t=$V"
+          done
+          TAGS=$(python3 "$SRC/docker/tags.py" "$APPVER" $CURRENT)
+          echo "Tags: $TAGS (nu:$CURRENT)"
+          ARGS=""
+          for t in $TAGS; do ARGS="$ARGS -t $IMAGE:$t"; done
+          docker buildx imagetools create $ARGS "$IMAGE:$APPVER-amd64" "$IMAGE:$APPVER-arm64"
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE:$APPVER" --format '{{json .Manifest}}' \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])')
+          echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
+          # De images per soort (voor de SBOM's), uit de lijst die hierboven gemaakt is
+          docker buildx imagetools inspect "$IMAGE@$DIGEST" --raw | python3 -c '
+          import json, os, sys
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              for m in json.load(sys.stdin)["manifests"]:
+                  arch = m.get("platform", {}).get("architecture")
+                  if arch in ("amd64", "arm64"):
+                      digest = m["digest"]
+                      env.write("DIGEST_" + arch.upper() + "=" + digest + "\n")'
+          echo "Gepubliceerd: $IMAGE:$APPVER ($DIGEST), tags: $TAGS" >> "$GITHUB_STEP_SUMMARY"
+      - name: Ondertekenen met cosign (zonder sleutel)
+        if: steps.rel.outputs.skip != 'true'
+        run: |
+          curl -fsSL -o cosign \
+            "https://github.com/sigstore/cosign/releases/download/v$COSIGN_VERSION/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  cosign" | sha256sum -c -
+          chmod +x cosign
+          ./cosign sign --yes --recursive "$IMAGE@$DIGEST"
+          ./cosign verify "$IMAGE@$DIGEST" \
+            --certificate-identity-regexp "^https://github.com/$GITHUB_REPOSITORY/.github/workflows/docker-publish.yml@" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          echo "Controle: cosign verify $IMAGE:$APPVER --certificate-identity-regexp '^https://github.com/$GITHUB_REPOSITORY/.github/workflows/docker-publish.yml@' --certificate-oidc-issuer https://token.actions.githubusercontent.com" >> "$GITHUB_STEP_SUMMARY"
+      - name: Herkomstverklaring van het image
+        if: steps.rel.outputs.skip != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+      - name: SBOM bij het AMD64-image
+        if: steps.rel.outputs.skip != 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e  # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST_AMD64 }}
+          sbom-path: rel/Spotvervanger-${{ env.APPVER }}-docker-amd64.spdx.json
+          push-to-registry: true
+      - name: SBOM bij het ARM64-image
+        if: steps.rel.outputs.skip != 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e  # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST_ARM64 }}
+          sbom-path: rel/Spotvervanger-${{ env.APPVER }}-docker-arm64.spdx.json
+          push-to-registry: true
+      - name: Herkomstverklaring van de bestanden in de release
+        if: steps.rel.outputs.skip != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: rel/Spotvervanger-*

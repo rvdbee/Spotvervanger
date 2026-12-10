@@ -1,6 +1,12 @@
-# Maakt de Windows-zip met Python erin: uitpakken en start.bat dubbelklikken is genoeg.
-# Bij elke nieuwe versie (VERSION gewijzigd op main) komt de zip onder Releases; een versie met een
+# Maakt de Windows-zip met Python erin (uitpakken en start.bat dubbelklikken is genoeg) en, sinds 9.4, het
+# Docker-image voor AMD64 en ARM64, uit dezelfde commit en met dezelfde Python en pakketten (één versie, één release).
+# Bij elke nieuwe versie (VERSION gewijzigd op main) komen ze onder Releases; een versie met een
 # letter erin (9.0b1, 9.0rc1) wordt een pre-release (bèta) die gewone gebruikers niet krijgen.
+# Docker: elk image wordt gebouwd op een eigen runner van die soort (ARM64 op ubuntu-24.04-arm, niet nagebootst),
+# als echte container getest (tests/docker_image.py), met alle tests erin gedraaid, en nagekeken op bekende
+# kwetsbaarheden (Grype), met een SBOM (Syft). Het concept krijgt beide images als bestand; pas bij publiceren zet docker-publish.yml
+# precies die images op ghcr.io/rvdbee/spotvervanger, ondertekend (cosign) en met herkomstverklaring. Zo staat er
+# nooit een concept- of testversie openbaar in het register.
 # Sinds 9.3b1 eerst als concept (draft, zie RELEASE_AS_DRAFT): onzichtbaar voor gebruikers en voor de updater
 # in de app, tot de release met de hand wordt gepubliceerd. De tag v<versie> ontstaat pas bij publiceren.
 # Opbouw van de zip: start.bat en de README's bovenin, het programma met Python in app/<versie>
@@ -14,7 +20,7 @@
 # commando staat bovenin requirements.lock) en VERSION ophogen.
 # Actions staan vast op een commit-hash in plaats van een versietag (een tag kan later naar andere code wijzen);
 # Dependabot stelt eens per maand nieuwe versies voor.
-name: Windows-zip
+name: Release
 
 on:
   push:
@@ -43,6 +49,11 @@ env:
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}
+  # Grype (kwetsbaarheden in het Docker-image): vaste versie en SHA-256 van de download, zoals EMBED_PYTHON.
+  # Bijwerken: beide overnemen uit grype_<versie>_checksums.txt op github.com/anchore/grype/releases.
+  GRYPE_VERSION: "0.122.1"
+  # Syft (lijst van alles wat in het Docker-image zit, SBOM in SPDX): zelfde aanpak.
+  SYFT_VERSION: "1.57.2"
 
 jobs:
   tests:
@@ -255,6 +266,107 @@ jobs:
           name: ${{ env.OUT }}-windows
           path: ${{ env.OUT }}-windows.zip
 
+  docker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            grype_sha256: f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
+            syft_sha256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            grype_sha256: 819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da
+            syft_sha256: 8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6
+    name: docker (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      KEEP: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - name: Broncode ophalen
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o src.zip \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/zipball/$SHA"
+          python3 -m zipfile -e src.zip src
+          SRC=$(ls -d "$PWD"/src/*/ | head -1)
+          APPVER=$(tr -d '\r\n ' < "$SRC/VERSION")
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          echo "APPVER=$APPVER" >> "$GITHUB_ENV"
+          echo "TAR=Spotvervanger-$APPVER-docker-$ARCH.tar.gz" >> "$GITHUB_ENV"
+          echo "SBOM=Spotvervanger-$APPVER-docker-$ARCH.spdx.json" >> "$GITHUB_ENV"
+          docker version --format 'Docker {{.Server.Version}} ({{.Server.Arch}})'
+      - name: Image bouwen
+        run: |
+          cd "$SRC"
+          docker build --pull --build-arg VERSION="$APPVER" --build-arg REVISION="$SHA" -t "spotvervanger:$APPVER" .
+          docker image inspect "spotvervanger:$APPVER" --format '{{.Os}}/{{.Architecture}}, {{.Size}} bytes'
+      - name: Als container testen (zoals met docker compose)
+        run: |
+          python3 "$SRC/tests/docker_image.py" "spotvervanger:$APPVER" --version "$APPVER" \
+            --python "$EMBED_PYTHON" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Alle tests in het image (de Python, SQLite en pakketten die gebruikers krijgen)
+        run: |
+          docker run --rm -e SPOTAPP_RUNTIME= -e SPOTAPP_LOCKED=1 -v "$SRC:/src:ro" -w /src --entrypoint sh \
+            "spotvervanger:$APPVER" -c '
+              /usr/local/bin/python -m pip install -q --no-cache-dir --disable-pip-version-check --target /tmp/pytest pytest
+              # pytest achteraan in het zoekpad: de pakketten van het image gaan voor
+              exec /opt/venv/bin/python -c "import sys; sys.path.append(\"/tmp/pytest\"); import pytest; sys.exit(pytest.main([\"-q\", \"-p\", \"no:cacheprovider\"]))"'
+      - name: Bekende kwetsbaarheden (Grype, Debian en Python-pakketten)
+        env:
+          GRYPE_SHA256: ${{ matrix.grype_sha256 }}
+        run: |
+          curl -fsSL -o grype.tgz \
+            "https://github.com/anchore/grype/releases/download/v$GRYPE_VERSION/grype_${GRYPE_VERSION}_linux_$ARCH.tar.gz"
+          echo "$GRYPE_SHA256  grype.tgz" | sha256sum -c -
+          tar -xzf grype.tgz grype
+          ./grype "docker:spotvervanger:$APPVER" --only-fixed -o json --file grype.json
+          # Alleen wat al opgelost is (een nieuwere versie bestaat). Kritiek: de build stopt. Hoog: een waarschuwing;
+          # dan de basis (Dependabot: nieuwe digest) of requirements.lock bijwerken.
+          python3 - grype.json <<'PY'
+          import json, sys
+          found = json.load(open(sys.argv[1]))["matches"]
+          rows = sorted({(m["vulnerability"]["severity"], m["vulnerability"]["id"], m["artifact"]["name"],
+                          m["artifact"]["version"], ", ".join(m["vulnerability"]["fix"]["versions"]))
+                         for m in found}, key=lambda r: ("Critical", "High", "Medium", "Low").index(r[0])
+                         if r[0] in ("Critical", "High", "Medium", "Low") else 9)
+          for r in rows:
+              print(" | ".join(r))
+          crit = [r for r in rows if r[0] == "Critical"]
+          high = [r for r in rows if r[0] == "High"]
+          with open(__import__("os").environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(f"Grype ({len(rows)} opgeloste kwetsbaarheden in nieuwere versies: {len(crit)} kritiek, "
+                      f"{len(high)} hoog)\n\n")
+          for r in high:
+              print(f"::warning::{r[1]} in {r[2]} {r[3]} (opgelost in {r[4]})")
+          if crit:
+              sys.exit(f"::error::Kritieke kwetsbaarheid met een oplossing: {', '.join(r[1] + ' in ' + r[2] for r in crit)}")
+          PY
+      - name: Wat er in het image zit (SBOM, Syft)
+        env:
+          SYFT_SHA256: ${{ matrix.syft_sha256 }}
+        run: |
+          curl -fsSL -o syft.tgz \
+            "https://github.com/anchore/syft/releases/download/v$SYFT_VERSION/syft_${SYFT_VERSION}_linux_$ARCH.tar.gz"
+          echo "$SYFT_SHA256  syft.tgz" | sha256sum -c -
+          tar -xzf syft.tgz syft
+          ./syft scan "docker:spotvervanger:$APPVER" -q -o "spdx-json=$SBOM"
+          python3 -c "import json, sys; print(len(json.load(open(sys.argv[1]))['packages']), 'onderdelen in de SBOM')" "$SBOM"
+      - name: Image bewaren voor de release
+        if: env.KEEP == 'true'
+        run: |
+          docker save "spotvervanger:$APPVER" | gzip -n -6 > "$TAR"
+          ls -la "$TAR" "$SBOM"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: env.KEEP == 'true'
+        with:
+          name: docker-${{ matrix.arch }}
+          path: |
+            ${{ env.TAR }}
+            ${{ env.SBOM }}
+          compression-level: 0
+
   sign:
     needs: zip
     runs-on: ubuntu-latest
@@ -322,28 +434,30 @@ jobs:
           path: ${{ env.OUT }}-update.json
 
   release:
-    needs: [zip, sign]
+    needs: [zip, sign, docker]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write  # release maken
-      actions: read    # zip en manifest ophalen
+      actions: read    # zip, manifest en Docker-images ophalen
     env:
       APPVER: ${{ needs.zip.outputs.appver }}
       OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
     steps:
-      - name: Zip en ondertekend manifest ophalen
+      - name: Zip, ondertekend manifest en Docker-images ophalen
         run: |
-          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -n "$OUT-update" -R "$GITHUB_REPOSITORY"
+          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -n "$OUT-update" -n docker-amd64 -n docker-arm64 \
+            -R "$GITHUB_REPOSITORY"
           find . -mindepth 2 -maxdepth 2 -type f -name "$OUT-*" -exec mv -n {} . \;
-          ls -la "$OUT-windows.zip" "$OUT-update.json"
+          ls -la "$OUT-windows.zip" "$OUT-update.json" "$OUT"-docker-*
+          sha256sum "$OUT"-docker-*.tar.gz | tee "$RUNNER_TEMP/docker.sha256"
       - name: Onder Releases zetten
         env:
           COMPONENTS: ${{ needs.zip.outputs.components }}
         run: |
           MAN="$OUT-update.json"
           if gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "v$APPVER" "$OUT-windows.zip" "$MAN" --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* --clobber -R "$GITHUB_REPOSITORY"
           else
             PRE=""
             : > "$RUNNER_TEMP/notes.md"
@@ -368,11 +482,18 @@ jobs:
           **English:** download $OUT-windows.zip, unzip it and double-click start.bat in the $OUT folder. Python is included, there is nothing to install. Updating: from version 9.0 on Spotvervanger updates itself; the top right of the app shows when a new version is available. Coming from an older version? Close it, unzip the new zip and copy the data folder from your old folder into the new one. It holds your settings and spots.
 
           Meegeleverd / included: $COMPONENTS. De app installeert een nieuwe versie alleen als de handtekening in $MAN klopt. / The app only installs a new version when the signature in $MAN is valid.
+
+          **Docker** (AMD64 en ARM64, bijvoorbeeld een NAS of Raspberry Pi 4/5): \`ghcr.io/rvdbee/spotvervanger:$APPVER\`, met [docker/compose.yaml](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docker/compose.yaml) en de uitleg in [docs/docker.md](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docs/docker.md). Bijwerken: \`docker compose pull\` en \`docker compose up -d\`. Het image is ondertekend (cosign) en heeft een herkomstverklaring: \`gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:$APPVER -R $GITHUB_REPOSITORY\`. Hetzelfde image staat hieronder ook als bestand, voor \`docker load -i\`, met een lijst van alles wat erin zit (SBOM, SPDX). / **Docker** (AMD64 and ARM64): \`ghcr.io/rvdbee/spotvervanger:$APPVER\`, see docs/docker.en.md. The image is signed (cosign) and has a provenance attestation. The same image is attached below as a file for \`docker load -i\`, with a list of everything in it (SBOM, SPDX).
+
+          SHA-256:
+          \`\`\`
+          $(cat "$RUNNER_TEMP/docker.sha256")
+          \`\`\`
           EOF
             DRAFT=""
             if [ "$RELEASE_AS_DRAFT" = "true" ]; then DRAFT="--draft"; fi
             # Bij een concept bestaat de tag nog niet: GitHub maakt hem bij publiceren op deze commit (--target)
-            URL=$(gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            URL=$(gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE $DRAFT)
             echo "$URL"
             if [ -n "$DRAFT" ]; then

@@ -8,8 +8,15 @@ Drie soorten:
 Docker wordt nooit geraden (geen /.dockerenv of cgroups): wie de broncode in een eigen container draait, krijgt
 gewoon het gedrag van de broncode. Zo blijft alles op Windows precies zoals het was.
 
-De vragen die per platform verschillen ("een browser openen?", "waar luisteren?", "Windows-onderdelen?") staan
-hier op één plek; tests/test_runtime.py bewaakt de antwoorden.
+De vragen die per platform verschillen ("een browser openen?", "waar luisteren?", "Windows-onderdelen?", "bestaat
+'de pc zelf'?") staan hier op één plek; tests/test_runtime.py bewaakt de antwoorden.
+
+Instellingen via de omgeving (vooral voor Docker, zie docs/docker.md; elders werken ze ook):
+- SPOTAPP_ALLOW_HOSTS      namen waarmee je de app opent (zoals --allow-host), komma's ertussen
+- SPOTAPP_TRUSTED_PROXIES  adressen of netwerken (CIDR) van je reverse proxy; standaard in Docker geen enkele
+- SPOTAPP_HTTPS_NAMES      namen en IP-adressen voor het zelfgemaakte certificaat
+- SPOTAPP_PASSWORD_FILE    bestand met het wachtwoord (Docker secret); de app bewaart alleen de Argon2id-hash
+- SPOTAPP_PORT             poort (standaard 8765), ook voor --healthcheck
 """
 from __future__ import annotations
 
@@ -57,3 +64,34 @@ def listen_host(arg: str | None, network: bool) -> str:
     if docker() or network:
         return "0.0.0.0"
     return "127.0.0.1"
+
+
+def local_pc() -> bool:
+    """Bestaat 'de pc zelf' (127.0.0.1 zonder wachtwoord, en wat alleen daar mag: bijwerken, netwerk aanzetten,
+    herstarten)? In Docker niet: met network_mode: host is 127.0.0.1 de hele NAS, en dan zou elk proces daarop
+    zonder wachtwoord binnenkomen. Daar geldt alles als netwerk."""
+    return not docker()
+
+
+def env_list(name: str) -> list[str]:
+    """Een omgevingsvariabele met komma's (of spaties) ertussen, zonder lege stukken."""
+    return [p for p in os.environ.get(name, "").replace(",", " ").split() if p]
+
+
+def trusted_proxies() -> list[str] | None:
+    """Van welke adressen de app X-Forwarded-For en X-Forwarded-Proto gelooft (uvicorn forwarded_allow_ips).
+    None = zoals altijd (alleen 127.0.0.1, een proxy op de pc zelf). In Docker standaard niemand: wie zijn reverse
+    proxy niet opgeeft, ziet alle bezoekers als dat ene adres, maar niemand kan zich voor een ander uitgeven."""
+    given = env_list("SPOTAPP_TRUSTED_PROXIES")
+    if given:
+        return given
+    return [] if docker() else None
+
+
+def port() -> int:
+    """De standaardpoort: SPOTAPP_PORT, anders 8765."""
+    try:
+        value = int(os.environ.get("SPOTAPP_PORT", "") or 8765)
+    except ValueError:
+        return 8765
+    return value if 0 < value < 65536 else 8765

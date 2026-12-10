@@ -22,7 +22,7 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   en opdrachten van andere websites worden geweigerd, en elke pagina gaat met beveiligingsheaders
   (Content-Security-Policy, X-Frame-Options en dergelijke) de deur uit.
 - **Wachtwoord via het netwerk** (vanaf 9.3b2): wie de app via het netwerk gebruikt (`--host 0.0.0.0`, een reverse
-  proxy, later Docker), moet standaard inloggen; zolang er geen wachtwoord is, is het netwerk dicht. Het wachtwoord
+  proxy, Docker), moet standaard inloggen; zolang er geen wachtwoord is, is het netwerk dicht. Het wachtwoord
   staat alleen als Argon2id-hash (64 MiB, 3 rondes) in `data/auth.db`. Een sessie is een willekeurig cookie van
   256 bits (HttpOnly, SameSite=Lax, via HTTPS ook Secure) dat alleen als SHA-256 wordt bewaard; hij vervalt na
   30 dagen of eerder (*Automatisch uitloggen*), en een nieuw wachtwoord logt alle andere apparaten uit. Raden wordt
@@ -30,6 +30,13 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   en over alle adressen samen kan het hooguit 100 keer per uur. Het wachtwoord via het netwerk uitzetten, een
   nieuw instellen of het verwijderen vraagt het huidige wachtwoord (behalve op de pc zelf zonder wachtwoordvraag).
   Een verzoek met `X-Forwarded-For` of een andere proxy-header geldt nooit als "de pc zelf".
+- **Docker** (vanaf 9.4): daar is geen "pc zelf"; ook `127.0.0.1` moet inloggen (met `network_mode: host` zou elk
+  proces op de NAS anders zonder wachtwoord binnenkomen). Het eerste wachtwoord gaat via een eenmalige instellink uit
+  het log (een uur geldig, alleen als SHA-256 bewaard, afgeremd als raden), `--set-password` of een Docker secret.
+  `X-Forwarded-For` geldt alleen van `SPOTAPP_TRUSTED_PROXIES` (standaard niemand). De container draait als
+  gebruiker 1000, alleen-lezen, zonder capabilities en met `no-new-privileges`; het image bevat alleen de vastgezette
+  Python-basis en de pakketten uit `requirements.lock` (op hash), wordt bij elke build op bekende kwetsbaarheden
+  nagekeken (Grype) en wordt bij publiceren ondertekend (cosign) met een herkomstverklaring.
 - **CSRF-token** (vanaf 9.3b2): elke wijziging moet het token van de pagina meesturen; een andere website kan het
   niet lezen. Dat komt bovenop de controle van Origin en Sec-Fetch-Site.
 - **HTTPS** (vanaf 9.3b2, optioneel): met je eigen certificaat of een zelfgemaakt (RSA 2048, 397 dagen, de app
@@ -113,7 +120,7 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   commands from other websites are refused, and every page is sent with security headers
   (Content-Security-Policy, X-Frame-Options and the like).
 - **Password over the network** (from 9.3b2): anyone using the app over the network (`--host 0.0.0.0`, a reverse
-  proxy, later Docker) has to log in by default; as long as there is no password, the network is closed. The
+  proxy, Docker) has to log in by default; as long as there is no password, the network is closed. The
   password is only stored as an Argon2id hash (64 MiB, 3 passes) in `data/auth.db`. A session is a random 256-bit
   cookie (HttpOnly, SameSite=Lax, and Secure over HTTPS) that is only stored as a SHA-256 hash; it expires after
   30 days or sooner (*Log out automatically*), and a new password logs out every other device. Guessing is slowed
@@ -121,6 +128,13 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   across all addresses together at most 100 attempts per hour are possible. Turning off the password for the
   network, setting a new one or removing it requires the current password (except on the PC itself when no password
   is asked there). A request with `X-Forwarded-For` or another proxy header never counts as "the PC itself".
+- **Docker** (from 9.4): there is no "PC itself"; `127.0.0.1` has to log in too (with `network_mode: host` every
+  process on the NAS would otherwise get in without a password). The first password is set with a one-time setup
+  link from the log (valid for an hour, stored only as SHA-256, guessing slowed down), `--set-password` or a Docker
+  secret. `X-Forwarded-For` only counts from `SPOTAPP_TRUSTED_PROXIES` (nobody by default). The container runs as
+  user 1000, read-only, without capabilities and with `no-new-privileges`; the image only contains the pinned Python
+  base and the packages from `requirements.lock` (by hash), is checked for known vulnerabilities on every build
+  (Grype) and is signed when published (cosign) with a provenance attestation.
 - **CSRF token** (from 9.3b2): every change has to include the page's token; another website cannot read it. This
   comes on top of checking Origin and Sec-Fetch-Site.
 - **HTTPS** (from 9.3b2, optional): with your own certificate or a self-made one (RSA 2048, 397 days, replaced by

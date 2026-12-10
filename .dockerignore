@@ -1,0 +1,8 @@
+# Alleen wat het image nodig heeft (zie Dockerfile); de rest blijft buiten de build
+*
+!spotapp
+!requirements.lock
+!VERSION
+!LICENSE
+**/__pycache__
+**/*.pyc

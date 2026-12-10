@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-from . import signing
+from . import runtime, signing
 from .i18n import N_, fmt, tr
 
 log = logging.getLogger("spotapp.update")
@@ -585,6 +585,9 @@ class Updater:
 
     def _blocked(self, local: bool) -> tuple | None:
         """Waarom installeren hier niet kan (tekst, waarden), of None."""
+        if runtime.docker():  # het image is de installatie: een nieuwe versie is een nieuwe image
+            return N_("In Docker werk je Spotvervanger bij met de nieuwe image: docker compose pull en daarna "
+                      "docker compose up -d. Je gegevens in /data blijven staan."), {}
         if not self.lay:
             return N_("Automatisch bijwerken kan alleen met de Windows-zip van versie 9.0 of nieuwer. "
                       "Download de nieuwe versie via GitHub."), {}

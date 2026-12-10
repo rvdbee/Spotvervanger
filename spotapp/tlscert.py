@@ -149,11 +149,28 @@ def fingerprint(cert_pem: bytes) -> str:
     return ":".join(f"{b:02X}" for b in hashlib.sha256(_der(cert_pem)).digest())
 
 
-def local_names(pc_names) -> tuple[list[str], list[str]]:
-    """De namen en IP-adressen waaronder deze pc te bereiken is (voor een zelfgemaakt certificaat)."""
-    names = ["localhost"] + sorted(n for n in pc_names if n and n != "localhost" and all(
-        c.isalnum() or c in "-." for c in n))
-    ips = {"127.0.0.1", "::1"}
+def split_extra(extra) -> tuple[list[str], list[str]]:
+    """Extra namen en IP-adressen (SPOTAPP_HTTPS_NAMES, Docker): (namen, IP-adressen), onbruikbare weggelaten."""
+    names, ips = set(), set()
+    for item in extra or ():
+        item = str(item).strip().lower().rstrip(".")
+        try:
+            ips.add(str(ipaddress.ip_address(item.strip("[]"))))
+            continue
+        except ValueError:
+            pass
+        if item and len(item) <= 253 and all(c.isascii() and (c.isalnum() or c in "-.*") for c in item):
+            names.add(item)
+    return sorted(names), sorted(ips, key=lambda x: (":" in x, x))
+
+
+def local_names(pc_names, extra=()) -> tuple[list[str], list[str]]:
+    """De namen en IP-adressen waaronder deze pc te bereiken is (voor een zelfgemaakt certificaat). In Docker
+    zijn dat de container-ID en een 172.x-adres; daarom kun je er namen en adressen bij zetten ('extra')."""
+    more_names, more_ips = split_extra(extra)
+    names = ["localhost"] + sorted({n for n in pc_names if n and n != "localhost" and all(
+        c.isalnum() or c in "-." for c in n)} | set(more_names))
+    ips = {"127.0.0.1", "::1", *more_ips}
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None):
             ips.add(info[4][0].split("%")[0])
@@ -184,10 +201,13 @@ def _write(path: Path, data: bytes, private: bool = False):
     os.replace(tmp, path)
 
 
-def ensure(folder: Path, auth, pc_names) -> dict:
+def ensure(folder: Path, auth, pc_names, extra=()) -> dict:
     """Zorg dat er een certificaat is. Geeft {'cert', 'key', 'fingerprint', 'self_made', 'until'}.
     Een eigen certificaat (niet door de app gemaakt) blijft altijd staan; het zelfgemaakte wordt vervangen
-    als het binnen RENEW_DAYS verloopt of ontbreekt."""
+    als het binnen RENEW_DAYS verloopt of ontbreekt, of als er een extra naam bij komt (SPOTAPP_HTTPS_NAMES). Niet
+    als alleen het adres van de container verandert: dan zou je telefoon het certificaat steeds opnieuw moeten
+    vertrouwen."""
+    wanted = set(sum(split_extra(extra), []))
     folder.mkdir(parents=True, exist_ok=True)
     cert_path, key_path = folder / CERT, folder / KEY
     mine = auth.cfg.get("https_self") or {}
@@ -197,12 +217,12 @@ def ensure(folder: Path, auth, pc_names) -> dict:
         fp = fingerprint(pem)
         if fp != mine.get("fingerprint"):  # een eigen certificaat
             return {"cert": str(cert_path), "key": str(key_path), "fingerprint": fp, "self_made": False, "until": 0}
-        if mine.get("until", 0) - now.timestamp() > RENEW_DAYS * 86400:
+        if mine.get("until", 0) - now.timestamp() > RENEW_DAYS * 86400 and wanted <= set(mine.get("names", [])):
             return {"cert": str(cert_path), "key": str(key_path), "fingerprint": fp, "self_made": True,
                     "until": mine["until"]}
     elif cert_path.exists() or key_path.exists():
         raise OSError(f"{CERT} en {KEY} moeten allebei in {folder} staan")
-    names, ips = local_names(pc_names)
+    names, ips = local_names(pc_names, extra)
     cert, key, until = make(names, ips, now)
     _write(key_path, key, private=True)
     _write(cert_path, cert)

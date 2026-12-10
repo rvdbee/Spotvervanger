@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
-from . import i18n, spotnet, winshortcut, wintray
+from . import i18n, runtime, spotnet, winshortcut, wintray
 from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, sort_rows
 from .descindex import DescIndexer, norm_connections, norm_days
@@ -47,7 +47,7 @@ _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # Zonder inloggen bereikbaar, ook als er een wachtwoord gevraagd wordt: de inlogpagina met wat die nodig heeft
 # (vaste bestanden uit /static, de vertalingen) en inloggen zelf. Al het andere vraagt dan een geldige sessie.
 PUBLIC = {("GET", "/login"), ("GET", "/api/auth"), ("POST", "/api/login"), ("POST", "/api/logout"),
-          ("GET", "/api/lang")}
+          ("GET", "/api/lang"), ("POST", "/api/auth/setup"), ("GET", "/healthz")}
 # Bij elk antwoord: geen scripts of stijlen van buiten, niet in een frame van een andere site, geen
 # Referer naar buiten, en andere sites kunnen niets van de app insluiten (afbeeldingen, JSON).
 # De Content-Security-Policy hangt af van de instelling voor afbeeldingen (zie content_security_policy).
@@ -128,6 +128,9 @@ def request_problem(host: str, origin: str | None, method: str,
     if not host_allowed(host, extra):
         name = _hostname(host)
         name = name if re.fullmatch(r"[a-z0-9.-]{1,100}", name) else tr("naam")
+        if runtime.docker():
+            return tr("Geweigerd: Spotvervanger werkt alleen via een IP-adres of een naam die je toestaat. Wil je "
+                      "hem via '{name}' openen, zet die naam dan in SPOTAPP_ALLOW_HOSTS (docker compose).", name=name)
         return tr("Geweigerd: Spotvervanger werkt alleen via 127.0.0.1, localhost of de naam van deze pc. "
                   "Wil je hem via '{name}' openen, start dan met --allow-host {name}", name=name)
     unsafe = method.upper() in _UNSAFE_METHODS
@@ -211,6 +214,9 @@ def _genre(s: dict) -> str:
 
 NO_PASSWORD_YET = N_("Op deze Spotvervanger is nog geen wachtwoord ingesteld. Stel er op de pc waar hij draait een "
                      "in bij Instellingen → Beveiliging; daarna kun je hier inloggen.")
+NO_PASSWORD_YET_DOCKER = N_("Op deze Spotvervanger is nog geen wachtwoord ingesteld. Open de instellink uit het log "
+                            "van de container (docker logs spotvervanger), of stel er een in met: docker exec -it "
+                            "spotvervanger spotvervanger --set-password")
 
 
 # Grenzen aan wat een verzoek mag bevatten (#26), zodat een apparaat in het netwerk (bij --host 0.0.0.0)
@@ -362,6 +368,12 @@ class LoginReq(BaseModel):
     password: str = Field("", max_length=4096)
 
 
+class SetupReq(BaseModel):
+    """Het eerste wachtwoord via de instellink uit het log (Docker)."""
+    token: str = Field("", max_length=200)
+    password: str = Field("", max_length=4096)
+
+
 class AuthSettingsReq(BaseModel):
     """Instellingen > Beveiliging. Alleen wat meegestuurd wordt, verandert."""
     current: str = Field("", max_length=4096)      # huidig wachtwoord (zie Auth.update)
@@ -441,6 +453,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         upd.stop()
         desc.stop()
         svc.stop()
+        if runtime.docker():  # in het log van de container: gestopt zonder iets af te breken
+            log.info("Spotvervanger is netjes gestopt")
 
     app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan, **_fastapi_options())
     app.add_middleware(BodyLimit)  # als eerste: binnen 'guard' en 'language', zodat die ook hierbij werken
@@ -450,7 +464,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     app.state.https = {"on": False}
     app.state.listen = "local"
     app.state.host_arg = False  # gestart met --host: dat gaat voor de instelling 'network'
-    extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
+    # Namen waarmee je de app opent (--allow-host), en de namen voor het certificaat (Docker, zie tlscert.py)
+    extra_hosts = {_hostname(h) for h in runtime.env_list("SPOTAPP_ALLOW_HOSTS") + runtime.env_list("SPOTAPP_HTTPS_NAMES")}
     app.state.extra_hosts = extra_hosts  # ook voor de doorverwijzing van http naar https (__main__)
     images = {"v": image_mode(db.settings())}  # bijgewerkt bij het opslaan van de instellingen
 
@@ -471,7 +486,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 return RedirectResponse("/login", status_code=303)
             if authz.has_password:
                 return JSONResponse({"detail": tr("Log eerst in"), "auth": "login"}, status_code=401)
-            return JSONResponse({"detail": tr(NO_PASSWORD_YET), "auth": "setup"}, status_code=401)
+            return JSONResponse({"detail": tr(NO_PASSWORD_YET_DOCKER if runtime.docker() else NO_PASSWORD_YET),
+                                 "auth": "setup"}, status_code=401)
         if method in _UNSAFE_METHODS and not authz.csrf_ok(sid, request.headers.get("x-csrf-token")):
             log.warning("Geweigerd zonder geldig CSRF-token: %s %s", method, path)
             return JSONResponse({"detail": tr("Geweigerd: deze pagina is verouderd. Laad hem opnieuw."),
@@ -658,8 +674,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         need = authz.required(st.here)
         out = {"required": need, "logged_in": bool(sid), "password": authz.has_password, "here": st.here,
                "csrf": authz.csrf(sid)}
+        if runtime.docker():  # alleen in Docker, zodat het antwoord elders precies blijft wat het was
+            out["docker"] = True
         if need and not sid:  # niet ingelogd: alleen wat de inlogpagina nodig heeft
             out["wait"] = authz.wait_for(authmod.client_key(st.client, st.here), not st.here)
+            if runtime.docker():
+                out["setup"] = authz.setup_pending  # er staat een geldige instellink in het log
             return out
         https = app.state.https
         out.update({
@@ -694,6 +714,29 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if not st.here:
             log.info("Ingelogd vanaf %s", st.client or "?")
         return with_cookie(JSONResponse({"ok": True, "csrf": authz.csrf(authz.session(token))}), request, token)
+
+    @app.post("/api/auth/setup")
+    def auth_setup(req: SetupReq, request: Request):
+        """Docker: het eerste wachtwoord instellen met de code uit de instellink (zie Auth.new_setup_link), en
+        meteen ingelogd zijn."""
+        if not runtime.docker():
+            raise HTTPException(404, tr("Alleen in Docker"))
+        st = request.state
+        try:
+            authz.use_setup_link(req.token, req.password, authmod.client_key(st.client, st.here))
+        except AuthError as e:
+            if e.status == 403:
+                log.warning("Instellink geweigerd vanaf %s", st.client or "?")
+            return failed(e)
+        log.info("Wachtwoord ingesteld via de instellink, vanaf %s", st.client or "?")
+        token = authz.new_session()
+        return with_cookie(JSONResponse({"ok": True, "csrf": authz.csrf(authz.session(token))}), request, token)
+
+    @app.get("/healthz")
+    def healthz():
+        """Voor de healthcheck van Docker (python -m spotapp --healthcheck) en eigen bewaking: zonder inloggen,
+        zegt alleen 'ok' (geen versie of andere gegevens)."""
+        return PlainTextResponse("ok")
 
     @app.post("/api/logout")
     def logout(request: Request):

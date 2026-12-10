@@ -58,7 +58,7 @@ def main():
     i18n.use(i18n.system_lang())  # tot de database open is: de taal van de computer
     ap = argparse.ArgumentParser(description="Spotvervanger")
     ap.add_argument("--host", default=None, help=tr("0.0.0.0 om ook vanaf telefoon/laptop te openen"))
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=runtime.port())
     ap.add_argument("--data", default=None, help=tr("map voor database en NZB-cache (standaard ./data)"))
     ap.add_argument("--demo", action="store_true", help=tr("vul de database met voorbeeldspots om de app te proberen"))
     ap.add_argument("--no-browser", action="store_true")
@@ -71,15 +71,24 @@ def main():
     ap.add_argument("--set-password", action="store_true", help=tr("een wachtwoord voor de app instellen en stoppen"))
     ap.add_argument("--reset-password", action="store_true",
                     help=tr("het wachtwoord van de app wissen (vergeten) en stoppen"))
+    ap.add_argument("--healthcheck", action="store_true",
+                    help=tr("nagaan of de draaiende app antwoordt (voor de healthcheck van Docker)"))
     args = ap.parse_args()
     if args.selftest:
         sys.exit(update.selftest_main())
+    if args.healthcheck:
+        sys.exit(healthcheck(args.port, Path(args.data or os.environ.get("SPOTAPP_DATA") or Path.cwd() / "data")))
     if args.data:
         os.environ["SPOTAPP_DATA"] = args.data
     if args.allow_host:
         os.environ["SPOTAPP_ALLOW_HOSTS"] = ",".join(args.allow_host)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     data = Path(os.environ.get("SPOTAPP_DATA") or Path.cwd() / "data")
+    if runtime.docker():
+        problem = data_problem(data)
+        if problem:
+            print(problem, file=sys.stderr)
+            sys.exit(1)
     if args.set_password or args.reset_password:
         sys.exit(_password_command(auth.Auth(data), args.set_password))
     if not wintray.is_child() and wintray.wanted(data):
@@ -105,6 +114,7 @@ def main():
             log.exception(tr("Versie {v} start niet goed, terug naar de vorige versie", v=lay.version))
             sys.exit(update.RESTART_CODE)
         raise
+    _password_file(authz)
     host_arg = args.host is not None
     args.host = listen_host(args.host, authz)
     https = _https(authz, data) if (authz.https or args.https) and not args.no_https else {"on": False}
@@ -144,8 +154,15 @@ def main():
             i18n.use(choice)
         if args.demo:
             print(tr("Demo: {n} voorbeeldspots toegevoegd", n=app.state.demo_added))
-        print(tr("Spotvervanger {v} draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)",
-                 v=update.app_version(), url=url))
+        if runtime.docker():
+            print(tr("Spotvervanger {v} draait in Docker op poort {port} ({scheme}). Open hem via het adres van je NAS "
+                     "of server, met de poort uit je compose-bestand.", v=update.app_version(), port=args.port,
+                     scheme="https" if https["on"] else "http"))
+            if not authz.has_password and authz.ask_network:
+                _print_setup_link(authz, args.port, https["on"])
+        else:
+            print(tr("Spotvervanger {v} draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)",
+                     v=update.app_version(), url=url))
         if not args.no_browser and not restarted and runtime.opens_browser():
             # na bijwerken laadt de open pagina zichzelf opnieuw
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
@@ -176,7 +193,13 @@ def listen_host(arg: str | None, authz: auth.Auth) -> str:
 
 def _password_command(authz: auth.Auth, set_new: bool) -> int:
     """python -m spotapp --set-password / --reset-password (start.bat --set-password): in het zwarte venster,
-    voor als je het wachtwoord vergeten bent of geen browser op deze pc hebt (een server zonder scherm)."""
+    voor als je het wachtwoord vergeten bent of geen browser op deze pc hebt (een server zonder scherm).
+    In Docker: docker exec -it spotvervanger spotvervanger --set-password (of --reset-password)."""
+    if not set_new and runtime.docker():
+        authz.remove_password()
+        print(tr("Wachtwoord gewist en iedereen uitgelogd."))
+        _print_setup_link(authz, runtime.port(), authz.https)
+        return 0
     if not set_new:
         authz.remove_password()
         print(tr("Wachtwoord gewist en iedereen uitgelogd. Op deze pc kun je Spotvervanger nu zonder wachtwoord "
@@ -201,12 +224,86 @@ def _password_command(authz: auth.Auth, set_new: bool) -> int:
     return 0
 
 
+def _print_setup_link(authz: auth.Auth, port: int, https: bool):
+    """Docker: zonder wachtwoord is de app dicht. Een eenmalige instellink in het log van de container (een uur
+    geldig) laat je er een instellen. De code staat achter #, zodat hij niet in logboeken van proxy's komt."""
+    names = runtime.env_list("SPOTAPP_HTTPS_NAMES") + runtime.env_list("SPOTAPP_ALLOW_HOSTS")
+    host = names[0] if names else tr("adres-van-je-NAS")
+    host = f"[{host}]" if ":" in host else host
+    link = f"{'https' if https else 'http'}://{host}:{port}/login#setup={authz.new_setup_link()}"
+    print(tr("Er is nog geen wachtwoord ingesteld. Open binnen een uur deze instellink (hij werkt één keer):"))
+    print(f"    {link}")
+    if not names:
+        print(tr("Vervang adres-van-je-NAS door het IP-adres of de naam van je NAS of server, en gebruik de poort uit "
+                 "je compose-bestand."))
+    print(tr("Of stel het wachtwoord hier in: docker exec -it spotvervanger spotvervanger --set-password"))
+
+
+def _password_file(authz: auth.Auth):
+    """SPOTAPP_PASSWORD_FILE (een Docker secret): het wachtwoord uit dat bestand instellen. Alleen de hash wordt
+    bewaard; staat er een ander wachtwoord in, dan geldt dat en moet iedereen opnieuw inloggen."""
+    path = os.environ.get("SPOTAPP_PASSWORD_FILE", "").strip()
+    if not path:
+        return
+    try:
+        password = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        log.error(tr("SPOTAPP_PASSWORD_FILE kon niet worden gelezen: {err}", err=f"{type(e).__name__}: {e}"))
+        return
+    try:
+        if authz.sync_password(password):
+            log.info(tr("Wachtwoord ingesteld uit SPOTAPP_PASSWORD_FILE; iedereen moet opnieuw inloggen."))
+    except auth.AuthError as e:
+        log.error(tr("Het wachtwoord uit SPOTAPP_PASSWORD_FILE is niet gebruikt: {err}", err=tr(str(e))))
+
+
+def data_problem(data: Path) -> str | None:
+    """Docker: kan de app in /data schrijven? Zo niet, dan precies wat je moet doen (de meest gestelde vraag bij
+    containers op een NAS). Geeft None als het goed is."""
+    try:
+        data.mkdir(parents=True, exist_ok=True)
+        probe = data / f".schrijftest-{os.getpid()}"
+        probe.write_bytes(b"")
+        probe.unlink()
+        return None
+    except OSError as e:
+        uid, gid = (os.getuid(), os.getgid()) if hasattr(os, "getuid") else ("?", "?")
+        return tr("Spotvervanger kan niet schrijven in {path} ({err}). De app draait als gebruiker {uid}:{gid}. "
+                  "Geef die gebruiker schrijfrechten op de map die je als /data koppelt, bijvoorbeeld met: "
+                  "sudo chown -R {uid}:{gid} /pad/naar/die/map. Of zet bij user: in je compose-bestand het nummer "
+                  "van de eigenaar van die map.", path=str(data), err=e.strerror or type(e).__name__, uid=uid, gid=gid)
+
+
+def healthcheck(port: int, data: Path) -> int:
+    """python -m spotapp --healthcheck (HEALTHCHECK in het Docker-image): antwoordt de draaiende app op /healthz?
+    Via http, of via https als de app daarnaar doorverwijst (HTTPS staat aan). 0 = gezond, 1 = niet."""
+    import httpx
+    url = f"http://127.0.0.1:{port}/healthz"
+    try:
+        with httpx.Client(timeout=5, follow_redirects=False) as c:
+            r = c.get(url)
+        if r.is_redirect:  # HTTPS staat aan: vast op het eigen certificaat van de app (data/https/cert.pem)
+            ctx = ssl.create_default_context(cafile=str(data / "https" / tlscert.CERT))
+            ctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+            ctx.check_hostname = False  # 127.0.0.1 staat niet in elk certificaat; het certificaat zelf ligt vast
+            with httpx.Client(timeout=5, verify=ctx, follow_redirects=False) as c:
+                r = c.get(f"https://127.0.0.1:{port}/healthz")
+    except (httpx.HTTPError, OSError, ssl.SSLError) as e:
+        print(f"Spotvervanger antwoordt niet: {type(e).__name__}: {e}")
+        return 1
+    if r.status_code == 200 and r.text.strip() == "ok":
+        print("ok")
+        return 0
+    print(f"Spotvervanger antwoordt niet goed: HTTP {r.status_code}")
+    return 1
+
+
 def _https(authz: auth.Auth, data: Path) -> dict:
     """Het certificaat klaarzetten (zie tlscert.py). Lukt dat niet, dan gewoon HTTP, met de fout in Instellingen
     en hier in het venster: liever zonder HTTPS dan helemaal niet."""
     try:
         from .app import pc_names
-        info = tlscert.ensure(data / "https", authz, pc_names())
+        info = tlscert.ensure(data / "https", authz, pc_names(), runtime.env_list("SPOTAPP_HTTPS_NAMES"))
         ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(info["cert"], info["key"])  # klopt het paar?
     except Exception as e:  # noqa: BLE001
         log.error(tr("HTTPS kon niet worden gestart, de app draait nu zonder: {err}", err=f"{type(e).__name__}: {e}"))
@@ -215,6 +312,8 @@ def _https(authz: auth.Auth, data: Path) -> dict:
 
 
 def _network_warning(authz: auth.Auth):
+    if runtime.docker() and authz.ask_network:  # zonder wachtwoord: de instellink volgt hieronder
+        return
     if not authz.ask_network:
         print(tr("Let op: via het netwerk kan iedereen Spotvervanger zonder wachtwoord gebruiken "
                  "(Instellingen > Beveiliging)."))
@@ -255,8 +354,11 @@ def _nodelay(protocol_class):
 
 
 def make_server(app, https: dict | None = None) -> uvicorn.Server:
-    tls = {"ssl_certfile": https["cert"], "ssl_keyfile": https["key"]} if https and https.get("on") else {}
-    config = uvicorn.Config(app, log_level="warning", timeout_keep_alive=120, **tls)
+    kw = {"ssl_certfile": https["cert"], "ssl_keyfile": https["key"]} if https and https.get("on") else {}
+    proxies = runtime.trusted_proxies()  # wie X-Forwarded-For mag zetten (None: zoals altijd, alleen 127.0.0.1)
+    if proxies is not None:
+        kw["forwarded_allow_ips"] = proxies
+    config = uvicorn.Config(app, log_level="warning", timeout_keep_alive=120, **kw)
     config.load()
     config.http_protocol_class = _nodelay(config.http_protocol_class)
     if config.ssl is not None:  # TLS doen we zelf, zodat http:// op dezelfde poort een doorverwijzing krijgt

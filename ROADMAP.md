@@ -117,29 +117,29 @@ Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze ins
 **Reactie-compatibiliteit met Spotnet.** Gebouwd in interne testversie 9.3b8.
 - [x] Reacties uit Spotvervanger zijn standaard zichtbaar in Spotnet 3.0 (dat verbergt reacties van programma's die het niet herkent). Uit te zetten bij Instellingen > Reacties.
 
-**Docker: images en platforms**
-- [ ] Docker-images voor AMD64 en ARM64.
+**Docker: images en platforms.** Gebouwd voor 9.4 (interne testversie 9.4a1); uitleg in [docs/docker.md](docs/docker.md).
+- [x] Docker-images voor AMD64 en ARM64.
 - [ ] Beoogde ondersteuning voor Synology, QNAP, Unraid, Proxmox en Raspberry Pi (64-bits).
-- [ ] Voorbeeldconfiguratie voor Docker Compose.
-- [ ] Verspreiding via GitHub Container Registry (GHCR).
-- [ ] Automatische multi-architecture builds met GitHub Actions.
-- [ ] Digitaal ondertekende containerimages.
+- [x] Voorbeeldconfiguratie voor Docker Compose.
+- [x] Verspreiding via GitHub Container Registry (GHCR).
+- [x] Automatische multi-architecture builds met GitHub Actions.
+- [x] Digitaal ondertekende containerimages.
 
 **Docker: veilig draaien**
-- [ ] Persistente opslag voor databases, instellingen, cache en cryptografische sleutels (zoals je spotsleutel).
-- [ ] De container draait standaard als gewone gebruiker (non-root), met minimale rechten en zonder privileged mode.
-- [ ] Wachtwoordbeveiliging standaard aan, maar uit te zetten (zie Beveiliging van de webinterface hierboven).
-- [ ] Geen universeel standaardwachtwoord.
-- [ ] Optionele ondersteuning voor Docker secrets.
-- [ ] Healthchecks en netjes afsluiten.
+- [x] Persistente opslag voor databases, instellingen, cache en cryptografische sleutels (zoals je spotsleutel).
+- [x] De container draait standaard als gewone gebruiker (non-root), met minimale rechten en zonder privileged mode.
+- [x] Wachtwoordbeveiliging standaard aan, maar uit te zetten (zie Beveiliging van de webinterface hierboven).
+- [x] Geen universeel standaardwachtwoord.
+- [x] Optionele ondersteuning voor Docker secrets.
+- [x] Healthchecks en netjes afsluiten.
 
 **Docker: samenwerking en updates**
-- [ ] Werkt met een bestaande SABnzbd-installatie of SABnzbd-container.
-- [ ] De ingebouwde updater staat in Docker uit; bijwerken gaat door een nieuwe containerimage op te halen.
-- [ ] Getest: compatibiliteit van de database, migratie en terugdraaien naar een vorige image.
+- [x] Werkt met een bestaande SABnzbd-installatie of SABnzbd-container.
+- [x] De ingebouwde updater staat in Docker uit; bijwerken gaat door een nieuwe containerimage op te halen.
+- [ ] Getest: compatibiliteit van de database, migratie en terugdraaien naar een vorige image. Migratie (database overzetten naar een container) wordt bij elke build getest; terugdraaien kan pas zodra er een tweede image is.
 
 **Documentatie**
-- [ ] Installatie en gebruik met Docker, in het Nederlands en Engels.
+- [x] Installatie en gebruik met Docker, in het Nederlands en Engels.
 
 ## Versie 10.0 – Native Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
@@ -352,29 +352,29 @@ Windows only, not in Docker. Optional and off by default; without it everything 
 **Comment compatibility with Spotnet.** Built in internal test build 9.3b8.
 - [x] Comments from Spotvervanger are visible in Spotnet 3.0 by default (it hides comments from programs it does not recognise). Can be switched off in Settings > Comments.
 
-**Docker: images and platforms**
-- [ ] Docker images for AMD64 and ARM64.
+**Docker: images and platforms.** Built for 9.4 (internal test build 9.4a1); see [docs/docker.en.md](docs/docker.en.md).
+- [x] Docker images for AMD64 and ARM64.
 - [ ] Intended support for Synology, QNAP, Unraid, Proxmox and Raspberry Pi (64-bit).
-- [ ] Example Docker Compose configuration.
-- [ ] Distribution through GitHub Container Registry (GHCR).
-- [ ] Automated multi-architecture builds with GitHub Actions.
-- [ ] Digitally signed container images.
+- [x] Example Docker Compose configuration.
+- [x] Distribution through GitHub Container Registry (GHCR).
+- [x] Automated multi-architecture builds with GitHub Actions.
+- [x] Digitally signed container images.
 
 **Docker: running safely**
-- [ ] Persistent storage for databases, settings, cache and cryptographic keys (such as your spot key).
-- [ ] The container runs as a regular user (non-root) by default, with minimal rights and without privileged mode.
-- [ ] Password protection on by default, but can be turned off (see Web interface security above).
-- [ ] No universal default password.
-- [ ] Optional support for Docker secrets.
-- [ ] Health checks and clean shutdown.
+- [x] Persistent storage for databases, settings, cache and cryptographic keys (such as your spot key).
+- [x] The container runs as a regular user (non-root) by default, with minimal rights and without privileged mode.
+- [x] Password protection on by default, but can be turned off (see Web interface security above).
+- [x] No universal default password.
+- [x] Optional support for Docker secrets.
+- [x] Health checks and clean shutdown.
 
 **Docker: integration and updates**
-- [ ] Works with an existing SABnzbd installation or SABnzbd container.
-- [ ] The built-in updater is off in Docker; you update by pulling a new container image.
-- [ ] Tested: database compatibility, migration and rolling back to a previous image.
+- [x] Works with an existing SABnzbd installation or SABnzbd container.
+- [x] The built-in updater is off in Docker; you update by pulling a new container image.
+- [ ] Tested: database compatibility, migration and rolling back to a previous image. Migration (moving a database into a container) is tested with every build; rolling back can only be tested once there is a second image.
 
 **Documentation**
-- [ ] Installing and using with Docker, in Dutch and English.
+- [x] Installing and using with Docker, in Dutch and English.
 
 ### Version 10.0 – Native Linux support
 Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.

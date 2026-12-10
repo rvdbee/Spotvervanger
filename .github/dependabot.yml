@@ -4,6 +4,9 @@
 # (het commando staat bovenin dat bestand), en pip-audit in de workflow weigert een build met een bekende
 # kwetsbaarheid. Beveiligingsupdates zet je aan onder Settings → Advanced Security (of Code security)
 # → Dependabot security updates.
+# Docker (sinds 9.4): elke week een nieuwe digest van de Python-basis in de Dockerfile als die er is (Debian-
+# beveiligingsupdates). Een nieuwe Python (3.14.x) moet tegelijk in EMBED_PYTHON van release.yml: de tests
+# (tests/test_docker.py) falen tot beide gelijk zijn. Een nieuwe 3.x of andere Debian komt niet vanzelf.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -18,3 +21,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 0  # alleen beveiligingsupdates
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
