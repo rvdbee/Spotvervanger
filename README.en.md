@@ -13,7 +13,9 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
 
 ## What you need
 
-- A Windows PC. Linux and macOS work too, see [Linux and macOS](#linux-and-macos).
+- A Windows PC, or Docker (from 9.4, AMD64 and ARM64: a NAS, Raspberry Pi or server), see
+  [Spotvervanger in Docker](docs/docker.en.md). Linux and macOS work too from the source code, see
+  [Linux and macOS](#linux-and-macos).
 - A Usenet subscription, for example with Eweka, and [SABnzbd](https://sabnzbd.org/).
 - You don't need to install Python: it is included in the zip.
 
@@ -241,7 +243,7 @@ in the new folder creates a new `.venv` by itself the first time (about a minute
 
 ## Transferring to another device
 
-From 9.4 you can take your spot database to another PC (later also Docker), so you don't have to fetch the whole
+From 9.4 you can take your spot database to another PC or to Docker ([how](docs/docker.en.md#moving-from-windows-to-docker)), so you don't have to fetch the whole
 history there again. Or only your spotter identity: then you comment and post spots on the other device under the
 same name and with the same spotter ID. You find it under Settings → *Transfer to another device*. This works on
 the PC itself, or over the network after logging in.
@@ -326,6 +328,13 @@ otherwise z0 is a movie, z1 a series and z2 a book.
 "New" follows the order in which spots arrived on the server (article number), so a spot that arrives a little
 late is still shown in bold.
 
+## Docker (NAS, Raspberry Pi, server)
+
+From 9.4 there is a Docker image for AMD64 and ARM64: `ghcr.io/rvdbee/spotvervanger`. With
+[docker/compose.yaml](docker/compose.yaml) it is `docker compose up -d`; you set the first password with a setup link
+from the log. Everything about installing, HTTPS, SABnzbd, updating, backups and moving from Windows is in
+[Spotvervanger in Docker](docs/docker.en.md). In Docker all files below are in `/data`.
+
 ## Linux and macOS
 
 ```sh
@@ -346,7 +355,11 @@ Increase the number in `VERSION` and put the change on `main`. GitHub Actions
 Python from python.org set in `EMBED_PYTHON` in that workflow (for a new Python, fill in the version number and the
 SHA-256 from the release page on python.org there) and the newest packages included, checks those packages for known vulnerabilities
 (pip-audit), tries the zip out on Windows (including updating from a previous version and going back), signs it
-and puts it under Releases. A number with a letter, such as `9.0b1`, becomes a beta version (*Pre-release*): only
+and puts it under Releases. At the same time it builds the Docker image for AMD64 and ARM64 (each on a runner
+of that kind), tests it as a container, runs all tests inside it and looks for known vulnerabilities (Grype); both
+images are attached to the release as files. Only when the release is published does
+[docker-publish.yml](.github/workflows/docker-publish.yml) put exactly those images on `ghcr.io/rvdbee/spotvervanger`,
+signed with cosign and with a provenance attestation. A number with a letter, such as `9.0b1`, becomes a beta version (*Pre-release*): only
 people who switch on beta versions get it, and on GitHub the previous regular version stays *Latest*. If there is
 a file `release-notes/<version>.md` (for example `release-notes/9.2b1.md`), its text goes at the top of the release.
 

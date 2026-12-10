@@ -13,7 +13,9 @@ het script met het log van de container. Wat hier getest wordt:
 - het ophaalproces (apart proces, spawn) start in de alleen-lezen container;
 - healthcheck gezond; docker stop stopt netjes (code 0, binnen de 30 s uit compose);
 - gegevens blijven bewaard; HTTPS na herstart, met de namen uit SPOTAPP_HTTPS_NAMES in het certificaat;
-- --reset-password via docker exec; wachtwoord uit een Docker secret; een /data waarin niet geschreven kan worden.
+- --reset-password via docker exec; wachtwoord uit een Docker secret; een /data waarin niet geschreven kan worden;
+- een database-export (Instellingen > Overzetten, zelfde formaat als onder Windows) importeren in een andere
+  container: de app start zichzelf opnieuw via de opstarter.
 """
 from __future__ import annotations
 
@@ -69,24 +71,40 @@ class Client:
             handlers.append(urllib.request.HTTPSHandler(context=ctx))
         self.opener = urllib.request.build_opener(*handlers)
 
-    def call(self, method: str, path: str, body: dict | None = None, csrf: bool = True) -> tuple[int, dict | str, dict]:
+    def call(self, method: str, path: str, body: dict | None = None, csrf: bool = True,
+             raw_body: bytes | None = None, binary: bool = False) -> tuple[int, dict | str | bytes, dict]:
         headers = {}
         data = None
         if body is not None:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
+        elif raw_body is not None:
+            data = raw_body
+            headers["Content-Type"] = "application/octet-stream"
         if csrf and method != "GET":
             headers["X-CSRF-Token"] = self.call("GET", "/api/auth")[1]["csrf"]
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
-            with self.opener.open(req, timeout=15) as r:
+            with self.opener.open(req, timeout=60) as r:
                 status, raw, head = r.status, r.read(), dict(r.headers)
         except urllib.error.HTTPError as e:
             status, raw, head = e.code, e.read(), dict(e.headers)
+        if binary:
+            return status, raw, head
         try:
             return status, json.loads(raw), head
         except ValueError:
             return status, raw.decode("utf-8", "replace"), head
+
+    def wait_job(self, kind: str, seconds: int = 120) -> dict:
+        """Wachten tot een export, controle of import (Instellingen > Overzetten) klaar is."""
+        for _ in range(seconds * 2):
+            job = self.call("GET", "/api/transfer")[1].get("job") or {}
+            if job.get("kind") == kind and job.get("state") in ("done", "error"):
+                expect(job["state"] == "done", f"Overzetten ({kind}): {job.get('error')}")
+                return job
+            time.sleep(0.5)
+        raise Failed(f"Overzetten ({kind}) wordt niet klaar")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -237,6 +255,14 @@ def main() -> int:
                f"/api/update: {upd}")
         expect(c.call("POST", "/api/restart")[0] == 403, "/api/restart werkt in Docker")
 
+        step("database exporteren (Instellingen > Overzetten), voor de import verderop")
+        total = st["total"]
+        status, body, _ = c.call("POST", "/api/transfer/export", {"history": True})
+        expect(status == 200, f"Exporteren: HTTP {status} {body}")
+        c.wait_job("export")
+        status, export, _ = c.call("GET", "/api/transfer/export/file", binary=True)
+        expect(status == 200 and export[:2] == b"PK", f"Export downloaden: HTTP {status}")
+
         step("het ophaalproces (spawn) start in de alleen-lezen container")
         proef = ("import multiprocessing as mp\n"
                  "def werk(q):\n"
@@ -300,6 +326,26 @@ def main() -> int:
         c = Client(f"http://127.0.0.1:{current.port}")
         expect(c.call("POST", "/api/login", {"password": PW})[0] == 200, "Inloggen met het secret lukt niet")
         expect("#setup=" not in current.logs(), "Instellink in het log terwijl er een wachtwoord is")
+
+        step("database importeren: de app start zichzelf opnieuw (code 75, de opstarter), de container niet")
+        expect(c.call("GET", "/api/transfer")[1].get("can_restart") is True, "Importeren kan hier niet herstarten")
+        started = docker("inspect", "-f", "{{.State.StartedAt}}", current.name).stdout.strip()
+        status, body, _ = c.call("POST", "/api/transfer/upload", raw_body=export)
+        expect(status == 200, f"Uploaden: HTTP {status} {body}")
+        c.wait_job("check")
+        status, body, _ = c.call("POST", "/api/transfer/import", {"backup": True})
+        expect(status == 200, f"Importeren: HTTP {status} {body}")
+        for _ in range(120):
+            time.sleep(0.5)
+            if "start opnieuw" in current.logs():
+                break
+        current.wait_healthz()
+        status, st, _ = c.call("GET", "/api/status")  # de sessie blijft geldig na de herstart
+        expect(status == 200 and st.get("total") == total, f"Na importeren: HTTP {status}, {st.get('total')} "
+                                                           f"spots in plaats van {total}")
+        expect(c.call("GET", "/api/transfer")[1].get("last_import"), "Geen uitkomst van de import")
+        expect(docker("inspect", "-f", "{{.State.StartedAt}}", current.name).stdout.strip() == started,
+               "De container zelf is opnieuw gestart")
         current.stop()
         current.remove()
 

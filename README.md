@@ -10,7 +10,9 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
 
 ## Wat heb je nodig
 
-- Een Windows-pc. Linux en macOS werken ook, zie [Linux en macOS](#linux-en-macos).
+- Een Windows-pc, of Docker (vanaf 9.4, AMD64 en ARM64: een NAS, Raspberry Pi of server), zie
+  [Spotvervanger in Docker](docs/docker.md). Linux en macOS werken ook vanaf de broncode, zie
+  [Linux en macOS](#linux-en-macos).
 - Een Usenet-abonnement, bijvoorbeeld bij Eweka, en [SABnzbd](https://sabnzbd.org/).
 - Python hoef je niet te installeren: dat zit in de zip.
 
@@ -241,7 +243,7 @@ in de nieuwe map de eerste keer zelf weer een `.venv` aan (ongeveer een minuut).
 
 ## Naar een ander apparaat overzetten
 
-Vanaf 9.4 neem je je spotdatabase mee naar een andere pc (later ook Docker), zodat je daar niet de hele
+Vanaf 9.4 neem je je spotdatabase mee naar een andere pc of naar Docker ([uitleg](docs/docker.md#overzetten-van-windows-naar-docker)), zodat je daar niet de hele
 geschiedenis opnieuw hoeft op te halen. Of alleen je spotteridentiteit: dan reageer en spot je op het andere
 apparaat onder dezelfde naam en met hetzelfde spotter-ID. Je vindt het bij Instellingen → *Overzetten naar een
 ander apparaat*. Dat kan op de pc zelf, of via het netwerk na inloggen.
@@ -327,6 +329,13 @@ verder z0 film, z1 serie, z2 boek.
 "Nieuw" gaat op volgorde van binnenkomst op de server (artikelnummer), zodat ook een spot die wat later
 binnenkomt dan zijn datum vet wordt.
 
+## Docker (NAS, Raspberry Pi, server)
+
+Vanaf 9.4 is er een Docker-image voor AMD64 en ARM64: `ghcr.io/rvdbee/spotvervanger`. Met
+[docker/compose.yaml](docker/compose.yaml) is het `docker compose up -d`; het eerste wachtwoord stel je in met een
+instellink uit het log. Alles over installeren, HTTPS, SABnzbd, bijwerken, reservekopieën en overzetten vanaf
+Windows staat in [Spotvervanger in Docker](docs/docker.md). In Docker staan alle bestanden hieronder in `/data`.
+
 ## Linux en macOS
 
 ```sh
@@ -347,7 +356,11 @@ Verhoog het nummer in `VERSION` en zet de wijziging op `main`. GitHub Actions
 van python.org uit `EMBED_PYTHON` in die workflow (een nieuwe Python: daar het versienummer en de SHA-256 van de
 releasepagina op python.org invullen) en de nieuwste pakketten erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
 probeert de zip op Windows uit (ook het bijwerken vanuit een vorige versie en weer terug), ondertekent hem en zet
-hem onder Releases. Een nummer met een letter, zoals `9.0b1`, wordt een bètaversie (*Pre-release*): die krijgt
+hem onder Releases. Tegelijk bouwt hij het Docker-image voor AMD64 en ARM64 (elk op een eigen runner van die
+soort), test het als container, draait alle tests erin en zoekt bekende kwetsbaarheden (Grype); beide images komen
+als bestand bij de release. Pas bij het publiceren van de release zet
+[docker-publish.yml](.github/workflows/docker-publish.yml) precies die images op `ghcr.io/rvdbee/spotvervanger`,
+ondertekend met cosign en met een herkomstverklaring. Een nummer met een letter, zoals `9.0b1`, wordt een bètaversie (*Pre-release*): die krijgt
 alleen wie bètaversies aanzet, en op GitHub blijft de vorige gewone versie *Latest*. Staat er een bestand
 `release-notes/<versie>.md` (bijvoorbeeld `release-notes/9.2b1.md`), dan komt die tekst bovenaan de release.
 
