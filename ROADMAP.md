@@ -113,6 +113,9 @@ Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze ins
 - [x] Betrouwbaar: een foutmelding bij het starten blijft zichtbaar, en na bijwerken komt het pictogram vanzelf terug.
 - [x] Optioneel: automatisch starten bij het aanmelden in Windows, standaard uit.
 
+**Reactie-compatibiliteit met Spotnet.** Gebouwd in interne testversie 9.3b8.
+- [x] Reacties uit Spotvervanger zijn standaard zichtbaar in Spotnet 3.0 (dat verbergt reacties van programma's die het niet herkent). Uit te zetten bij Instellingen > Reacties.
+
 **Docker: images en platforms**
 - [ ] Docker-images voor AMD64 en ARM64.
 - [ ] Beoogde ondersteuning voor Synology, QNAP, Unraid, Proxmox en Raspberry Pi (64-bits).
@@ -198,7 +201,7 @@ Niet gepland, alleen als er vraag naar is.
 Spotvervanger blijft één product met meerdere distributievormen.
 
 Releasevolgorde:
-1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit), 9.3b6 (Mijn filters, sorteren en verder laden) en 9.3b7 (pictogram in het systeemvak onder Windows), zo nodig gevolgd door meer.
+1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit), 9.3b6 (Mijn filters, sorteren en verder laden), 9.3b7 (pictogram in het systeemvak onder Windows) en 9.3b8 (reactie-compatibiliteit met Spotnet), zo nodig gevolgd door meer.
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 10.0: native Linux-ondersteuning.
@@ -344,6 +347,9 @@ Windows only, not in Docker. Optional and off by default; without it everything 
 - [x] Reliable: an error at startup stays visible, and after an update the icon comes back by itself.
 - [x] Optional: start automatically when you sign in to Windows, off by default.
 
+**Comment compatibility with Spotnet.** Built in internal test build 9.3b8.
+- [x] Comments from Spotvervanger are visible in Spotnet 3.0 by default (it hides comments from programs it does not recognise). Can be switched off in Settings > Comments.
+
 **Docker: images and platforms**
 - [ ] Docker images for AMD64 and ARM64.
 - [ ] Intended support for Synology, QNAP, Unraid, Proxmox and Raspberry Pi (64-bit).
@@ -429,7 +435,7 @@ Not planned, only if there is demand.
 Spotvervanger stays one product with several forms of distribution.
 
 Release order:
-1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity), 9.3b6 (My filters, sorting and loading more) and 9.3b7 (system tray icon on Windows), followed by more if needed.
+1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity), 9.3b6 (My filters, sorting and loading more), 9.3b7 (system tray icon on Windows) and 9.3b8 (comment compatibility with Spotnet), followed by more if needed.
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 10.0: native Linux support.

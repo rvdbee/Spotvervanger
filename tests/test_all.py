@@ -805,6 +805,31 @@ def test_build_comment_like_spotnet():
     headers, body = _article(raw)
     assert spotnet.decode_mime(dict(headers)["Subject"]) == "Re: Amélie (2001)"
     assert len(body) == 3 and max(map(len, body)) <= 900 and b" ".join(body[:2]).decode() == long_line
+    # Met user_agent komt er een kop User-Agent direct na X-Newsreader; de handtekening blijft kloppen
+    _, raw = spotnet.build_comment("w1@spot.net", "T", "R", "Top", key, spotnet.SPOTNET_NEWSREADER, 0,
+                                   user_agent="Spotvervanger 9.3b8")
+    headers, _ = _article(raw)
+    names = [k for k, v in headers]
+    assert names[names.index("X-Newsreader") + 1] == "User-Agent" and names.count("X-Newsreader") == 1
+    assert dict(headers)["User-Agent"] == "Spotvervanger 9.3b8"
+    assert spotnet.verify_comment({k.lower(): v for k, v in headers})
+
+
+def _spotnet_knows(newsreader: str) -> bool:
+    """Zoals Spotnet 3.0.0.8 (Spotclient.Comments.IsKnownCommentClient) een programma herkent: alleen
+    "Spotnet <versie>" vanaf 1.8.4 of "Spotlite <versie>" vanaf 3.3.9, hoofdletterongevoelig."""
+    m = re.fullmatch(r"(Spotnet|Spotlite)[ \t]+([0-9]+(?:\.[0-9]+){1,3})", newsreader.strip(" \t"), re.I)
+    if not m:
+        return False
+    version = tuple(int(x) for x in m.group(2).split(".")) + (0,) * 3
+    return version[:4] >= ((3, 3, 9, 0) if m.group(1).lower() == "spotlite" else (1, 8, 4, 0))
+
+
+def test_spotnet_recognises_our_newsreader():
+    assert _spotnet_knows(spotnet.SPOTNET_NEWSREADER)
+    assert _spotnet_knows("Spotnet 3.0.0.8") and _spotnet_knows("spotnet 1.9")
+    assert not _spotnet_knows("Spotvervanger 9.3b8") and not _spotnet_knows("SpotWeb v0.68.42.80")
+    assert not _spotnet_knows("Spotnet 1.8.3") and not _spotnet_knows("Spotnet 3.0 (Spotvervanger)")
 
 
 @pytest.mark.parametrize("name,ok", [("Richard", True), (" Rich  van  B ", True), ("", False), ("Renée", False),
@@ -837,7 +862,11 @@ def test_post_comment(env3):
     headers, body = _article(b"\r\n".join(srv.posted[0]))
     h = dict(headers)
     assert h["Newsgroups"] == "free.usenet" and h["References"] == "<w1@spot.net>"
-    assert h["X-Newsreader"].startswith("Spotvervanger ") and h["Message-ID"] == f"<{info['posted']}>"
+    assert h["Message-ID"] == f"<{info['posted']}>"
+    # Standaard de kop die Spotnet 3.0 herkent, en eerlijk in User-Agent dat het Spotvervanger is
+    assert client.get("/api/settings").json()["comment_spotnet_header"] is True
+    assert h["X-Newsreader"] == spotnet.SPOTNET_NEWSREADER and _spotnet_knows(h["X-Newsreader"])
+    assert h["User-Agent"].startswith("Spotvervanger ")
     assert spotnet.verify_comment({k.lower(): v for k, v in headers})
     # De sleutel wordt bewaard (niet bij de instellingen) en daarna steeds gebruikt
     stored = db.runtime_get("comment_key")
@@ -851,6 +880,21 @@ def test_post_comment(env3):
     assert info["comments"][-1]["body"] == ".begint met een punt\nen nog een regel"
     assert db.comment_count(db.get_spot("w1@spot.net")["id"]) == 5
     assert client.get("/api/spots?q=whalefall").json()["groups"][0]["variants"][0]["comments"] == 5
+
+
+def test_post_comment_own_newsreader(env3):
+    """Met de instelling uit staat er alleen X-Newsreader "Spotvervanger <versie>" in, zonder User-Agent."""
+    client, svc, db, srv = env3
+    svc.sync()
+    assert client.post("/api/settings", json={"comment_spotnet_header": False}).status_code == 200
+    assert client.get("/api/settings").json()["comment_spotnet_header"] is False
+    r = client.post("/api/post-comment", json={"messageid": "w1@spot.net", "body": "Top", "name": "R"})
+    assert r.status_code == 200, r.text
+    headers, _ = _article(b"\r\n".join(srv.posted[-1]))
+    h = dict(headers)
+    assert h["X-Newsreader"].startswith("Spotvervanger ") and "User-Agent" not in h
+    assert not _spotnet_knows(h["X-Newsreader"])
+    assert spotnet.verify_comment({k.lower(): v for k, v in headers})
 
 
 def test_post_comment_server_changes_date(env3):

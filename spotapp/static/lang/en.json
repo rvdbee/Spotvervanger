@@ -390,6 +390,8 @@
  "Server om reacties te plaatsen": "Server for posting comments",
  "automatisch": "automatic",
  "Leeg laten: bij Eweka is dat post.eweka.nl, bij andere providers dezelfde server als hierboven. Poort en inlog zijn dezelfde.": "Leave empty: for Eweka that is post.eweka.nl, for other providers the same server as above. Port and login are the same.",
+ "Mijn reacties zichtbaar maken in Spotnet 3.0": "Make my comments visible in Spotnet 3.0",
+ "Spotnet 3.0 verbergt standaard reacties die niet met Spotnet zijn geplaatst. Staat dit aan, dan staat in je reactie bij X-Newsreader \"Spotnet 3.0\", zodat Spotnet hem gewoon toont. In de kop User-Agent staat dat hij uit Spotvervanger komt. Spots plaatst Spotvervanger altijd onder zijn eigen naam.": "By default, Spotnet 3.0 hides comments that were not posted with Spotnet. When this is on, your comment says \"Spotnet 3.0\" in X-Newsreader, so Spotnet simply shows it. The User-Agent header says it comes from Spotvervanger. Spotvervanger always posts spots under its own name.",
  "De server staat plaatsen niet toe. Vul bij Instellingen onder Reacties de server voor plaatsen in": "The server does not allow posting. Fill in the server for posting in Settings under Comments",
  "Spotvervanger {v} draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)": "Spotvervanger {v} is running at {url}  (to stop: Ctrl+C or close this window)",
  "alleen nagaan of deze versie kan starten (bij bijwerken)": "only check whether this version can start (used when updating)",

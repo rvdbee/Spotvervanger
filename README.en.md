@@ -91,6 +91,9 @@ Want to look around first without setting anything up? Double-click **`start-dem
   the `data` folder with you to a new version, you stay the same author. With Eweka, posting goes through
   `post.eweka.nl`; the app takes care of that. If another provider has a separate server for posting, fill it in
   under Settings → *Comments*.
+  Spotnet 3.0 hides comments from programs it does not recognise by default. That is why your comments (from 9.4)
+  carry the program header Spotnet recognises (`X-Newsreader: Spotnet 3.0`), with `User-Agent` saying they come from
+  Spotvervanger. You can switch this off under Settings → *Comments* (*Make my comments visible in Spotnet 3.0*).
 - **Adult**: by default not shown under *All*, only under the Adult category. In Settings you can also hide adult
   content completely (the category on the left disappears too, and searching no longer finds it).
 - **Block a poster**: click 🚫 next to the poster's name (or *Block* in an opened spot). All their spots then
@@ -307,6 +310,10 @@ search it for messages that refer to the spot (XPAT, or otherwise XHDR/XOVER) an
 A comment of your own goes to `free.usenet`, formatted the way Spotnet does it: signed over the message-id with an
 RSA key of your own (384 bits, like Spotnet), with a 'hashcash' in the message-id against spam (its SHA-1 starts
 with 0000), and the text in ISO-8859-1.
+Spotnet 3.0 only recognises a program by `X-Newsreader`: exactly `Spotnet <version>` (1.8.4 or newer) or
+`Spotlite <version>`; it blacklists comments from other programs by default. With the setting *Make my comments
+visible in Spotnet 3.0* (on by default) that header says `Spotnet 3.0` and `User-Agent` says
+`Spotvervanger <version>`; when it is off, it says `X-Newsreader: Spotvervanger <version>`. Spots always keep `Spotvervanger`.
 Your own spot is posted the way Spotweb and the newer Spotnet clients do it: first the image and the NZB
 (compressed with deflate) as separate messages in `alt.binaries.ftd`, then the spot in `free.pt`. The spot has key
 number 7 (self-signed): the From header contains your public key, a signature over the message-id and one over the
