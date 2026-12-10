@@ -58,7 +58,7 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Geen dubbele downloads**: wat je al verstuurd hebt krijgt een vinkje, en wordt bij een seizoen overgeslagen.
 - **Filters**: periode, minimale kwaliteit, alleen NL-ondertitels, verberg wat je al hebt.
   Zoeken met `-woord` sluit iets uit (bijv. `-cam`). Druk op `/` om te zoeken.
-- **Mijn filters** (sinds 9.3b6): eigen filters met een naam en pictogram, op categorie, genre, formaat, taal, zoekwoorden, afzender, spotter-ID en grootte, met het aantal nieuwe spots erbij. Sorteren op een kolom en verder laden onderaan de lijst.
+- **Mijn filters** (vanaf 9.4): eigen filters met een naam en pictogram, op categorie, genre, formaat, taal, zoekwoorden, afzender, spotter-ID en grootte, met het aantal nieuwe spots erbij. Sorteren op een kolom en verder laden onderaan de lijst.
 - **Zoeken in omschrijvingen** (vanaf 9.4, standaard uit): zet het aan bij Instellingen → *Zoeken in
   omschrijvingen* en kies hoe ver terug (30 dagen tot alles, standaard 90 dagen). De app haalt dan op de achtergrond
   de omschrijvingen op, nieuwste eerst, via eigen verbindingen met je Usenet-server (standaard 2), en zet ze in een
@@ -102,7 +102,7 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   spots verdwijnen dan overal: lijst, zoeken, tellers en series, ook spots die hij later nog plaatst. Mis geklikt?
   Kies *Ongedaan maken* in de melding. Bij Instellingen → *Afzenders* staat de lijst, met *Verwijderen* om iemand
   terug te halen. Blokkeren gaat op naam (hoofdletters maken niet uit).
-- **Spotter-ID en spotter blokkeren** (sinds 9.3b5): in een geopende spot staat het spotter-ID, met ✓ als de
+- **Spotter-ID en spotter blokkeren** (vanaf 9.4): in een geopende spot staat het spotter-ID, met ✓ als de
   handtekening klopt (de spot komt dan echt van de eigenaar van die sleutel) of een waarschuwing als die niet klopt.
   Met *Blokkeren* naast het spotter-ID verberg je al zijn spots, ook als hij een andere afzendernaam gebruikt. Voor
   spots die er al stonden, vult de app het spotter-ID één keer op de achtergrond aan (Instellingen → *Spotteridentiteit
