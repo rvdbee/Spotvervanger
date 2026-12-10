@@ -230,7 +230,8 @@ schrijven in /data*. Two solutions:
 ## Is the image really from Spotvervanger?
 
 Every image on `ghcr.io/rvdbee/spotvervanger` is built and tested by GitHub Actions in this repository, signed with
-[cosign](https://docs.sigstore.dev/) (keyless, in the name of the workflow) and has a GitHub provenance attestation.
+[cosign](https://docs.sigstore.dev/) (keyless, in the name of the workflow) and has a GitHub provenance attestation, plus an SBOM: a list of
+everything in it (also attached as a file to every release).
 To check:
 
 ```sh

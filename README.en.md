@@ -357,7 +357,7 @@ SHA-256 from the release page on python.org there) and the newest packages inclu
 (pip-audit), tries the zip out on Windows (including updating from a previous version and going back), signs it
 and puts it under Releases. At the same time it builds the Docker image for AMD64 and ARM64 (each on a runner
 of that kind), tests it as a container, runs all tests inside it and looks for known vulnerabilities (Grype); both
-images are attached to the release as files. Only when the release is published does
+images are attached to the release as files, with an SBOM. Only when the release is published does
 [docker-publish.yml](.github/workflows/docker-publish.yml) put exactly those images on `ghcr.io/rvdbee/spotvervanger`,
 signed with cosign and with a provenance attestation. A number with a letter, such as `9.0b1`, becomes a beta version (*Pre-release*): only
 people who switch on beta versions get it, and on GitHub the previous regular version stays *Latest*. If there is

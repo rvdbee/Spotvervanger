@@ -4,7 +4,8 @@
 # opnieuw gebouwd. Daarna:
 # - tags volgens docker/tags.py: de versie zelf, en 'beta' / 'latest' / '9' (nooit terug naar een oudere versie);
 # - ondertekend met cosign zonder sleutel (Sigstore, op naam van deze workflow) en met een herkomstverklaring van
-#   GitHub (gh attestation verify), ook voor de Windows-zip en de image-bestanden in de release.
+#   GitHub (gh attestation verify), ook voor de Windows-zip en de image-bestanden in de release, en per image de
+#   SBOM (wat erin zit) als verklaring.
 # Het pakket krijgt de zichtbaarheid van de repository (openbaar). Releases van vóór 9.4 hebben geen image: dan doet
 # deze workflow niets. Opnieuw draaien kan met 'Run workflow' en de tag (v9.4b1).
 # Actions staan vast op een commit-hash (zie release.yml); cosign vast op versie en SHA-256.
@@ -56,7 +57,8 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "Spotvervanger-$APPVER-windows.zip"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "Spotvervanger-$APPVER-windows.zip" \
+            -p "Spotvervanger-$APPVER-docker-*.spdx.json"
           ls -la
           COMMIT=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha)
           echo "COMMIT=$COMMIT" >> "$GITHUB_ENV"
@@ -107,6 +109,15 @@ jobs:
           DIGEST=$(docker buildx imagetools inspect "$IMAGE:$APPVER" --format '{{json .Manifest}}' \
             | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])')
           echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
+          # De images per soort (voor de SBOM's), uit de lijst die hierboven gemaakt is
+          docker buildx imagetools inspect "$IMAGE@$DIGEST" --raw | python3 -c '
+          import json, os, sys
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              for m in json.load(sys.stdin)["manifests"]:
+                  arch = m.get("platform", {}).get("architecture")
+                  if arch in ("amd64", "arm64"):
+                      digest = m["digest"]
+                      env.write("DIGEST_" + arch.upper() + "=" + digest + "\n")'
           echo "Gepubliceerd: $IMAGE:$APPVER ($DIGEST), tags: $TAGS" >> "$GITHUB_STEP_SUMMARY"
       - name: Ondertekenen met cosign (zonder sleutel)
         if: steps.rel.outputs.skip != 'true'
@@ -126,6 +137,22 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+      - name: SBOM bij het AMD64-image
+        if: steps.rel.outputs.skip != 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e  # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST_AMD64 }}
+          sbom-path: rel/Spotvervanger-${{ env.APPVER }}-docker-amd64.spdx.json
+          push-to-registry: true
+      - name: SBOM bij het ARM64-image
+        if: steps.rel.outputs.skip != 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e  # v4.1.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST_ARM64 }}
+          sbom-path: rel/Spotvervanger-${{ env.APPVER }}-docker-arm64.spdx.json
           push-to-registry: true
       - name: Herkomstverklaring van de bestanden in de release
         if: steps.rel.outputs.skip != 'true'

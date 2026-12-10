@@ -233,7 +233,7 @@ Lukt dat niet, dan stopt de container meteen met een melding in het log zoals *S
 
 Elk image op `ghcr.io/rvdbee/spotvervanger` is gebouwd en getest door GitHub Actions in deze repository, ondertekend
 met [cosign](https://docs.sigstore.dev/) (zonder sleutel, op naam van de workflow) en heeft een herkomstverklaring van
-GitHub. Controleren:
+GitHub, plus een SBOM: een lijst van alles wat erin zit (ook als bestand bij elke release). Controleren:
 
 ```sh
 gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:9.4 -R rvdbee/Spotvervanger

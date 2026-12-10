@@ -357,7 +357,7 @@ van python.org uit `EMBED_PYTHON` in die workflow (een nieuwe Python: daar het v
 releasepagina op python.org invullen) en de nieuwste pakketten erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
 probeert de zip op Windows uit (ook het bijwerken vanuit een vorige versie en weer terug), ondertekent hem en zet
 hem onder Releases. Tegelijk bouwt hij het Docker-image voor AMD64 en ARM64 (elk op een eigen runner van die
-soort), test het als container, draait alle tests erin en zoekt bekende kwetsbaarheden (Grype); beide images komen
+soort), test het als container, draait alle tests erin en zoekt bekende kwetsbaarheden (Grype); beide images komen, met een SBOM,
 als bestand bij de release. Pas bij het publiceren van de release zet
 [docker-publish.yml](.github/workflows/docker-publish.yml) precies die images op `ghcr.io/rvdbee/spotvervanger`,
 ondertekend met cosign en met een herkomstverklaring. Een nummer met een letter, zoals `9.0b1`, wordt een bètaversie (*Pre-release*): die krijgt

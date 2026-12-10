@@ -4,7 +4,7 @@
 # letter erin (9.0b1, 9.0rc1) wordt een pre-release (bèta) die gewone gebruikers niet krijgen.
 # Docker: elk image wordt gebouwd op een eigen runner van die soort (ARM64 op ubuntu-24.04-arm, niet nagebootst),
 # als echte container getest (tests/docker_image.py), met alle tests erin gedraaid, en nagekeken op bekende
-# kwetsbaarheden (Grype). Het concept krijgt beide images als bestand; pas bij publiceren zet docker-publish.yml
+# kwetsbaarheden (Grype), met een SBOM (Syft). Het concept krijgt beide images als bestand; pas bij publiceren zet docker-publish.yml
 # precies die images op ghcr.io/rvdbee/spotvervanger, ondertekend (cosign) en met herkomstverklaring. Zo staat er
 # nooit een concept- of testversie openbaar in het register.
 # Sinds 9.3b1 eerst als concept (draft, zie RELEASE_AS_DRAFT): onzichtbaar voor gebruikers en voor de updater
@@ -52,6 +52,8 @@ env:
   # Grype (kwetsbaarheden in het Docker-image): vaste versie en SHA-256 van de download, zoals EMBED_PYTHON.
   # Bijwerken: beide overnemen uit grype_<versie>_checksums.txt op github.com/anchore/grype/releases.
   GRYPE_VERSION: "0.122.1"
+  # Syft (lijst van alles wat in het Docker-image zit, SBOM in SPDX): zelfde aanpak.
+  SYFT_VERSION: "1.57.2"
 
 jobs:
   tests:
@@ -272,9 +274,11 @@ jobs:
           - arch: amd64
             runner: ubuntu-24.04
             grype_sha256: f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
+            syft_sha256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
           - arch: arm64
             runner: ubuntu-24.04-arm
             grype_sha256: 819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da
+            syft_sha256: 8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6
     name: docker (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     env:
@@ -291,6 +295,7 @@ jobs:
           echo "SRC=$SRC" >> "$GITHUB_ENV"
           echo "APPVER=$APPVER" >> "$GITHUB_ENV"
           echo "TAR=Spotvervanger-$APPVER-docker-$ARCH.tar.gz" >> "$GITHUB_ENV"
+          echo "SBOM=Spotvervanger-$APPVER-docker-$ARCH.spdx.json" >> "$GITHUB_ENV"
           docker version --format 'Docker {{.Server.Version}} ({{.Server.Arch}})'
       - name: Image bouwen
         run: |
@@ -338,16 +343,28 @@ jobs:
           if crit:
               sys.exit(f"::error::Kritieke kwetsbaarheid met een oplossing: {', '.join(r[1] + ' in ' + r[2] for r in crit)}")
           PY
+      - name: Wat er in het image zit (SBOM, Syft)
+        env:
+          SYFT_SHA256: ${{ matrix.syft_sha256 }}
+        run: |
+          curl -fsSL -o syft.tgz \
+            "https://github.com/anchore/syft/releases/download/v$SYFT_VERSION/syft_${SYFT_VERSION}_linux_$ARCH.tar.gz"
+          echo "$SYFT_SHA256  syft.tgz" | sha256sum -c -
+          tar -xzf syft.tgz syft
+          ./syft scan "docker:spotvervanger:$APPVER" -q -o "spdx-json=$SBOM"
+          python3 -c "import json, sys; print(len(json.load(open(sys.argv[1]))['packages']), 'onderdelen in de SBOM')" "$SBOM"
       - name: Image bewaren voor de release
         if: env.KEEP == 'true'
         run: |
           docker save "spotvervanger:$APPVER" | gzip -n -6 > "$TAR"
-          ls -la "$TAR"
+          ls -la "$TAR" "$SBOM"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: env.KEEP == 'true'
         with:
           name: docker-${{ matrix.arch }}
-          path: ${{ env.TAR }}
+          path: |
+            ${{ env.TAR }}
+            ${{ env.SBOM }}
           compression-level: 0
 
   sign:
@@ -432,7 +449,7 @@ jobs:
           gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -n "$OUT-update" -n docker-amd64 -n docker-arm64 \
             -R "$GITHUB_REPOSITORY"
           find . -mindepth 2 -maxdepth 2 -type f -name "$OUT-*" -exec mv -n {} . \;
-          ls -la "$OUT-windows.zip" "$OUT-update.json" "$OUT-docker-amd64.tar.gz" "$OUT-docker-arm64.tar.gz"
+          ls -la "$OUT-windows.zip" "$OUT-update.json" "$OUT"-docker-*
           sha256sum "$OUT"-docker-*.tar.gz | tee "$RUNNER_TEMP/docker.sha256"
       - name: Onder Releases zetten
         env:
@@ -440,7 +457,7 @@ jobs:
         run: |
           MAN="$OUT-update.json"
           if gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-*.tar.gz --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* --clobber -R "$GITHUB_REPOSITORY"
           else
             PRE=""
             : > "$RUNNER_TEMP/notes.md"
@@ -466,7 +483,7 @@ jobs:
 
           Meegeleverd / included: $COMPONENTS. De app installeert een nieuwe versie alleen als de handtekening in $MAN klopt. / The app only installs a new version when the signature in $MAN is valid.
 
-          **Docker** (AMD64 en ARM64, bijvoorbeeld een NAS of Raspberry Pi 4/5): \`ghcr.io/rvdbee/spotvervanger:$APPVER\`, met [docker/compose.yaml](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docker/compose.yaml) en de uitleg in [docs/docker.md](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docs/docker.md). Bijwerken: \`docker compose pull\` en \`docker compose up -d\`. Het image is ondertekend (cosign) en heeft een herkomstverklaring: \`gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:$APPVER -R $GITHUB_REPOSITORY\`. Hetzelfde image staat hieronder ook als bestand, voor \`docker load -i\`. / **Docker** (AMD64 and ARM64): \`ghcr.io/rvdbee/spotvervanger:$APPVER\`, see docs/docker.md. The image is signed (cosign) and has a provenance attestation. The same image is attached below as a file for \`docker load -i\`.
+          **Docker** (AMD64 en ARM64, bijvoorbeeld een NAS of Raspberry Pi 4/5): \`ghcr.io/rvdbee/spotvervanger:$APPVER\`, met [docker/compose.yaml](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docker/compose.yaml) en de uitleg in [docs/docker.md](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docs/docker.md). Bijwerken: \`docker compose pull\` en \`docker compose up -d\`. Het image is ondertekend (cosign) en heeft een herkomstverklaring: \`gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:$APPVER -R $GITHUB_REPOSITORY\`. Hetzelfde image staat hieronder ook als bestand, voor \`docker load -i\`, met een lijst van alles wat erin zit (SBOM, SPDX). / **Docker** (AMD64 and ARM64): \`ghcr.io/rvdbee/spotvervanger:$APPVER\`, see docs/docker.en.md. The image is signed (cosign) and has a provenance attestation. The same image is attached below as a file for \`docker load -i\`, with a list of everything in it (SBOM, SPDX).
 
           SHA-256:
           \`\`\`
@@ -476,7 +493,7 @@ jobs:
             DRAFT=""
             if [ "$RELEASE_AS_DRAFT" = "true" ]; then DRAFT="--draft"; fi
             # Bij een concept bestaat de tag nog niet: GitHub maakt hem bij publiceren op deze commit (--target)
-            URL=$(gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-*.tar.gz -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            URL=$(gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE $DRAFT)
             echo "$URL"
             if [ -n "$DRAFT" ]; then
