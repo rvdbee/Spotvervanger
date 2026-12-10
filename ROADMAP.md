@@ -30,8 +30,8 @@ Spotvervanger is een actief ontwikkeld hobbyproject waarbij gebruiksgemak, priva
 - [x] SABnzbd sneller bereiken: bij `localhost` direct 127.0.0.1 gebruiken (Windows probeert eerst IPv6 en verliest daar 2 seconden per aanroep) en de verbinding hergebruiken. Een ander ingesteld adres of andere naam blijft ongewijzigd.
 - [x] Sneller openen: de zoekbalk is meteen te gebruiken, taal, status en lijst worden tegelijk opgehaald, en een lange lijst wordt in stukjes getekend (eerst wat in beeld staat).
 
-## Versie 9.4 – Zoeken in omschrijvingen, beveiliging, overzetten en Docker (bèta)
-9.4 is de eerste gepubliceerde versie na 9.2; de eerste bèta is [9.4b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.4b1). Versie 9.3 (9.3b1, 9.3b2, enzovoort) bestaat alleen uit interne testversies en wordt niet gepubliceerd; alles daaruit komt in 9.4.
+## Versie 9.4 – Zoeken in omschrijvingen, beveiliging, overzetten en Docker
+9.4 is de eerste gepubliceerde versie na 9.2: eerst als bèta's [9.4b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.4b1) en 9.4b2, daarna als [stabiele 9.4](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.4). Versie 9.3 (9.3b1, 9.3b2, enzovoort) bestaat alleen uit interne testversies en wordt niet gepubliceerd; alles daaruit komt in 9.4.
 
 De onderdelen worden los van elkaar ontwikkeld en intern getest, zodat een probleem in het ene onderdeel makkelijk te herkennen en te isoleren is. Naar aanleiding van gebruikersfeedback komt Docker vóór de native Linux-versie: 9.4 verschijnt tegelijk voor Windows en als eerste Docker-release, onder hetzelfde versienummer. Eerst komen er openbare bèta's van 9.4; de stabiele 9.4 verschijnt pas als alle onderdelen volledig getest zijn.
 
@@ -117,7 +117,7 @@ Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze ins
 **Reactie-compatibiliteit met Spotnet.** Gebouwd in interne testversie 9.3b8.
 - [x] Reacties uit Spotvervanger zijn standaard zichtbaar in Spotnet 3.0 (dat verbergt reacties van programma's die het niet herkent). Uit te zetten bij Instellingen > Reacties.
 
-**Docker: images en platforms.** In bèta 9.4b1; uitleg in [docs/docker.md](docs/docker.md).
+**Docker: images en platforms.** Sinds 9.4; uitleg in [docs/docker.md](docs/docker.md).
 - [x] Docker-images voor AMD64 en ARM64.
 - [ ] Beoogde ondersteuning voor Synology, QNAP, Unraid, Proxmox en Raspberry Pi (64-bits).
 - [x] Voorbeeldconfiguratie voor Docker Compose.
@@ -265,8 +265,8 @@ Spotvervanger is an actively developed hobby project focused on usability, priva
 - [x] Reach SABnzbd faster: use 127.0.0.1 directly for `localhost` (Windows tries IPv6 first and loses 2 seconds per call there) and reuse the connection. Any other configured address or name is left unchanged.
 - [x] Faster startup: the search bar can be used right away, language, status and list are fetched at the same time, and a long list is drawn in pieces (what is on screen first).
 
-### Version 9.4 – Search in descriptions, security, moving to another device and Docker (beta)
-9.4 is the first published version after 9.2; the first beta is [9.4b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.4b1). Version 9.3 (9.3b1, 9.3b2 and so on) consists only of internal test builds and is not published; everything in it goes into 9.4.
+### Version 9.4 – Search in descriptions, security, moving to another device and Docker
+9.4 is the first published version after 9.2: first as betas [9.4b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.4b1) and 9.4b2, then as [stable 9.4](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.4). Version 9.3 (9.3b1, 9.3b2 and so on) consists only of internal test builds and is not published; everything in it goes into 9.4.
 
 The parts are developed and tested internally on their own, so a problem in one part is easy to recognise and isolate. Based on user feedback, Docker comes before the native Linux version: 9.4 comes out for Windows and as the first Docker release at the same time, under the same version number. Public betas of 9.4 come first; the stable 9.4 only comes out once all parts have been fully tested.
 
@@ -352,7 +352,7 @@ Windows only, not in Docker. Optional and off by default; without it everything 
 **Comment compatibility with Spotnet.** Built in internal test build 9.3b8.
 - [x] Comments from Spotvervanger are visible in Spotnet 3.0 by default (it hides comments from programs it does not recognise). Can be switched off in Settings > Comments.
 
-**Docker: images and platforms.** In beta 9.4b1; see [docs/docker.en.md](docs/docker.en.md).
+**Docker: images and platforms.** Since 9.4; see [docs/docker.en.md](docs/docker.en.md).
 - [x] Docker images for AMD64 and ARM64.
 - [ ] Intended support for Synology, QNAP, Unraid, Proxmox and Raspberry Pi (64-bit).
 - [x] Example Docker Compose configuration.
