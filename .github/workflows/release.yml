@@ -44,8 +44,10 @@ env:
   EMBED_SHA256: "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
   # "true": een nieuwe release wordt een concept (draft). Dan eerst zelf de zip testen en daarna publiceren:
   # Releases > het concept > Edit (potloodje) > Publish release. Pas dan zien gebruikers (en de updater in de
-  # app) hem. Bij een bèta blijft "Set as a pre-release" aangevinkt. "false": meteen publiceren, zoals tot 9.2.
-  RELEASE_AS_DRAFT: "true"
+  # app) hem. Bij een bèta blijft "Set as a pre-release" aangevinkt. "false": meteen publiceren, zoals tot 9.2,
+  # en daarna start deze workflow zelf docker-publish.yml (een release die de workflow zelf publiceert, start
+  # geen andere workflows). Sinds 9.4b2 "false": samenvoegen is publiceren.
+  RELEASE_AS_DRAFT: "false"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}
@@ -439,7 +441,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write  # release maken
-      actions: read    # zip, manifest en Docker-images ophalen
+      actions: write   # zip, manifest en Docker-images ophalen, en docker-publish.yml starten
     env:
       APPVER: ${{ needs.zip.outputs.appver }}
       OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
@@ -498,5 +500,10 @@ jobs:
             echo "$URL"
             if [ -n "$DRAFT" ]; then
               echo "Concept-release (draft) $APPVER: $URL. Nog niet zichtbaar voor gebruikers en de updater; publiceren via Edit > Publish release." >> "$GITHUB_STEP_SUMMARY"
+            else
+              # Gepubliceerd met GITHUB_TOKEN: dat start docker-publish.yml niet vanzelf (alleen 'workflow_dispatch'
+              # mag dat wel), dus hier met de hand. Die zet precies deze images op ghcr.io.
+              gh workflow run docker-publish.yml -R "$GITHUB_REPOSITORY" --ref main -f tag="v$APPVER"
+              echo "Gepubliceerd: $URL. Docker publiceren is gestart." >> "$GITHUB_STEP_SUMMARY"
             fi
           fi

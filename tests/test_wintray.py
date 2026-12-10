@@ -485,3 +485,36 @@ def test_tray_start_on_windows(tmp_path):
             con.kill()
         if pid:
             subprocess.run(["taskkill", "/f", "/t", "/pid", str(pid)], capture_output=True)
+
+
+# ---------- bijwerken vanuit het systeemvak (9.4b1: "Proefstart van de nieuwe versie mislukt: code 0") ----------
+def test_selftest_writes_ok_to_stdout_in_the_tray(tmp_path, monkeypatch, capsys):
+    """De app in het systeemvak geeft SPOTAPP_TRAY_CHILD door aan de proefstart. Die moet zijn 'OK' toch op stdout
+    zetten, niet in het logboek: het bijwerkprogramma leest stdout."""
+    import runpy
+    monkeypatch.setenv(wintray.CHILD_ENV, "1")
+    monkeypatch.setenv("SPOTAPP_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(wintray, "supported", lambda: True)
+    monkeypatch.setattr(sys, "argv", ["spotapp", "--selftest"])
+    monkeypatch.setattr(sys, "stdout", sys.stdout)  # terugzetten, ook als het logboek ze zou overnemen
+    monkeypatch.setattr(sys, "stderr", sys.stderr)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # spotapp.__main__ staat al in sys.modules
+        with pytest.raises(SystemExit) as e:
+            runpy.run_module("spotapp", run_name="__main__")
+    version = (ROOT / "VERSION").read_text().strip()
+    assert e.value.code == 0 and f"Spotvervanger {version} OK" in capsys.readouterr().out
+    assert not (tmp_path / "data" / "logs").exists()
+
+
+def test_selftest_is_started_without_the_tray_setting(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(cmd, 0, "Spotvervanger 9.9 OK\n", "")
+
+    monkeypatch.setenv(wintray.CHILD_ENV, "1")
+    monkeypatch.setattr(update.subprocess, "run", fake_run)
+    update.selftest(tmp_path, "9.9")
+    assert wintray.CHILD_ENV not in seen["env"] and seen["env"]["PATH"] == os.environ["PATH"]

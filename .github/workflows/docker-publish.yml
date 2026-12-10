@@ -1,6 +1,7 @@
-# Docker-image publiceren (sinds 9.4): zodra een release met de hand gepubliceerd wordt (Releases > concept > Edit >
-# Publish release), zet deze workflow precies de images uit die release op ghcr.io/rvdbee/spotvervanger. Dat zijn
-# de images die release.yml bouwde en testte, en die je als concept zelf kon proberen (docker load); er wordt niets
+# Docker-image publiceren (sinds 9.4): zodra een release gepubliceerd wordt, met de hand (Releases > concept > Edit >
+# Publish release) of door release.yml zelf (RELEASE_AS_DRAFT "false"; die start deze workflow dan met de tag),
+# zet deze workflow precies de images uit die release op ghcr.io/rvdbee/spotvervanger. Dat zijn de images die
+# release.yml bouwde en testte (als concept kon je ze met docker load proberen); er wordt niets
 # opnieuw gebouwd. Daarna:
 # - tags volgens docker/tags.py: de versie zelf, en 'beta' / 'latest' / '9' (nooit terug naar een oudere versie);
 # - ondertekend met cosign zonder sleutel (Sigstore, op naam van deze workflow) en met een herkomstverklaring van

@@ -517,6 +517,9 @@ def test_workflows_publish_nothing_before_a_release():
     publish = (flows / "docker-publish.yml").read_text()
     on = publish[publish.index("\non:"):publish.index("\npermissions:")]
     assert "release:" in on and "types: [published]" in on and "push:" not in on and "pull_request" not in on
+    # Publiceert release.yml zelf (RELEASE_AS_DRAFT "false"), dan start hij docker-publish.yml, en alleen dan
+    start = release.index("gh workflow run docker-publish.yml")
+    assert release.rindex('if [ -n "$DRAFT" ]', 0, start) > release.rindex("gh release create", 0, start)
     for flow in flows.glob("*.yml"):
         for use in re.findall(r"^\s*(?:-\s*)?uses:\s*(\S+)", flow.read_text(), re.M):
             assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", use), f"{flow.name}: {use} niet op commit-hash"
