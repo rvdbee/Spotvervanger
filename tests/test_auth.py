@@ -710,3 +710,32 @@ def test_redirect_keeps_name_port_and_page_but_nothing_else():
     assert where(b"GET / HTTP/1.1\r\nHost: mijn-pc@elders.example\r\n\r\n") == (400, None)
     assert where(b"GET / HTTP/1.1\r\nHost: a b\r\n\r\n") == (400, None)
     assert where(b"\x00\x01 geen http\r\n\r\n") == (0, None)
+
+
+# ---------- ook bereikbaar via het netwerk: instelling in plaats van --host (9.3b9) ----------
+def test_network_setting(env, tmp_path):
+    """Bij Beveiliging aan te zetten, alleen op de pc zelf; geldt bij de volgende start. --host gaat voor."""
+    app, authz, _ = env
+    info = pc(app).get("/api/auth").json()
+    assert info["network"] is False and info["host_arg"] is False and info["listen"] == "local"
+    assert main.listen_host(None, authz) == "127.0.0.1"
+    r = pc(app).post("/api/auth/settings", json={"network": True})
+    assert r.status_code == 200 and r.json()["network"] is True and authz.network is True
+    assert Auth(tmp_path).network is True  # bewaard in auth.db
+    assert main.listen_host(None, authz) == "0.0.0.0"
+    assert main.listen_host("127.0.0.1", authz) == "127.0.0.1"  # --host gaat voor
+    assert main.listen_host("192.168.1.10", authz) == "192.168.1.10"
+    # Niet vanaf het netwerk, ook niet ingelogd
+    set_password(app)
+    c = phone(app)
+    assert login(c).status_code == 200
+    r = c.post("/api/auth/settings", json={"network": False, "current": PW})
+    assert r.status_code == 403 and authz.network is True
+    # Met een wachtwoord ook op de pc (ask_local): eerst het huidige wachtwoord om hem aan te zetten
+    assert pc(app).post("/api/auth/settings", json={"network": False}).status_code == 200
+    assert pc(app).post("/api/auth/settings", json={"ask_local": True}).status_code == 200
+    p = pc(app)
+    assert login(p).status_code == 200
+    assert p.post("/api/auth/settings", json={"network": True}).status_code == 403
+    assert p.post("/api/auth/settings", json={"network": True, "current": PW}).status_code == 200
+    assert authz.network is True

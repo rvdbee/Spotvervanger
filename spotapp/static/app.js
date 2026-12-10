@@ -1713,11 +1713,18 @@ function renderSecurity() {
   const lines = [s.here ? t("Je gebruikt Spotvervanger nu op deze pc.")
     : t("Je gebruikt Spotvervanger nu via het netwerk (vanaf {ip}).", { ip: s.client })];
   lines.push(s.password ? t("Er is een wachtwoord ingesteld.") : t("Er is nog geen wachtwoord ingesteld."));
-  if (s.listen === "local") lines.push(t("Spotvervanger is nu alleen op deze pc bereikbaar. Voor telefoon of laptop start je hem met --host 0.0.0.0 (zie de README)."));
+  if (s.listen === "local") lines.push(t("Spotvervanger is nu alleen op deze pc bereikbaar."));
   else if (s.ask_network && !s.password) lines.push(t("Telefoon en laptop krijgen pas toegang als je hier een wachtwoord instelt."));
   if (s.sessions) lines.push(t("Actieve inlogsessies: {n}.", { n: fmtNum(s.sessions) }));
   $("#sec-state").textContent = lines.join(" ");
   $("#sec-unavailable").classList.toggle("hidden", s.available);
+  $("#sec-listen").checked = !!s.network;
+  $("#sec-listen").disabled = !s.here;
+  const listenInfo = s.host_arg ? t("Deze keer gestart met --host; dat gaat voor deze instelling.")
+    : !!s.network !== (s.listen === "network") ? t("Wordt actief na een herstart van Spotvervanger.")
+      : s.network && s.ask_network && !s.password ? t("Telefoon en laptop krijgen pas toegang als je hier een wachtwoord instelt.") : "";
+  $("#sec-listen-info").textContent = listenInfo;
+  $("#sec-listen-info").classList.toggle("hidden", !listenInfo);
   $("#sec-network").checked = s.ask_network;
   $("#sec-local").checked = s.ask_local;
   $("#sec-idle").value = String(s.idle_min);
@@ -1772,6 +1779,8 @@ $("#sec-save").onclick = () => {
   if (here !== s.ask_local) body.ask_local = here;
   if (idle !== s.idle_min) body.idle_min = idle;
   if (https !== s.https) body.https = https;
+  const listen = $("#sec-listen").checked;
+  if (listen !== !!s.network) body.network = listen;
   const pw = $("#sec-new").value, pw2 = $("#sec-new2").value;
   if (pw || pw2) {
     if (pw !== pw2) return secError(t("De twee wachtwoorden zijn niet gelijk"));
@@ -1780,6 +1789,7 @@ $("#sec-save").onclick = () => {
   if (!Object.keys(body).length) return secError(t("Er is niets gewijzigd"));
   const msg = body.password ? t("Wachtwoord opgeslagen. Andere apparaten moeten opnieuw inloggen.")
     : "https" in body ? t("Opgeslagen. Start Spotvervanger opnieuw om HTTPS aan of uit te zetten.")
+      : "network" in body ? t("Opgeslagen. Het geldt na een herstart van Spotvervanger.")
       : t("Beveiliging opgeslagen");
   saveSecurity(body, msg);
 };

@@ -372,6 +372,7 @@ class AuthSettingsReq(BaseModel):
     confirm: bool = False                          # "Ik begrijp het risico" (netwerk zonder wachtwoord)
     idle_min: int | None = None
     https: bool | None = None
+    network: bool | None = None                    # ook bereikbaar via het netwerk (na herstart, alleen op de pc)
 
 
 def sorted_groups(groups: list[dict], sort: str) -> list[dict]:
@@ -448,6 +449,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     # HTTPS en waarop de app luistert: ingevuld door __main__ (zie tlscert.py), voor Instellingen > Beveiliging
     app.state.https = {"on": False}
     app.state.listen = "local"
+    app.state.host_arg = False  # gestart met --host: dat gaat voor de instelling 'network'
     extra_hosts = {_hostname(h) for h in os.environ.get("SPOTAPP_ALLOW_HOSTS", "").split(",") if h.strip()}
     app.state.extra_hosts = extra_hosts  # ook voor de doorverwijzing van http naar https (__main__)
     images = {"v": image_mode(db.settings())}  # bijgewerkt bij het opslaan van de instellingen
@@ -665,6 +667,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "ask_local": authz.ask_local, "ask_network": authz.ask_network,
             "idle_min": authz.idle_min, "idle_choices": list(IDLE_CHOICES),
             "https": authz.https, "https_now": request.url.scheme == "https",
+            "network": authz.network, "host_arg": app.state.host_arg,
             "https_info": {k: https.get(k) for k in ("on", "fingerprint", "self_made", "until", "error")},
             "sessions": len(authz.sessions),
             "trusted": st.here and not authz.ask_local,  # wijzigen zonder huidig wachtwoord (zie Auth.update)
@@ -712,7 +715,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                                    key=authmod.client_key(st.client, st.here), network=not st.here, keep=st.sid)
         except AuthError as e:
             return failed(e)
-        what = [k for k in ("ask_local", "ask_network", "idle_min", "https") if k in changes]
+        what = [k for k in ("ask_local", "ask_network", "idle_min", "https", "network") if k in changes]
         what += ["wachtwoord verwijderd"] if req.remove else ["nieuw wachtwoord"] if req.password else []
         log.info("Beveiliging gewijzigd: %s", ", ".join(what) or "niets")  # nooit een waarde
         sid, token = authz.session(request.cookies.get(COOKIE)), None

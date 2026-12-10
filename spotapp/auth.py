@@ -75,6 +75,7 @@ DEFAULTS = {
     "ask_network": True,  # via het netwerk om het wachtwoord vragen (uitzetten alleen na een waarschuwing)
     "idle_min": 0,        # automatisch uitloggen na zoveel minuten niet gebruikt; 0 = nooit
     "https": False,       # HTTPS gebruiken (na herstart; zie tlscert.py)
+    "network": False,     # ook bereikbaar vanaf andere apparaten (0.0.0.0; na herstart; --host gaat voor; 9.3b9)
     "https_self": {},     # gegevens van het certificaat dat de app zelf maakte (tlscert.ensure)
 }
 
@@ -227,6 +228,10 @@ class Auth:
     @property
     def https(self) -> bool:
         return bool(self.cfg["https"])
+
+    @property
+    def network(self) -> bool:
+        return bool(self.cfg["network"])
 
     def remember_cert(self, info: dict):
         """Welk certificaat de app zelf maakte (tlscert.ensure): alleen dat vervangt hij later zelf."""
@@ -396,6 +401,7 @@ class Auth:
         new_pw = changes.get("password") or ""
         remove = bool(changes.get("remove"))
         weaker = (remove or bool(new_pw)
+                  or (changes.get("network") is True and not self.network)
                   or (changes.get("ask_network") is False and self.ask_network)
                   or (changes.get("ask_local") is False and self.ask_local))
         if new_pw:
@@ -404,6 +410,8 @@ class Auth:
                 raise AuthError(problem)
             if HASHER is None:
                 self._hash(new_pw)  # meldt wat er ontbreekt
+        if "network" in changes and network:  # zoals bijwerken: alleen op de pc zelf
+            raise AuthError(N_("Dit kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1)"), 403)
         if changes.get("ask_network") is False and self.ask_network and not changes.get("confirm"):
             raise AuthError(N_("Bevestig eerst dat je het risico begrijpt"))
         if changes.get("ask_local") and not (new_pw or (self.has_password and not remove)):
@@ -419,7 +427,7 @@ class Auth:
                 if e.status == 401:
                     raise AuthError(N_("Je huidige wachtwoord klopt niet"), 403) from None
                 raise
-        out = {k: changes[k] for k in ("ask_network", "ask_local", "idle_min", "https") if k in changes}
+        out = {k: changes[k] for k in ("ask_network", "ask_local", "idle_min", "https", "network") if k in changes}
         if remove:
             out.update(password="", ask_local=False)
         elif new_pw:

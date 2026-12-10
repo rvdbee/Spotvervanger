@@ -734,7 +734,7 @@
  "Overal uitloggen": "Log out everywhere",
  "SABnzbd draait niet (geen verbinding met {url}). Start SABnzbd en probeer het opnieuw, of kijk bij Instellingen of het adres klopt.": "SABnzbd is not running (no connection to {url}). Start SABnzbd and try again, or check the address in Settings.",
  "Spotvervanger is niet bereikbaar. Draait hij nog?": "Spotvervanger cannot be reached. Is it still running?",
- "Spotvervanger is nu alleen op deze pc bereikbaar. Voor telefoon of laptop start je hem met --host 0.0.0.0 (zie de README).": "Spotvervanger can currently only be reached on this PC. For a phone or laptop, start it with --host 0.0.0.0 (see the README).",
+ "Spotvervanger is nu alleen op deze pc bereikbaar.": "Spotvervanger can only be reached from this PC right now.",
  "Spotvervanger maakt dan zelf een certificaat; je browser waarschuwt de eerste keer, omdat hij de maker niet kent. Een eigen certificaat zet je als cert.pem en key.pem in de map data\\https. Ook op deze pc open je de app dan via https://.": "Spotvervanger then creates its own certificate; your browser warns you the first time because it does not know who made it. To use your own certificate, put it as cert.pem and key.pem in the data\\https folder. On this PC too, you then open the app via https://.",
  "Stel eerst een wachtwoord in": "Set a password first",
  "Te veel mislukte pogingen. Probeer het over {n} seconden opnieuw.": "Too many failed attempts. Try again in {n} seconds.",
@@ -991,5 +991,10 @@
  "de taakbalk van Windows reageert niet": "the Windows taskbar is not responding",
  "Spotvervanger kon niet starten (code {code}). Zie de meldingen hierboven of {log}.": "Spotvervanger could not start (code {code}). See the messages above or {log}.",
  "Spotvervanger is gestopt door een fout. {err} Meer staat in {log}.": "Spotvervanger stopped because of an error. {err} More details are in {log}.",
- "Opnieuw starten lukte niet: {err}": "Restarting did not work: {err}"
+ "Opnieuw starten lukte niet: {err}": "Restarting did not work: {err}",
+ "Ook bereikbaar vanaf telefoon en laptop in je netwerk (na een herstart)": "Also reachable from phones and laptops on your network (after a restart)",
+ "Hetzelfde als starten met --host 0.0.0.0, maar dan bij elke start: ook met het pictogram in het systeemvak en bij automatisch starten. Dit kan alleen op deze pc.": "The same as starting with --host 0.0.0.0, but at every start: also with the system tray icon and when starting automatically. This can only be set on this PC.",
+ "Deze keer gestart met --host; dat gaat voor deze instelling.": "Started with --host this time; that takes precedence over this setting.",
+ "Opgeslagen. Het geldt na een herstart van Spotvervanger.": "Saved. It takes effect after restarting Spotvervanger.",
+ "Spotvervanger draait nu in het systeemvak; je kunt dit venster gewoon sluiten.": "Spotvervanger is now running in the system tray; you can simply close this window."
 }

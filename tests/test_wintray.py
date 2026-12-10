@@ -150,10 +150,13 @@ sys.exit(int(mode))
 """
 
 
-@pytest.mark.parametrize("mode,expect", [("ready", 0), ("0", 0), ("3", None), ("2", 1)])
-def test_hand_off(tmp_path, monkeypatch, capsys, mode, expect):
-    """ready = pictogram staat (venster dicht), 0 = draaide al, 3 = geen taakbalk (verder in het venster),
-    anders een fout (venster blijft open met de melding)."""
+@pytest.mark.parametrize("mode,expect", [("ready", 76), ("0", 76), ("3", None), ("2", 1)])
+@pytest.mark.parametrize("own_prompt", [False, True])
+def test_hand_off(tmp_path, monkeypatch, capsys, mode, expect, own_prompt):
+    """ready = pictogram staat, 0 = draaide al: code 76 (start.bat vanaf 9.3b9 slaat dan de pause over), en het
+    venster van start.bat gaat dicht. 3 = geen taakbalk (verder in het venster), anders een fout (venster blijft
+    open met de melding). In een eigen opdrachtprompt (own_prompt) belooft de melding niet dat hij dichtgaat."""
+    assert wintray.HANDED_OFF == 76
     data = tmp_path / "data"
     (data / "logs").mkdir(parents=True)
     (data / "logs" / "tray-ready").write_text("1", encoding="utf-8")  # van een vorige keer: telt niet
@@ -161,7 +164,8 @@ def test_hand_off(tmp_path, monkeypatch, capsys, mode, expect):
     monkeypatch.setenv("FAKE_MODE", mode)
     monkeypatch.setattr(wintray, "_pythonw", lambda: Path(sys.executable))
     closed = []
-    monkeypatch.setattr(wintray, "close_console_later", lambda: closed.append(1) or True)
+    monkeypatch.setattr(wintray, "close_console_later",
+                        lambda terminate=True: closed.append(terminate) or not own_prompt)
     started = {}
 
     def spawn(cmd, cwd, env, flags):
@@ -173,7 +177,13 @@ def test_hand_off(tmp_path, monkeypatch, capsys, mode, expect):
     assert started["env"][wintray.CHILD_ENV] == "1" and started["env"]["SPOTAPP_DATA"] == str(data.resolve())
     out = capsys.readouterr().out
     assert "melding van het kind" in out and "OUDE-REGEL" not in out and "half" not in out
-    assert closed == ([1] if expect == 0 else [])  # alleen dan gaat het venster dicht
+    if expect == 76:  # eerst nagaan, en alleen bij het venster van start.bat ook echt sluiten
+        assert closed == ([False] if own_prompt else [False, True])
+    else:
+        assert closed == []
+    if mode == "ready":
+        assert ("Dit venster sluit vanzelf" in out) is not own_prompt
+        assert ("je kunt dit venster gewoon sluiten" in out) is own_prompt
     if expect == 1:
         assert "code 2" in out
 
@@ -343,6 +353,40 @@ def test_own_prompt_stays_on_windows(tmp_path):
         p.kill()
 
 
+FAKE_APP = "import os, sys\nsys.exit(int(os.environ['FAKE_EXIT']))\n"
+
+
+@windows_only
+@pytest.mark.parametrize("code,pause", [(76, False), (0, True), (1, True)])
+def test_start_bat_pause_on_windows(tmp_path, code, pause):
+    """De echte start.bat (zoals in de zip): na 76 (draait in het systeemvak) geen pause meer, ook niet in een
+    eigen opdrachtprompt; bij elke andere uitkomst nog wel, zodat een foutmelding te lezen blijft."""
+    root = tmp_path / "Spot vervanger"
+    (root / "app").mkdir(parents=True)
+    (root / "start.bat").write_bytes((ROOT / "start.bat").read_bytes())
+    (root / "app" / "current.txt").write_text("9.9", encoding="utf-8")
+    (root / "app" / "9.9").mkdir()
+    link = root / "app" / "9.9" / "python"  # de echte Python, via een koppeling (junction) op de plek uit de zip
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), sys.base_prefix], check=True, capture_output=True)
+    (root / "spotapp").mkdir()
+    (root / "spotapp" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "spotapp" / "__main__.py").write_text(FAKE_APP, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "SPOTAPP_"))}
+    env["FAKE_EXIT"] = str(code)
+    p = subprocess.Popen(wintray.console_command(root / "start.bat", ["--no-browser"]), env=env,
+                         creationflags=wintray.CREATE_NEW_CONSOLE)
+    try:
+        if pause:
+            with pytest.raises(subprocess.TimeoutExpired):
+                p.wait(5)  # wacht op een toets
+        else:
+            assert p.wait(30) == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+        os.rmdir(link)  # alleen de koppeling, niet de Python erachter
+
+
 def _taskbar_works() -> bool:
     icon = wintray.TrayIcon(tip="Spotvervanger test", on_open=lambda: None, on_quit=lambda: None)
     ok = icon.start(wait=3)
@@ -413,7 +457,7 @@ def test_tray_start_on_windows(tmp_path):
                 pytest.fail("de app draait niet verder in het venster: " + _log(data))
             warnings.warn("geen taakbalk op deze machine: alleen de terugval naar het venster getest")
             return
-        assert con.wait(90) == 0, _log(data)
+        assert con.wait(90) == wintray.HANDED_OFF, _log(data)
         pid = int((data / "logs" / "tray-ready").read_text(encoding="utf-8"))
         assert _status(port)["total"] > 0
         assert "Spotvervanger" in _log(data)
