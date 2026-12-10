@@ -9,6 +9,11 @@
 # ondertekend met de geheime sleutel uit het secret UPDATE_SIGNING_KEY. De app installeert alleen versies
 # waarvan die handtekening klopt. Alleen de job 'sign' krijgt dat secret (bij een pull request alleen om te
 # controleren of het bij de sleutel in de app past), en alleen de job 'release' mag schrijven.
+# Pakketten (sinds 9.4): precies de versies uit requirements.lock, gecontroleerd op hash en alleen als kant-en-klaar
+# wheel. Zo bevat elke build van dezelfde commit dezelfde pakketten. Bijwerken: uv pip compile met --upgrade (het
+# commando staat bovenin requirements.lock) en VERSION ophogen.
+# Actions staan vast op een commit-hash in plaats van een versietag (een tag kan later naar andere code wijzen);
+# Dependabot stelt eens per maand nieuwe versies voor.
 name: Windows-zip
 
 on:
@@ -55,7 +60,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: ${{ matrix.python }}
       - name: Broncode ophalen
@@ -64,9 +69,18 @@ jobs:
           python -m zipfile -e src.zip src
           echo "SRC=$(ls -d src/*/ | head -1)" >> "$GITHUB_ENV"
       - name: Tests
+        env:
+          # Python 3.14 (Windows-zip en Docker): precies de pakketten uit requirements.lock.
+          # 3.13: zoals iemand die vanaf de broncode draait, met requirements.txt.
+          SPOTAPP_LOCKED: ${{ matrix.python == '3.14' && '1' || '0' }}
         run: |
           cd "$SRC"
-          python -m pip install --disable-pip-version-check -q -r requirements.txt pytest
+          if [ "$SPOTAPP_LOCKED" = "1" ]; then
+            python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: -r requirements.lock
+          else
+            python -m pip install --disable-pip-version-check -q -r requirements.txt
+          fi
+          python -m pip install --disable-pip-version-check -q pytest
           python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
           python -m pytest -q
 
@@ -80,7 +94,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Broncode ophalen
@@ -109,9 +123,21 @@ jobs:
           echo "python-$VER-embed-amd64.zip SHA-256 $GOT"
           if [ "$GOT" != "$EMBED_SHA256" ]; then echo "::error::SHA-256 van de losse Python klopt niet met EMBED_SHA256"; exit 1; fi
           python -m zipfile -e embed.zip "$V/python"
-          python -m pip install --disable-pip-version-check -q --no-compile \
-            --target "$V/python/Lib/site-packages" -r "$SRC/requirements.txt"
+          python -m pip install --disable-pip-version-check -q --no-compile --require-hashes --only-binary :all: \
+            --target "$V/python/Lib/site-packages" -r "$SRC/requirements.lock"
           rm -rf "$V/python/Lib/site-packages/bin"
+          # Precies wat er in requirements.lock staat, niets meer en niets minder
+          python - "$SRC/requirements.lock" "$V/python/Lib/site-packages" <<'PY'
+          import re, sys
+          from importlib.metadata import distributions
+          canon = lambda n: re.sub(r"[-_.]+", "-", n).lower()
+          text = open(sys.argv[1], encoding="utf-8").read()
+          lock = {canon(m[1]): m[2] for m in re.finditer(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==([^\s;\\]+)", text, re.M)}
+          have = {canon(d.metadata["Name"]): d.version for d in distributions(path=[sys.argv[2]])}
+          if have != lock:
+              sys.exit(f"::error::Pakketten wijken af van requirements.lock: {sorted(set(have.items()) ^ set(lock.items()))}")
+          print(f"{len(have)} pakketten, precies volgens requirements.lock")
+          PY
           # Zoekpad van de losse Python: eigen bibliotheek, de pakketten en de versiemap erboven (spotapp)
           printf 'python%s.zip\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$V/python/python$TAG._pth"
           cp -r "$SRC/spotapp" "$SRC/VERSION" "$SRC/requirements.txt" "$V/"
@@ -224,7 +250,7 @@ jobs:
           ls -la "../$OUT-windows.zip"
       - name: Bijwerken en terugvallen testen (start.bat, meegeleverde Python)
         run: python "$SRC/tests/windows_update.py" "dist/$OUT" "$OUT-windows.zip"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: ${{ env.OUT }}-windows
           path: ${{ env.OUT }}-windows.zip
@@ -240,7 +266,7 @@ jobs:
       OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
       REAL: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     steps:
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Broncode en zip ophalen
@@ -289,7 +315,7 @@ jobs:
           Path(update.manifest_name(version)).write_bytes(data)
           print(json.loads(data)["manifest"])
           PY
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         if: env.REAL == 'true'
         with:
           name: ${{ env.OUT }}-update

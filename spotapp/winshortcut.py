@@ -16,10 +16,10 @@ from __future__ import annotations
 
 import ctypes
 import os
-import sys
 import uuid
 from pathlib import Path
 
+from . import runtime
 from .i18n import N_
 
 NAME = "Spotvervanger.lnk"
@@ -40,7 +40,7 @@ class ShortcutError(Exception):
 
 
 def supported() -> bool:
-    return sys.platform == "win32"
+    return runtime.windows()
 
 
 class _GUID(ctypes.Structure):

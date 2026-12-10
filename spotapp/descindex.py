@@ -28,7 +28,6 @@ import multiprocessing
 import os
 import re
 import sqlite3
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -38,7 +37,7 @@ from pathlib import Path
 from .db import DEFAULT_SETTINGS, HIDE_WITHDRAWN, ID_BITS, parse_settings
 from .i18n import N_, tr_msg
 from .nntp import NNTP, NNTPError
-from . import spotnet
+from . import runtime, spotnet
 
 log = logging.getLogger("spotapp")
 
@@ -283,7 +282,7 @@ def _background_priority():
     """Dit proces stoort de rest van de computer zo min mogelijk: onder Windows de achtergrondmodus (lagere
     prioriteit voor processor, schijf en geheugen), elders een lagere processorprioriteit (nice)."""
     try:
-        if sys.platform == "win32":
+        if runtime.windows():
             import ctypes
             from ctypes import wintypes
             k = ctypes.WinDLL("kernel32", use_last_error=True)
