@@ -106,12 +106,12 @@ Je spotteridentiteit kun je ook los overzetten, zonder de hele database. Zo reag
 - [x] Vernieuwen werkt ook terwijl de spotteridentiteit van oudere spots wordt aangevuld.
 - [ ] Later: filters in mappen, en filters overnemen uit Spotweb of Spotnet.
 
-**Windows: pictogram in het systeemvak**
+**Windows: pictogram in het systeemvak.** Gebouwd in interne testversie 9.3b7.
 Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze instelling blijft alles zoals nu.
-- [ ] Optioneel een pictogram in het systeemvak (rechtsonder bij de klok), aan te zetten bij Instellingen > Windows-integratie. Het zwarte venster is dan uit beeld.
-- [ ] Een menu bij het pictogram met *Openen* (opent Spotvervanger in je browser) en *Afsluiten* (sluit de app netjes af). Dubbelklikken opent ook.
-- [ ] Betrouwbaar: een foutmelding bij het starten blijft zichtbaar, en na bijwerken komt het pictogram vanzelf terug.
-- [ ] Optioneel: automatisch starten bij het aanmelden in Windows, standaard uit.
+- [x] Optioneel een pictogram in het systeemvak (rechtsonder bij de klok), aan te zetten bij Instellingen > Windows-integratie. Het zwarte venster is dan uit beeld.
+- [x] Een menu bij het pictogram met *Openen* (opent Spotvervanger in je browser) en *Afsluiten* (sluit de app netjes af). Dubbelklikken opent ook.
+- [x] Betrouwbaar: een foutmelding bij het starten blijft zichtbaar, en na bijwerken komt het pictogram vanzelf terug.
+- [x] Optioneel: automatisch starten bij het aanmelden in Windows, standaard uit.
 
 **Docker: images en platforms**
 - [ ] Docker-images voor AMD64 en ARM64.
@@ -198,8 +198,8 @@ Niet gepland, alleen als er vraag naar is.
 Spotvervanger blijft één product met meerdere distributievormen.
 
 Releasevolgorde:
-1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit) en 9.3b6 (Mijn filters, sorteren en verder laden), zo nodig gevolgd door meer.
-2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus het pictogram in het systeemvak onder Windows en Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
+1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit), 9.3b6 (Mijn filters, sorteren en verder laden) en 9.3b7 (pictogram in het systeemvak onder Windows), zo nodig gevolgd door meer.
+2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 10.0: native Linux-ondersteuning.
 
@@ -337,12 +337,12 @@ You can also move your spotter identity on its own, without the whole database. 
 - [x] Refresh also works while the spotter identity of older spots is being filled in.
 - [ ] Later: filters in folders, and taking over filters from Spotweb or Spotnet.
 
-**Windows: system tray icon**
+**Windows: system tray icon.** Built in internal test build 9.3b7.
 Windows only, not in Docker. Optional and off by default; without it everything stays as it is now.
-- [ ] Optionally an icon in the system tray (bottom right, next to the clock), turned on under Settings > Windows integration. The black window is then out of sight.
-- [ ] A menu on the icon with *Open* (opens Spotvervanger in your browser) and *Quit* (shuts the app down cleanly). Double-clicking also opens it.
-- [ ] Reliable: an error at startup stays visible, and after an update the icon comes back by itself.
-- [ ] Optional: start automatically when you sign in to Windows, off by default.
+- [x] Optionally an icon in the system tray (bottom right, next to the clock), turned on under Settings > Windows integration. The black window is then out of sight.
+- [x] A menu on the icon with *Open* (opens Spotvervanger in your browser) and *Quit* (shuts the app down cleanly). Double-clicking also opens it.
+- [x] Reliable: an error at startup stays visible, and after an update the icon comes back by itself.
+- [x] Optional: start automatically when you sign in to Windows, off by default.
 
 **Docker: images and platforms**
 - [ ] Docker images for AMD64 and ARM64.
@@ -429,8 +429,8 @@ Not planned, only if there is demand.
 Spotvervanger stays one product with several forms of distribution.
 
 Release order:
-1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity) and 9.3b6 (My filters, sorting and loading more), followed by more if needed.
-2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus the system tray icon on Windows and Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
+1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity), 9.3b6 (My filters, sorting and loading more) and 9.3b7 (system tray icon on Windows), followed by more if needed.
+2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 10.0: native Linux support.
 

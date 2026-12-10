@@ -13,7 +13,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import auth, httpsport, i18n, tlscert, transfer, update
+from . import auth, httpsport, i18n, tlscert, transfer, update, wintray
 from .i18n import tr
 
 log = logging.getLogger("spotapp")
@@ -82,6 +82,11 @@ def main():
     data = Path(os.environ.get("SPOTAPP_DATA") or Path.cwd() / "data")
     if args.set_password or args.reset_password:
         sys.exit(_password_command(auth.Auth(data), args.set_password))
+    if not wintray.is_child() and wintray.wanted(data):
+        # Pictogram in het systeemvak (Windows, zie wintray.py): de app draait dan zonder dit venster
+        code = wintray.hand_off(data, sys.argv[1:])
+        if code is not None:
+            sys.exit(code)
 
     # Uit de Windows-zip (app\<versie>): na bijwerken of terugvallen start start.bat ons opnieuw
     lay = None if args.demo else update.layout()
@@ -142,9 +147,12 @@ def main():
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
         server = make_server(app, https)
         app.state.updater.restart = lambda: _stop_for_restart(app, server)
-        if lay or os.environ.get("SPOTAPP_RESTART") == "1":
-            # Alleen als start.bat ons opnieuw start (code 75): de Windows-zip, of start.bat vanaf de broncode
+        if lay or os.environ.get("SPOTAPP_RESTART") == "1" or wintray.is_child():
+            # Alleen als iets ons opnieuw start (code 75): start.bat (Windows-zip of broncode), of zonder venster
+            # wintray.child_exit
             app.state.transfer.restart = lambda: _stop_for_restart(app, server)
+        if wintray.is_child():
+            wintray.start_tray(app, server, url, update.app_version())
         if lay:
             threading.Thread(target=_mark_started, args=(server, app.state.updater), daemon=True).start()
         server.run(sockets=sockets)
@@ -260,5 +268,28 @@ def _also_http(protocol_class, ssl_context, app):
     return make
 
 
+def _tray_child():
+    """Zonder venster (systeemvak, zie wintray.py): uitvoer naar het logboek, en bij stoppen zelf opnieuw starten
+    (code 75) of een foutmelding op het scherm laten zien."""
+    data = Path(os.environ.get("SPOTAPP_DATA") or Path.cwd() / "data")
+    wintray.redirect_output(data)
+    code, error = 0, ""
+    try:
+        main()
+    except SystemExit as e:
+        if isinstance(e.code, int) or e.code is None:
+            code = e.code or 0
+        else:
+            code, error = 1, str(e.code)
+            print(error)
+    except BaseException as e:  # noqa: BLE001
+        log.exception("Spotvervanger")
+        code, error = 1, f"{type(e).__name__}: {e}"
+    sys.exit(wintray.child_exit(code, error))
+
+
 if __name__ == "__main__":
-    main()
+    if wintray.is_child():
+        _tray_child()
+    else:
+        main()

@@ -25,7 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
-from . import i18n, spotnet, winshortcut
+from . import i18n, spotnet, winshortcut, wintray
 from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, sort_rows
 from .descindex import DescIndexer, norm_connections, norm_days
@@ -271,6 +271,10 @@ class BodyLimit:
                     "headers": [(b"content-type", b"text/plain; charset=utf-8"),
                                 (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
+
+
+class TrayReq(BaseModel):
+    on: bool
 
 
 class SendReq(BaseModel):
@@ -1230,6 +1234,13 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 out["shortcut"] = winshortcut.state(root)
             except OSError as e:
                 out["error"] = tr("Het bureaublad kon niet worden gelezen: {err}", err=str(e))
+            # Systeemvak en starten bij aanmelden (vanaf 9.3b7, zie wintray.py)
+            out.update(tray=wintray.load(data)["tray"], tray_now=wintray.is_child(), autostart="none",
+                       can_restart=xfer.restart is not None)
+            try:
+                out["autostart"] = winshortcut.state(root, winshortcut.startup())
+            except OSError as e:
+                out["autostart_error"] = tr("De map Opstarten kon niet worden gelezen: {err}", err=str(e))
         return out
 
     def shortcut_root(request: Request) -> Path:
@@ -1262,6 +1273,60 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except OSError as e:
             raise HTTPException(500, tr("Snelkoppeling verwijderen mislukt: {err}", err=str(e)))
         return windows_info(request)
+
+    @app.post("/api/windows/tray")
+    def windows_tray(req: TrayReq, request: Request):
+        """Pictogram in het systeemvak aan of uit. Geldt vanaf de volgende start (of Nu herstarten)."""
+        shortcut_root(request)
+        try:
+            wintray.save(data, tray=req.on)
+        except OSError as e:
+            raise HTTPException(500, tr("Opslaan mislukt: {err}", err=str(e)))
+        return windows_info(request)
+
+    def autostart_folder() -> Path:
+        folder = winshortcut.startup()
+        if winshortcut.state(install_root(), folder) == "foreign":
+            raise HTTPException(409, tr("Er staat al een andere snelkoppeling met de naam Spotvervanger in de map "
+                                        "Opstarten van Windows; die blijft staan."))
+        return folder
+
+    @app.post("/api/windows/autostart")
+    def windows_autostart(request: Request):
+        """Starten bij het aanmelden in Windows: dezelfde snelkoppeling in de map Opstarten, zonder browser."""
+        root = shortcut_root(request)
+        try:
+            winshortcut.create(root, autostart_folder(), args=wintray.AUTOSTART_ARGS)
+        except winshortcut.ShortcutError as e:
+            raise HTTPException(409, tr_msg(e))
+        except OSError as e:
+            raise HTTPException(500, tr("Snelkoppeling maken mislukt: {err}", err=str(e)))
+        return windows_info(request)
+
+    @app.delete("/api/windows/autostart")
+    def windows_autostart_remove(request: Request):
+        root = shortcut_root(request)
+        try:
+            winshortcut.remove(root, autostart_folder())
+        except winshortcut.ShortcutError as e:
+            raise HTTPException(409, tr_msg(e))
+        except OSError as e:
+            raise HTTPException(500, tr("Snelkoppeling verwijderen mislukt: {err}", err=str(e)))
+        return windows_info(request)
+
+    @app.post("/api/windows/restart")
+    def windows_restart(request: Request):
+        """Nu herstarten, zodat de instelling voor het systeemvak meteen geldt. Zonder nieuw browservenster."""
+        shortcut_root(request)
+        if xfer.restart is None:
+            raise HTTPException(409, tr("Opnieuw starten kan hier niet; sluit Spotvervanger en start hem opnieuw."))
+        try:
+            xfer.dir.mkdir(parents=True, exist_ok=True)
+            (xfer.dir / "restart.flag").write_text("windows", encoding="utf-8")
+        except OSError:
+            pass
+        threading.Timer(0.5, xfer.restart).start()
+        return {"ok": True}
 
     @app.get("/api/settings")
     def get_settings():

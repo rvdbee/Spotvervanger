@@ -173,6 +173,8 @@ class SyncStatus:
 def _sync_child(db_path: str, cache_dir: str, stop_event) -> None:
     """Draait in een apart proces, zodat het ophalen en verwerken van spots de
     web-interface niet vertraagt."""
+    from .wintray import child_log
+    child_log()  # zonder venster (systeemvak, 9.3b7): meldingen naar het logboek
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     db = DB(db_path)
     svc = SpotService(db, Path(cache_dir))

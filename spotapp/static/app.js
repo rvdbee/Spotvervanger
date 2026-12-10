@@ -1650,7 +1650,39 @@ async function loadWindows(info) {
   $("#win-remove").classList.toggle("hidden", st !== "ours");
   $("#win-remove").disabled = !info.local;
   $("#win-local").classList.toggle("hidden", !!info.local);
+  // Systeemvak en starten bij aanmelden (vanaf 9.3b7)
+  $("#win-tray").checked = !!info.tray;
+  $("#win-tray").disabled = !info.local;
+  const pending = !!info.tray !== !!info.tray_now;  // ingesteld, maar nog niet zo gestart
+  $("#win-tray-state").textContent = !pending ? "" : info.tray
+    ? t("Het pictogram verschijnt bij de volgende start van Spotvervanger.")
+    : t("Bij de volgende start draait Spotvervanger weer in het zwarte venster.");
+  $("#win-tray-state").classList.toggle("hidden", !pending);
+  $("#win-restart").classList.toggle("hidden", !pending || !info.can_restart);
+  $("#win-restart").disabled = !info.local;
+  $("#win-autostart").checked = info.autostart === "ours";
+  $("#win-autostart").disabled = !info.local || info.autostart === "foreign" || !!info.autostart_error;
 }
+$("#win-tray").onchange = async (e) => {
+  try { loadWindows(await api("/api/windows/tray", { method: "POST", body: { on: e.target.checked } })); }
+  catch (err) { toastError(err); loadWindows(); }
+};
+$("#win-autostart").onchange = async (e) => {
+  const on = e.target.checked;
+  try {
+    loadWindows(await api("/api/windows/autostart", { method: on ? "POST" : "DELETE" }));
+    toast(esc(on ? t("Spotvervanger start voortaan bij het aanmelden in Windows.")
+      : t("Spotvervanger start niet meer bij het aanmelden in Windows.")), "ok");
+  } catch (err) { toastError(err); loadWindows(); }
+};
+$("#win-restart").onclick = async (e) => {
+  e.currentTarget.disabled = true;
+  try {
+    await api("/api/windows/restart", { method: "POST" });
+    toast(esc(t("Spotvervanger start opnieuw…")), "ok");
+    setTimeout(() => location.reload(), 8000);
+  } catch (err) { toastError(err); loadWindows(); }
+};
 for (const [id, method] of [["#win-make", "POST"], ["#win-remove", "DELETE"]]) {
   $(id).onclick = async (e) => {
     e.currentTarget.disabled = true;
