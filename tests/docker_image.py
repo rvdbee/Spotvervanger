@@ -308,7 +308,13 @@ def main() -> int:
         step("wachtwoord vergeten: --reset-password via docker exec geeft een nieuwe instellink")
         out = docker("exec", current.name, "spotvervanger", "--reset-password").stdout
         expect("https://nas.local:8765/login#setup=" in out, f"--reset-password: {out}")
-        expect(s.call("GET", "/api/status")[0] == 401, "Na --reset-password nog ingelogd")
+        # de draaiende app kijkt hooguit eens per seconde of auth.db door een ander proces is gewijzigd
+        for _ in range(20):
+            if s.call("GET", "/api/status")[0] == 401:
+                break
+            time.sleep(0.25)
+        else:
+            raise Failed("Na --reset-password na 5 seconden nog ingelogd")
         current.stop()
         current.remove()
 
