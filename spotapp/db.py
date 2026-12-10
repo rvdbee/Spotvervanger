@@ -301,6 +301,7 @@ DEFAULT_SETTINGS = {
     "comment_name": "",         # naam bij je eigen reacties
     "spot_name": "",            # afzender bij je eigen spots (zonder spaties, zie spotnet.clean_poster)
     "nntp_post_host": "",       # server om reacties te plaatsen; "" = automatisch (zie service.post_host)
+    "comment_spotnet_header": True,  # reacties met X-Newsreader "Spotnet", zodat Spotnet 3.0 ze toont (spotnet.SPOTNET_NEWSREADER)
     "update_check": True,       # bij het opstarten en elke dag kijken of er een nieuwe versie is (update.py)
     "update_beta": False,       # ook bètaversies aanbieden
     "images": "usenet",         # afbeeldingen bij spots: "all", "usenet" (geen andere websites) of "none" (app.py)

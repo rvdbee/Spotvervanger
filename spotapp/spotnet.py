@@ -184,6 +184,11 @@ def comment_rating(messageid: str) -> int:
 COMMENT_DOMAIN = "spot.net"
 COMMENT_MAX = 900    # tekens, zoals Spotnet Modern (zie ook COMMENT_MAX in app.js)
 NAME_MAX = 30
+# Spotnet 3.0 verbergt standaard reacties waarvan X-Newsreader niet precies "Spotnet <versie>" (vanaf 1.8.4) of
+# "Spotlite <versie>" is ("Reacties van niet-herkende programma's blacklisten"). Met de instelling
+# comment_spotnet_header (standaard aan) zetten we daarom deze waarde in X-Newsreader, en zeggen we in
+# User-Agent eerlijk dat de reactie uit Spotvervanger komt; die kop leest Spotnet niet. Alleen voor reacties.
+SPOTNET_NEWSREADER = "Spotnet 3.0"
 _ALNUM = string.ascii_letters + string.digits
 _NAME_OK = re.compile(r"[A-Za-z0-9 _.\-!?'&+*#$%=~^{}|/]+")
 # Spotnet schrijft reacties in ISO-8859-1. Wat daar niet in past, wordt iets gewoons; een paar smileys
@@ -242,10 +247,11 @@ def _subject(title: str) -> str:
 
 
 def build_comment(spot_mid: str, title: str, name: str, text: str, key: dict, newsreader: str,
-                  now: float | None = None) -> tuple[str, bytes]:
+                  now: float | None = None, user_agent: str = "") -> tuple[str, bytes]:
     """(message-id, bericht) van een reactie op een spot, opgemaakt en ondertekend zoals Spotnet:
     de handtekening gaat over het message-id, en het adres in From bestaat uit de publieke sleutel
-    en de handtekening. name en text komen uit clean_name en clean_comment."""
+    en de handtekening. name en text komen uit clean_name en clean_comment. user_agent (als die er is)
+    komt als kop User-Agent direct na X-Newsreader (zie SPOTNET_NEWSREADER)."""
     spot_mid = strip_angle(spot_mid)
     mid = comment_messageid(spot_mid)
     sig = signing.special_b64(signing.sign(key, f"<{mid}>".encode("ascii")))
@@ -259,6 +265,7 @@ def build_comment(spot_mid: str, title: str, name: str, text: str, key: dict, ne
         ("X-User-Signature", sig),
         ("X-User-Key", signing.pubkey_xml(key)),
         ("X-Newsreader", newsreader),
+        *([("User-Agent", user_agent)] if user_agent else []),
         ("X-No-Archive", "Yes"),
         ("Content-Type", "text/plain; charset=ISO-8859-1"),
         ("Content-Transfer-Encoding", "8bit"),

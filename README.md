@@ -91,6 +91,9 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
   schrijver.
   Bij Eweka gaat plaatsen via `post.eweka.nl`; dat regelt de app zelf. Heeft een andere provider daar een aparte
   server voor, vul die dan in bij Instellingen onder *Reacties*.
+  Spotnet 3.0 verbergt standaard reacties van programma's die het niet herkent. Daarom krijgen je reacties
+  (vanaf 9.4) de programmakop die Spotnet herkent (`X-Newsreader: Spotnet 3.0`), met in `User-Agent` dat ze uit
+  Spotvervanger komen. Uit te zetten bij Instellingen onder *Reacties* (*Mijn reacties zichtbaar maken in Spotnet 3.0*).
 - **Erotiek**: standaard niet onder *Alles*, alleen onder de categorie Erotiek. Bij Instellingen kun je erotiek
   ook helemaal verbergen (dan verdwijnt ook de categorie links, en zoeken vindt het niet meer).
 - **Afzender blokkeren**: klik op 🚫 bij de naam van de afzender (of op *Blokkeren* in een geopende spot). Al zijn
@@ -308,6 +311,10 @@ daarin zoeken naar berichten die naar de spot verwijzen (XPAT, of anders XHDR/XO
 Een eigen reactie gaat naar `free.usenet`, opgemaakt zoals Spotnet het doet: ondertekend met een eigen
 RSA-sleutel (384 bits, zoals Spotnet) over het message-id, met een 'hashcash' in het message-id tegen spam
 (de SHA-1 ervan begint met 0000) en de tekst in ISO-8859-1.
+Spotnet 3.0 herkent een programma alleen aan `X-Newsreader`: precies `Spotnet <versie>` (vanaf 1.8.4) of
+`Spotlite <versie>`; reacties van andere programma's zet het standaard op de blacklist. Met de instelling
+*Mijn reacties zichtbaar maken in Spotnet 3.0* (standaard aan) staat daar `Spotnet 3.0` en in `User-Agent`
+`Spotvervanger <versie>`; uit staat er `X-Newsreader: Spotvervanger <versie>`. Spots houden altijd `Spotvervanger`.
 Een eigen spot gaat zoals Spotweb en de nieuwere Spotnet-clients hem plaatsen: eerst de afbeelding en de
 NZB (ingepakt met deflate) als losse berichten in `alt.binaries.ftd`, dan de spot in `free.pt`. De spot heeft
 sleutelnummer 7 (zelf ondertekend): de From-header bevat je publieke sleutel, een handtekening over het message-id

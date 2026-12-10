@@ -842,7 +842,13 @@ class SpotService:
             raise LookupError(N_("Spot niet gevonden"))
         name, text = spotnet.clean_name(name), spotnet.clean_comment(text)
         mid, now = strip_angle(messageid), int(time.time())
-        cmid, article = spotnet.build_comment(mid, spot["title"], name, text, self.comment_key(), NEWSREADER, now)
+        # Standaard met de kop die Spotnet 3.0 herkent, anders verbergt het de reactie (spotnet.SPOTNET_NEWSREADER)
+        if self.db.settings().get("comment_spotnet_header", True):
+            newsreader, agent = spotnet.SPOTNET_NEWSREADER, NEWSREADER
+        else:
+            newsreader, agent = NEWSREADER, ""
+        cmid, article = spotnet.build_comment(mid, spot["title"], name, text, self.comment_key(), newsreader, now,
+                                              user_agent=agent)
         # Alleen de demo-modus slaat het plaatsen over. Niet de message-id: die kiest wie de spot plaatst (#23).
         demo = self.demo
         if not demo:
