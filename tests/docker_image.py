@@ -15,7 +15,8 @@ het script met het log van de container. Wat hier getest wordt:
 - gegevens blijven bewaard; HTTPS na herstart, met de namen uit SPOTAPP_HTTPS_NAMES in het certificaat;
 - --reset-password via docker exec; wachtwoord uit een Docker secret; een /data waarin niet geschreven kan worden;
 - een database-export (Instellingen > Overzetten, zelfde formaat als onder Windows) importeren in een andere
-  container: de app start zichzelf opnieuw via de opstarter.
+  container: de app start zichzelf opnieuw via de opstarter;
+- kill -9 terwijl er spots worden opgeslagen: de database blijft heel (SQLite in WAL-modus).
 """
 from __future__ import annotations
 
@@ -346,6 +347,39 @@ def main() -> int:
         expect(c.call("GET", "/api/transfer")[1].get("last_import"), "Geen uitkomst van de import")
         expect(docker("inspect", "-f", "{{.State.StartedAt}}", current.name).stdout.strip() == started,
                "De container zelf is opnieuw gestart")
+
+        step("stroom eraf (kill -9) terwijl er spots worden opgeslagen: de database blijft heel")
+        writer = ("import itertools, time\n"
+                  "from spotapp.db import DB\n"
+                  "from spotapp.spotnet import SpotHeader, genre_of\n"
+                  "db = DB('/data/spots.db')\n"
+                  "now = int(time.time())\n"
+                  "for n in itertools.count():\n"
+                  "    db.add_spots([SpotHeader(messageid=f'crash{n}.{i}@proef', title=f'Proef {n} {i}', poster='proef',\n"
+                  "                             hcat=0, subcats={'a': [9]}, size=10**9, stamp=now - n,\n"
+                  "                             artnum=10**9 + n * 500 + i) for i in range(500)], genre_of)\n"
+                  "    open('/tmp/crash.txt', 'w').write(str(n))\n")
+        docker("exec", "-i", current.name, "sh", "-c", "cat > /tmp/schrijf.py", stdin=writer)
+        docker("exec", "-d", current.name, "python", "/tmp/schrijf.py")
+        rounds = ""
+        for _ in range(60):
+            time.sleep(0.5)
+            rounds = docker("exec", current.name, "cat", "/tmp/crash.txt", check=False).stdout.strip()
+            if rounds.isdigit() and int(rounds) >= 5:
+                break
+        expect(rounds.isdigit(), "Het opslaan in de proef komt niet op gang")
+        docker("kill", "-s", "KILL", current.name)
+        current.start()
+        c.base = f"http://127.0.0.1:{current.port}"  # nieuwe poort op de host; het cookie blijft
+        current.wait_healthz()
+        check = docker("exec", current.name, "python", "-c",
+                       "import sqlite3; c = sqlite3.connect('/data/spots.db'); "
+                       "print(c.execute('PRAGMA integrity_check').fetchone()[0])").stdout.strip()
+        expect(check == "ok", f"integrity_check na kill -9: {check}")
+        status, st, _ = c.call("GET", "/api/status")
+        expect(status == 200 and st.get("total", 0) >= total + 500 * (int(rounds) + 1),
+               f"Na kill -9: HTTP {status}, {st.get('total')} spots (verwacht minstens {total} + {rounds} rondes)")
+        print(f"  {int(rounds) + 1} rondes opgeslagen voor kill -9, database in orde")
         current.stop()
         current.remove()
 
@@ -362,8 +396,8 @@ def main() -> int:
             with open(a.summary, "a", encoding="utf-8") as f:
                 f.write(f"Docker-image {a.version}: {parts}. Containertests geslaagd.\n")
         return 0
-    except Failed as e:
-        print(f"::error::{e}")
+    except (Failed, OSError, urllib.error.URLError, subprocess.TimeoutExpired) as e:
+        print(f"::error::{type(e).__name__}: {e}" if not isinstance(e, Failed) else f"::error::{e}")
         if current is not None:
             print("---- log van de container ----")
             print(current.logs())
