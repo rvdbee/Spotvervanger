@@ -300,6 +300,8 @@ def _background_priority():
 
 
 def _desc_child(main_path: str, desc_path: str, stop_event, hold) -> None:
+    from .wintray import child_log
+    child_log()  # zonder venster (systeemvak, 9.3b7): meldingen naar het logboek
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     _background_priority()
     w = Worker(main_path, desc_path, stop=stop_event, hold=lambda: hold.value)

@@ -126,6 +126,11 @@ Want to look around first without setting anything up? Double-click **`start-dem
 - **Desktop shortcut** (Windows): in Settings → *Windows integration* you create a shortcut with the Spotvervanger
   icon in one click. It starts `start.bat` with the window minimised, and keeps working after updates. This only
   works on the PC itself.
+- **System tray icon** (Windows, from 9.4, off by default): in Settings → *Windows integration*. Spotvervanger then
+  runs without a black window, with an icon at the bottom right next to the clock (double-click opens the app,
+  right-click gives *Open* and *Quit*). While starting, the window is there for a moment; if something goes wrong,
+  it stays open with the error message. Messages go to `data\logs\spotvervanger.log`. There you can also switch on
+  *Start automatically when signing in to Windows* (without a browser window).
 - **Dutch or English**: the app follows your browser's language (a browser in another language gets English).
   In Settings → *Language / Taal* you can choose a fixed language. You can add a language yourself:
   see [Adding a language](#adding-a-language).
@@ -274,6 +279,8 @@ minutes.
 - `data/https/` (from 9.4, only with HTTPS on): `cert.pem` and `key.pem`, self-made or your own.
 - `data/transfer/` (from 9.4): your latest database export (cleaned up after a day) and temporary files while
   importing.
+- `data/windows.json` (from 9.4, Windows only): the choice for the system tray icon, for this PC only.
+  `data/logs/spotvervanger.log`: the app's messages when it runs without a window.
 - `data/backup/`: backups of the database, from before a new version converts it, or from before importing (if
   you tick that).
 

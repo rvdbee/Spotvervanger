@@ -126,6 +126,11 @@ Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat
 - **Snelkoppeling op het bureaublad** (Windows): bij Instellingen → *Windows-integratie* maak je met één klik een
   snelkoppeling met het pictogram van Spotvervanger. Die start `start.bat` met het venster geminimaliseerd, en blijft
   werken na bijwerken. Dit kan alleen op de pc zelf.
+- **Pictogram in het systeemvak** (Windows, vanaf 9.4, standaard uit): bij Instellingen → *Windows-integratie*.
+  Spotvervanger draait dan zonder zwart venster, met een pictogram rechtsonder bij de klok (dubbelklikken opent de
+  app, rechtsklikken geeft *Openen* en *Afsluiten*). Bij het starten is het venster er even; gaat er iets mis, dan
+  blijft het open met de foutmelding. Meldingen staan in `data\logs\spotvervanger.log`. Daar kun je ook
+  *Automatisch starten bij het aanmelden in Windows* aanzetten (zonder browservenster).
 - **Nederlands of Engels**: de app volgt de taal van je browser (een browser in een andere taal krijgt Engels).
   Bij Instellingen → *Taal / Language* kun je een vaste taal kiezen. Zelf een taal toevoegen kan ook,
   zie [Een taal toevoegen](#een-taal-toevoegen).
@@ -275,6 +280,8 @@ paar minuten.
 - `data/https/` (vanaf 9.4, alleen met HTTPS aan): `cert.pem` en `key.pem`, zelfgemaakt of je eigen.
 - `data/transfer/` (vanaf 9.4): je laatste database-export (na een dag opgeruimd) en tijdelijke bestanden bij
   importeren.
+- `data/windows.json` (vanaf 9.4, alleen Windows): de keuze voor het pictogram in het systeemvak, alleen voor deze
+  pc. `data/logs/spotvervanger.log`: de meldingen van de app als hij zonder venster draait.
 - `data/backup/`: reservekopieën van de database, van vóór een nieuwe versie die hem ombouwt, of van vóór
   importeren (als je dat aanvinkt).
 
