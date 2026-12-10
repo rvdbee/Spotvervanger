@@ -60,7 +60,7 @@ Without Compose:
 ```sh
 docker run -d --name spotvervanger --restart unless-stopped -p 8765:8765 -v "$PWD/data:/data" \
   -e TZ=Europe/Amsterdam --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-  --stop-timeout 30 ghcr.io/rvdbee/spotvervanger:beta
+  --stop-timeout 30 ghcr.io/rvdbee/spotvervanger:latest
 ```
 
 On a Synology, create a project in *Container Manager* with this compose file. Pick a folder on a volume (such as
@@ -154,8 +154,8 @@ The app shows at the top right when a new version is available, but in Docker it
 image is the installation. Your data in `data` stays. You choose which version you get with the tag in the compose
 file:
 
-- `beta`: the newest beta version, and the stable version as soon as it is newer (default in the compose file);
-- `latest`: stable versions only. This tag exists from the stable 9.4 on; until then there is only `beta`;
+- `latest`: the newest stable version (default);
+- `beta`: beta versions too, and the stable version as soon as it is newer;
 - a fixed version, such as `9.4`: stays until you change it yourself.
 
 A new version may convert the database at its first start; with a large database that can take a few minutes (the
