@@ -342,7 +342,7 @@ python3 -m venv .venv
 ## Releasing a new version
 
 Increase the number in `VERSION` and put the change on `main`. GitHub Actions
-([windows-zip.yml](.github/workflows/windows-zip.yml)) then runs the tests, builds the zip with the embeddable
+([release.yml](.github/workflows/release.yml)) then runs the tests, builds the zip with the embeddable
 Python from python.org set in `EMBED_PYTHON` in that workflow (for a new Python, fill in the version number and the
 SHA-256 from the release page on python.org there) and the newest packages included, checks those packages for known vulnerabilities
 (pip-audit), tries the zip out on Windows (including updating from a previous version and going back), signs it

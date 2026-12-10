@@ -463,3 +463,60 @@ def test_image_files():
     for item in ("ghcr.io/rvdbee/spotvervanger", "/data", "stop_grace_period: 30s", "read_only: true",
                  "no-new-privileges", "cap_drop"):
         assert item in compose, item
+
+
+# ---------- workflow en tags (release.yml, docker-publish.yml, docker/tags.py) ----------
+def _tags_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("docker_tags", ROOT / "docker" / "tags.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_tags_for_a_new_version():
+    tags = _tags_module().tags
+    assert tags("9.4a1", {}) == ["9.4a1", "beta"]
+    assert tags("9.4b1", {"beta": "9.4a2", "latest": "9.2"}) == ["9.4b1", "beta"]  # 'latest' blijft stabiel
+    assert tags("9.4", {"beta": "9.4rc1", "latest": "9.2", "9": "9.2"}) == ["9.4", "latest", "beta", "9"]
+    assert tags("9.4.1", {}) == ["9.4.1", "latest", "beta", "9", "9.4"]
+    assert tags("10.0", {"9": "9.4"}) == ["10.0", "latest", "beta", "10"]
+
+
+def test_tags_never_go_back():
+    tags = _tags_module().tags
+    assert tags("9.4b2", {"beta": "9.4"}) == ["9.4b2"]               # na de stabiele 9.4 nog een oude bèta
+    assert tags("9.3", {"latest": "9.4", "beta": "9.5b1", "9": "9.4"}) == ["9.3"]
+    assert tags("9.4", {"latest": "9.4", "beta": "9.4"}) == ["9.4", "latest", "beta", "9"]  # opnieuw: gelijk mag
+    assert tags("9.4b1", {"beta": "onzin"}) == ["9.4b1", "beta"]
+    with pytest.raises(ValueError):
+        tags("geen-versie", {})
+
+
+def test_same_python_in_docker_and_windows():
+    """Eén Python voor beide: de basis in de Dockerfile en de losse Python in de Windows-zip (EMBED_PYTHON)."""
+    import re
+    docker_file = (ROOT / "Dockerfile").read_text()
+    workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+    base = re.search(r"^FROM python:(\d+\.\d+\.\d+)-slim-\w+@sha256:[0-9a-f]{64} AS base$", docker_file, re.M)
+    embed = re.search(r'^\s*EMBED_PYTHON: "(\d+\.\d+\.\d+)"', workflow, re.M)
+    assert base and embed and base[1] == embed[1], (base and base[1], embed and embed[1])
+    assert len(re.findall(r"^FROM ", docker_file, re.M)) == 3  # één basisregel (Dependabot), build en het image
+
+
+def test_workflows_publish_nothing_before_a_release():
+    """Een concept of testversie mag nooit openbaar in het register staan: release.yml mag niet naar ghcr.io,
+    alleen docker-publish.yml, en die alleen bij een gepubliceerde release (of met de hand)."""
+    import re
+    flows = ROOT / ".github" / "workflows"
+    release = (flows / "release.yml").read_text()
+    assert "ghcr.io" not in "\n".join(l for l in release.splitlines() if not l.lstrip().startswith("#")
+                                      and "spotvervanger:$APPVER" not in l and "oci://" not in l)
+    assert "docker push" not in release and "packages: write" not in release
+    assert "ubuntu-24.04-arm" in release  # ARM64 op een echte ARM-runner, niet nagebootst
+    publish = (flows / "docker-publish.yml").read_text()
+    on = publish[publish.index("\non:"):publish.index("\npermissions:")]
+    assert "release:" in on and "types: [published]" in on and "push:" not in on and "pull_request" not in on
+    for flow in flows.glob("*.yml"):
+        for use in re.findall(r"^\s*(?:-\s*)?uses:\s*(\S+)", flow.read_text(), re.M):
+            assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", use), f"{flow.name}: {use} niet op commit-hash"

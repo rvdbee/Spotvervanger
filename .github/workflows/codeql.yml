@@ -1,7 +1,7 @@
 # CodeQL: zoekt in de code naar beveiligingsfouten (Python, JavaScript en deze workflows).
 # Uitkomsten staan onder Security > Code scanning.
 # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API.
-# Actions staan vast op een commit-hash (zie windows-zip.yml).
+# Actions staan vast op een commit-hash (zie release.yml).
 name: CodeQL
 
 on:

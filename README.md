@@ -343,7 +343,7 @@ python3 -m venv .venv
 ## Nieuwe versie uitbrengen
 
 Verhoog het nummer in `VERSION` en zet de wijziging op `main`. GitHub Actions
-([windows-zip.yml](.github/workflows/windows-zip.yml)) draait dan de tests, maakt de zip met de losse Python
+([release.yml](.github/workflows/release.yml)) draait dan de tests, maakt de zip met de losse Python
 van python.org uit `EMBED_PYTHON` in die workflow (een nieuwe Python: daar het versienummer en de SHA-256 van de
 releasepagina op python.org invullen) en de nieuwste pakketten erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
 probeert de zip op Windows uit (ook het bijwerken vanuit een vorige versie en weer terug), ondertekent hem en zet

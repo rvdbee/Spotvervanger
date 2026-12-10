@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Spotvervanger in Docker (sinds 9.4), voor AMD64 en ARM64. Uitleg: docs/docker.md.
 #
 # - Basis: de officiële Python-image op Debian 13 (trixie), vast op digest. Dezelfde Python als in de Windows-zip
@@ -9,21 +8,25 @@
 #   (database importeren) en ruimt verweesde processen op, zoals tini.
 # - Geen apt-get: alleen de vastgezette basis en de pakketten uit het lock-bestand, dus dezelfde commit geeft
 #   hetzelfde image.
-ARG PYTHON_IMAGE=python:3.14.11-slim-trixie@sha256:4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0
+# Eén vaste regel voor de basis, zodat Dependabot hem kan bijwerken (nieuwe digest of nieuwe Python; die moet dan
+# gelijk blijven aan EMBED_PYTHON in .github/workflows/windows-zip.yml, tests/test_docker.py bewaakt dat).
+FROM python:3.14.11-slim-trixie@sha256:4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0 AS base
 
-FROM ${PYTHON_IMAGE} AS build
+FROM base AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 COPY requirements.lock /tmp/requirements.lock
 # Een eigen omgeving zonder pip erin; de pip van de basis installeert erin
 RUN python -m venv --without-pip /opt/venv \
  && python -m pip --python /opt/venv/bin/python install --require-hashes --only-binary :all: --no-compile \
       -r /tmp/requirements.lock \
- && /opt/venv/bin/python -m compileall -q --invalidation-mode unchecked-hash /opt/venv/lib
+ && /opt/venv/bin/python -m compileall -q --invalidation-mode unchecked-hash /opt/venv/lib \
+ && echo /app > "$(/opt/venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/spotvervanger.pth"
+# (spotvervanger.pth: de app is overal te laden, ook met een andere werkmap, docker exec of een apart proces)
 COPY spotapp /app/spotapp
 COPY VERSION LICENSE /app/
 RUN python -m compileall -q --invalidation-mode unchecked-hash /app/spotapp
 
-FROM ${PYTHON_IMAGE}
+FROM base
 ARG VERSION=dev
 ARG REVISION=""
 RUN printf '#!/bin/sh\nexec /opt/venv/bin/python -m spotapp "$@"\n' > /usr/local/bin/spotvervanger \
