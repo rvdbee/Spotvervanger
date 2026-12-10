@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spotvervanger – free open source alternative to Spotnet</title>
-<meta name="description" content="Spotvervanger is a free, fast, open source Spotnet client for Windows. Browse spots in your browser and send them to SABnzbd in one click, with series and season detection. No ads, no tracking.">
+<meta name="description" content="Spotvervanger is a free, fast, open source Spotnet client for Windows and Docker. Browse spots in your browser and send them to SABnzbd in one click, with series and season detection. No ads, no tracking.">
 <meta name="keywords" content="Spotnet, Spotnet alternative, Spotnet client, Spotweb, SABnzbd, Usenet, NZB, spots, open source">
 <link rel="canonical" href="https://rvdbee.github.io/Spotvervanger/en/">
 <link rel="alternate" hreflang="nl" href="https://rvdbee.github.io/Spotvervanger/">
@@ -18,7 +18,7 @@
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="nl_NL">
 <meta property="og:title" content="Spotvervanger – free open source alternative to Spotnet">
-<meta property="og:description" content="Fast Spotnet client for Windows: browse spots in your browser and send them to SABnzbd in one click. Whole series and seasons at once. No ads, no tracking.">
+<meta property="og:description" content="Fast Spotnet client for Windows and Docker: browse spots in your browser and send them to SABnzbd in one click. Whole series and seasons at once. No ads, no tracking.">
 <meta property="og:url" content="https://rvdbee.github.io/Spotvervanger/en/">
 <meta property="og:image" content="https://rvdbee.github.io/Spotvervanger/assets/og-en.jpg">
 <meta property="og:image:width" content="1200">
@@ -86,6 +86,16 @@
     <p class="sub">Spotvervanger is a hobby project, originally made for personal use. It worked out well, so now it is
       available to everyone.</p>
     <div class="grid">
+      <div class="card new"><div class="ico">🐳</div><h3>NAS, Raspberry Pi or server <span class="tag">new in 9.4</span></h3>
+        <p>Run Spotvervanger with Docker on a NAS (for example Synology, QNAP or Unraid), a Raspberry Pi 4 or 5 with a 64-bit system, or a server. There are images for AMD64 and ARM64.</p></div>
+      <div class="card new"><div class="ico">📱</div><h3>On your phone and tablet <span class="tag">new in 9.4</span></h3>
+        <p>Open Spotvervanger on your phone, tablet or laptop in your own network too. Over the network the app asks for a password by default, and HTTPS is available. The layout adapts to your screen.</p></div>
+      <div class="card new"><div class="ico">🗂</div><h3>My filters <span class="tag">new in 9.4</span></h3>
+        <p>Create your own filters on category, genre, language, keywords, poster, size and period, with the number of new spots next to each. Sort the list by any column.</p></div>
+      <div class="card new"><div class="ico">🔎</div><h3>Search descriptions <span class="tag">new in 9.4</span></h3>
+        <p>Search the descriptions of spots as well as their titles. It is off by default. Turn it on and the app fetches the descriptions in the background, while the normal search stays just as fast.</p></div>
+      <div class="card new"><div class="ico">📦</div><h3>Move to another device <span class="tag">new in 9.4</span></h3>
+        <p>Take your spots, filters and preferences to another PC or to Docker without fetching everything again. You can take your spotter identity along too, encrypted with a password you choose.</p></div>
       <div class="card"><div class="ico">⬇</div><h3>One click to SABnzbd</h3>
         <p>The button on every row sends the NZB straight to SABnzbd. Or tick several spots and send them all at once.</p></div>
       <div class="card"><div class="ico">📺</div><h3>Series and seasons</h3>
@@ -98,18 +108,18 @@
         <p>Tested with 2.2 million spots: the list opens in about 0.01 seconds and a search usually takes less than 0.15 seconds.</p></div>
       <div class="card"><div class="ico">💬</div><h3>Read and post comments</h3>
         <p>Fetch the comments on a spot and post your own, with quoting and replying. Your comment can also be read in Spotnet and Spotweb.</p></div>
-      <div class="card new"><div class="ico">📤</div><h3>Post your own spots <span class="tag">new in 9.1</span></h3>
+      <div class="card"><div class="ico">📤</div><h3>Post your own spots</h3>
         <p>Post a spot with an image and NZB through your own Usenet server. You can withdraw your own spot for up to 5 days.</p></div>
-      <div class="card new"><div class="ico">🧹</div><h3>Clear your history <span class="tag">new in 9.1</span></h3>
+      <div class="card"><div class="ico">🧹</div><h3>Clear your history</h3>
         <p>Clear the list of what you sent to SABnzbd: everything at once or per category.</p></div>
       <div class="card"><div class="ico">🚫</div><h3>Filter spam and posters</h3>
-        <p>Block posters, hide spots from new throwaway names and let withdrawn spots disappear automatically. Adult content can be hidden completely.</p></div>
+        <p>Block posters by name or by spotter ID, even when they use another name. Hide spots from new throwaway names and let withdrawn spots disappear automatically. Adult content can be hidden completely.</p></div>
       <div class="card"><div class="ico">🔄</div><h3>Updates itself safely</h3>
-        <p>Install new versions with one click. Every update is digitally signed and verified before it is installed. If something does not work, go back with one click.</p></div>
-      <div class="card"><div class="ico">🖥</div><h3>Desktop shortcut <span class="tag">new in 9.1</span></h3>
-        <p>Create a shortcut with Spotvervanger's own icon in one click. You also get a clear notice for an important security update.</p></div>
-      <div class="card"><div class="ico">🌐</div><h3>English and Dutch</h3>
-        <p>The app follows your browser's language. Adding another language means translating a single file.</p></div>
+        <p>Install new versions with one click. Every update is digitally signed and verified before it is installed. If something does not work, go back with one click. You get a clear notice for an important security update.</p></div>
+      <div class="card"><div class="ico">🖥</div><h3>Shortcut and system tray</h3>
+        <p>Create a shortcut with Spotvervanger's own icon in one click. Or let the app run in the system tray without a black window, starting when you sign in if you like.</p></div>
+      <div class="card"><div class="ico">🌐</div><h3>English and Dutch, light and dark</h3>
+        <p>The app follows your browser's language. Pick a light or dark theme, or let it follow your system. Adding another language means translating a single file.</p></div>
     </div>
   </div>
 </section>
@@ -137,7 +147,8 @@
       <h2>Privacy and security</h2>
       <ul class="check">
         <li>No ads, telemetry, tracking or mandatory registration.</li>
-        <li>All settings and data stay on your own PC. There is no Spotvervanger server or account.</li>
+        <li>All settings and data stay on your own PC or server. There is no Spotvervanger server or account.</li>
+        <li>From another device the app asks for a password by default, and can use HTTPS if you like.</li>
         <li>Spots come straight from Usenet, using your own Usenet subscription.</li>
         <li>Images from other websites are not loaded by default, so those sites do not see your IP address.</li>
         <li>Updates are digitally signed; nothing is installed without a valid signature.</li>
@@ -147,7 +158,7 @@
     </div>
     <div id="install">
       <h2>Install</h2>
-      <p>You need a Windows PC, a Usenet subscription (for example Eweka) and
+      <p>You need a Windows PC or a device with Docker, a Usenet subscription (for example Eweka) and
         <a href="https://sabnzbd.org/">SABnzbd</a>.</p>
       <ol class="steps">
         <li>Download the latest <code>Spotvervanger-…-windows.zip</code> from
@@ -156,7 +167,9 @@
         <li>Enter your Usenet and SABnzbd details under <b>Settings</b> and click <b>Refresh</b>.</li>
       </ol>
       <p>Want to look around first without setting anything up? Run <code>start-demo.bat</code> for sample spots.
-        Linux and macOS work from the source code with your own Python. All details are in the
+        On a NAS, Raspberry Pi or server you use Docker: see the
+        <a href="https://github.com/rvdbee/Spotvervanger/blob/main/docs/docker.en.md">Docker guide</a>.
+        Linux and macOS also work from the source code with your own Python. All details are in the
         <a href="https://github.com/rvdbee/Spotvervanger/blob/main/README.en.md">manual</a>.</p>
     </div>
   </div>

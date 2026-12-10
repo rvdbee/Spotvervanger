@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spotvervanger – gratis open source alternatief voor Spotnet</title>
-<meta name="description" content="Spotvervanger is een gratis, snelle en open source Spotnet-client voor Windows. Spots bekijken in je browser en met één klik naar SABnzbd sturen, met herkenning van series en seizoenen. Zonder reclame of tracking.">
+<meta name="description" content="Spotvervanger is een gratis, snelle en open source Spotnet-client voor Windows en Docker. Spots bekijken in je browser en met één klik naar SABnzbd sturen, met herkenning van series en seizoenen. Zonder reclame of tracking.">
 <meta name="keywords" content="Spotnet, Spotnet alternatief, Spotnet vervanger, Spotnet client, Spotweb, SABnzbd, Usenet, NZB, spots, open source">
 <link rel="canonical" href="https://rvdbee.github.io/Spotvervanger/">
 <link rel="alternate" hreflang="nl" href="https://rvdbee.github.io/Spotvervanger/">
@@ -18,7 +18,7 @@
 <meta property="og:locale" content="nl_NL">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:title" content="Spotvervanger – gratis open source alternatief voor Spotnet">
-<meta property="og:description" content="Snelle Spotnet-client voor Windows: spots bekijken in je browser en met één klik naar SABnzbd. Series en seizoenen in één keer. Geen reclame, geen tracking.">
+<meta property="og:description" content="Snelle Spotnet-client voor Windows en Docker: spots bekijken in je browser en met één klik naar SABnzbd. Series en seizoenen in één keer. Geen reclame, geen tracking.">
 <meta property="og:url" content="https://rvdbee.github.io/Spotvervanger/">
 <meta property="og:image" content="https://rvdbee.github.io/Spotvervanger/assets/og-nl.jpg">
 <meta property="og:image:width" content="1200">
@@ -101,6 +101,16 @@
     <p class="sub">Spotvervanger is een hobbyproject dat oorspronkelijk voor eigen gebruik is gemaakt. Omdat het goed
       beviel, is het nu voor iedereen beschikbaar.</p>
     <div class="grid">
+      <div class="card new"><div class="ico">🐳</div><h3>NAS, Raspberry Pi of server <span class="tag">nieuw in 9.4</span></h3>
+        <p>Draai Spotvervanger met Docker op een NAS (bijvoorbeeld Synology, QNAP of Unraid), een Raspberry Pi 4 of 5 met een 64-bit systeem, of een server. Er zijn images voor AMD64 en ARM64.</p></div>
+      <div class="card new"><div class="ico">📱</div><h3>Op je telefoon en tablet <span class="tag">nieuw in 9.4</span></h3>
+        <p>Open Spotvervanger ook op je telefoon, tablet of laptop in je eigen netwerk. Via het netwerk vraagt de app standaard om een wachtwoord, en HTTPS kan ook. De weergave past zich aan je scherm aan.</p></div>
+      <div class="card new"><div class="ico">🗂</div><h3>Mijn filters <span class="tag">nieuw in 9.4</span></h3>
+        <p>Maak eigen filters op categorie, genre, taal, zoekwoorden, afzender, grootte en periode, met het aantal nieuwe spots erachter. Sorteer de lijst op elke kolom.</p></div>
+      <div class="card new"><div class="ico">🔎</div><h3>Zoeken in omschrijvingen <span class="tag">nieuw in 9.4</span></h3>
+        <p>Zoek naast titels ook in de omschrijvingen van spots. Het staat standaard uit. Zet je het aan, dan haalt de app de omschrijvingen op de achtergrond op, en het gewone zoeken blijft net zo snel.</p></div>
+      <div class="card new"><div class="ico">📦</div><h3>Overzetten naar een ander apparaat <span class="tag">nieuw in 9.4</span></h3>
+        <p>Neem je spots, filters en voorkeuren mee naar een andere pc of naar Docker, zonder alles opnieuw op te halen. Ook je spotteridentiteit kun je meenemen, versleuteld met een wachtwoord dat je zelf kiest.</p></div>
       <div class="card"><div class="ico">⬇</div><h3>Eén klik naar SABnzbd</h3>
         <p>De knop op iedere regel stuurt de NZB direct naar SABnzbd. Of vink meerdere spots aan en verstuur ze in één keer.</p></div>
       <div class="card"><div class="ico">📺</div><h3>Series en seizoenen</h3>
@@ -113,18 +123,18 @@
         <p>Getest met 2,2 miljoen spots: de lijst opent in ongeveer 0,01 seconde en zoeken duurt meestal minder dan 0,15 seconde.</p></div>
       <div class="card"><div class="ico">💬</div><h3>Reacties lezen en plaatsen</h3>
         <p>Haal de reacties bij een spot op en reageer zelf, ook met citeren en beantwoorden. Je reactie is ook in Spotnet en Spotweb te lezen.</p></div>
-      <div class="card new"><div class="ico">📤</div><h3>Zelf spots plaatsen <span class="tag">nieuw in 9.1</span></h3>
+      <div class="card"><div class="ico">📤</div><h3>Zelf spots plaatsen</h3>
         <p>Plaats een eigen spot met afbeelding en NZB, via je eigen Usenet-server. Een eigen spot kun je tot 5 dagen later weer intrekken.</p></div>
-      <div class="card new"><div class="ico">🧹</div><h3>Geschiedenis wissen <span class="tag">nieuw in 9.1</span></h3>
+      <div class="card"><div class="ico">🧹</div><h3>Geschiedenis wissen</h3>
         <p>Wis de lijst van wat je naar SABnzbd hebt gestuurd: alles in één keer of per categorie.</p></div>
       <div class="card"><div class="ico">🚫</div><h3>Spam en afzenders filteren</h3>
-        <p>Blokkeer afzenders, verberg spots van nieuwe wegwerpnamen en laat ingetrokken spots vanzelf verdwijnen. Erotiek kun je helemaal verbergen.</p></div>
+        <p>Blokkeer afzenders op naam of op spotter-ID, ook als ze een andere naam gebruiken. Verberg spots van nieuwe wegwerpnamen en laat ingetrokken spots vanzelf verdwijnen. Erotiek kun je helemaal verbergen.</p></div>
       <div class="card"><div class="ico">🔄</div><h3>Werkt zichzelf veilig bij</h3>
-        <p>Nieuwe versies installeer je met één klik. Elke update is digitaal ondertekend en wordt gecontroleerd voordat hij wordt geïnstalleerd. Werkt iets niet, dan ga je met één klik terug.</p></div>
-      <div class="card"><div class="ico">🖥</div><h3>Snelkoppeling op het bureaublad <span class="tag">nieuw in 9.1</span></h3>
-        <p>Maak met één klik een snelkoppeling met het eigen pictogram van Spotvervanger. Je krijgt ook een duidelijke melding bij een belangrijke beveiligingsupdate.</p></div>
-      <div class="card"><div class="ico">🌐</div><h3>Nederlands en Engels</h3>
-        <p>De app volgt de taal van je browser. Een andere taal toevoegen is één bestand vertalen.</p></div>
+        <p>Nieuwe versies installeer je met één klik. Elke update is digitaal ondertekend en wordt gecontroleerd voordat hij wordt geïnstalleerd. Werkt iets niet, dan ga je met één klik terug. Bij een belangrijke beveiligingsupdate krijg je een duidelijke melding.</p></div>
+      <div class="card"><div class="ico">🖥</div><h3>Snelkoppeling en systeemvak</h3>
+        <p>Maak met één klik een snelkoppeling met het eigen pictogram van Spotvervanger. Of laat de app zonder zwart venster in het systeemvak draaien, als je wilt vanaf het aanmelden.</p></div>
+      <div class="card"><div class="ico">🌐</div><h3>Nederlands en Engels, licht en donker</h3>
+        <p>De app volgt de taal van je browser. Kies een licht of donker thema, of laat het je systeem volgen. Een andere taal toevoegen is één bestand vertalen.</p></div>
     </div>
   </div>
 </section>
@@ -152,7 +162,8 @@
       <h2>Privacy en veiligheid</h2>
       <ul class="check">
         <li>Geen reclame, telemetrie, tracking of verplichte registratie.</li>
-        <li>Alle instellingen en gegevens blijven op je eigen pc. Er is geen server of account van Spotvervanger.</li>
+        <li>Alle instellingen en gegevens blijven op je eigen pc of server. Er is geen server of account van Spotvervanger.</li>
+        <li>Vanaf een ander apparaat vraagt de app standaard om een wachtwoord, en als je wilt gaat het via HTTPS.</li>
         <li>Spots komen rechtstreeks van Usenet, met je eigen Usenet-abonnement.</li>
         <li>Afbeeldingen van andere websites worden standaard niet geladen, zodat die je IP-adres niet zien.</li>
         <li>Updates zijn digitaal ondertekend; zonder geldige handtekening wordt niets geïnstalleerd.</li>
@@ -162,7 +173,7 @@
     </div>
     <div id="installeren">
       <h2>Installeren</h2>
-      <p>Je hebt een Windows-pc nodig, een Usenet-abonnement (bijvoorbeeld bij Eweka) en
+      <p>Je hebt een Windows-pc of een apparaat met Docker nodig, een Usenet-abonnement (bijvoorbeeld bij Eweka) en
         <a href="https://sabnzbd.org/">SABnzbd</a>.</p>
       <ol class="steps">
         <li>Download de nieuwste <code>Spotvervanger-…-windows.zip</code> onder
@@ -171,7 +182,9 @@
         <li>Vul bij <b>Instellingen</b> je Usenet-gegevens en SABnzbd in en klik op <b>Vernieuwen</b>.</li>
       </ol>
       <p>Eerst rondkijken zonder iets in te stellen? Start <code>start-demo.bat</code> voor voorbeeldspots.
-        Linux en macOS werken met de broncode en je eigen Python. Alle details staan in de
+        Op een NAS, Raspberry Pi of server gebruik je Docker: zie de
+        <a href="https://github.com/rvdbee/Spotvervanger/blob/main/docs/docker.md">Docker-uitleg</a>.
+        Linux en macOS werken ook met de broncode en je eigen Python. Alle details staan in de
         <a href="https://github.com/rvdbee/Spotvervanger#readme">handleiding</a>.</p>
     </div>
   </div>
