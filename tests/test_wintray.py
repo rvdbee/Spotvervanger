@@ -166,6 +166,7 @@ def test_hand_off(tmp_path, monkeypatch, capsys, mode, expect, own_prompt):
     closed = []
     monkeypatch.setattr(wintray, "close_console_later",
                         lambda terminate=True: closed.append(terminate) or not own_prompt)
+    monkeypatch.setattr(wintray, "console_pids", lambda: [os.getpid(), os.getppid()])  # alleen cmd.exe en wij
     started = {}
 
     def spawn(cmd, cwd, env, flags):
@@ -186,6 +187,15 @@ def test_hand_off(tmp_path, monkeypatch, capsys, mode, expect, own_prompt):
         assert ("je kunt dit venster gewoon sluiten" in out) is own_prompt
     if expect == 1:
         assert "code 2" in out
+
+
+def test_console_done_from_powershell(monkeypatch, capsys):
+    """start.bat vanuit PowerShell (dat start cmd /c): de pause valt weg, maar het venster van PowerShell blijft."""
+    closed = []
+    monkeypatch.setattr(wintray, "close_console_later", lambda terminate=True: closed.append(terminate) or True)
+    monkeypatch.setattr(wintray, "console_pids", lambda: [os.getpid(), os.getppid(), 4242])
+    assert wintray._console_done() == wintray.HANDED_OFF
+    assert closed == [False, True] and "je kunt dit venster gewoon sluiten" in capsys.readouterr().out
 
 
 def test_hand_off_without_pythonw(tmp_path, monkeypatch):
