@@ -353,7 +353,7 @@ python3 -m venv .venv
 Increase the number in `VERSION` and put the change on `main`. GitHub Actions
 ([release.yml](.github/workflows/release.yml)) then runs the tests, builds the zip with the embeddable
 Python from python.org set in `EMBED_PYTHON` in that workflow (for a new Python, fill in the version number and the
-SHA-256 from the release page on python.org there) and the newest packages included, checks those packages for known vulnerabilities
+SHA-256 from the release page on python.org there) and exactly the packages from `requirements.lock` included, checks those packages for known vulnerabilities
 (pip-audit), tries the zip out on Windows (including updating from a previous version and going back), signs it
 and puts it under Releases. At the same time it builds the Docker image for AMD64 and ARM64 (each on a runner
 of that kind), tests it as a container, runs all tests inside it and looks for known vulnerabilities (Grype); both

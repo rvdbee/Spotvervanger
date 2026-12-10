@@ -354,7 +354,7 @@ python3 -m venv .venv
 Verhoog het nummer in `VERSION` en zet de wijziging op `main`. GitHub Actions
 ([release.yml](.github/workflows/release.yml)) draait dan de tests, maakt de zip met de losse Python
 van python.org uit `EMBED_PYTHON` in die workflow (een nieuwe Python: daar het versienummer en de SHA-256 van de
-releasepagina op python.org invullen) en de nieuwste pakketten erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
+releasepagina op python.org invullen) en precies de pakketten uit `requirements.lock` erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
 probeert de zip op Windows uit (ook het bijwerken vanuit een vorige versie en weer terug), ondertekent hem en zet
 hem onder Releases. Tegelijk bouwt hij het Docker-image voor AMD64 en ARM64 (elk op een eigen runner van die
 soort), test het als container, draait alle tests erin en zoekt bekende kwetsbaarheden (Grype); beide images komen, met een SBOM,
