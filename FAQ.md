@@ -20,6 +20,7 @@ Antwoorden op vragen die gebruikers vaak stellen. Staat je vraag er niet bij, ki
 
 **Overig**
 - [Werkt het op Linux, een Mac of een NAS?](#werkt-het-op-linux-een-mac-of-een-nas)
+- [Docker geeft een fout over rechten op de map data](#docker-geeft-een-fout-over-rechten-op-de-map-data)
 - [Kan ik het op mijn telefoon gebruiken?](#kan-ik-het-op-mijn-telefoon-gebruiken)
 - [Hoe werk ik bij naar een nieuwe versie?](#hoe-werk-ik-bij-naar-een-nieuwe-versie)
 - [Hoe verwijder ik Spotvervanger?](#hoe-verwijder-ik-spotvervanger)
@@ -120,6 +121,24 @@ NewsLeecher of GrabIt) open je het NZB-bestand met dat programma.
   [Spotvervanger in Docker](docs/docker.md).
 - **Linux en macOS zonder Docker**: vanaf de broncode met je eigen Python 3.10 of nieuwer, zie
   [Linux en macOS](README.md#linux-en-macos). Officiële Linux-ondersteuning staat gepland voor versie 10.0.
+
+### Docker geeft een fout over rechten op de map data
+
+In Docker draait de app als gebruiker `1000:1000`, of als de gebruiker die je bij `user:` in het compose-bestand zet
+(bijvoorbeeld `568:568`, de gebruiker *apps* op TrueNAS). Die gebruiker moet eigenaar zijn van de map die je als
+`/data` koppelt, en van alles wat erin staat. Werkt het alleen als *Others* (iedereen) schrijfrechten heeft, dan zijn
+de bestanden vrijwel zeker van een andere gebruiker. Meestal heeft de container eerst als 1000 gedraaid; wat hij toen
+aanmaakte, zoals de database, is dan nog van 1000.
+
+- Maak de map en alles erin van de juiste gebruiker: `sudo chown -R 568:568 /pad/naar/data` (met de nummers uit
+  `user:`, of `1000:1000` als je geen `user:` gebruikt).
+- Op TrueNAS kan dat ook bij de dataset → *Edit Permissions*: zet gebruiker en groep op *apps* en vink *Apply
+  permissions recursively* aan. Rechten voor *Others* zijn daarna niet nodig; zet die weer uit. Heeft de dataset een
+  ACL (NFSv4), geef *apps* daar dan ook volledige rechten.
+- Herstart daarna de container. Controleren: `docker exec spotvervanger id` laat zien als welke gebruiker de app
+  draait, en `docker exec spotvervanger ls -ln /data` van wie de bestanden zijn. Die nummers moeten gelijk zijn.
+
+Meer uitleg staat bij [Rechten op de map data](docs/docker.md#rechten-op-de-map-data).
 
 ### Kan ik het op mijn telefoon gebruiken?
 
