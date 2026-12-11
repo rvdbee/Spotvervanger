@@ -20,6 +20,7 @@ Answers to questions users often ask. If your question is not here, have a look 
 
 **Other**
 - [Does it work on Linux, a Mac or a NAS?](#does-it-work-on-linux-a-mac-or-a-nas)
+- [Docker gives a permissions error on the data folder](#docker-gives-a-permissions-error-on-the-data-folder)
 - [Can I use it on my phone?](#can-i-use-it-on-my-phone)
 - [How do I update to a new version?](#how-do-i-update-to-a-new-version)
 - [How do I remove Spotvervanger?](#how-do-i-remove-spotvervanger)
@@ -120,6 +121,23 @@ GrabIt), open the NZB file with that program.
   [Spotvervanger in Docker](docs/docker.en.md).
 - **Linux and macOS without Docker**: from the source code with your own Python 3.10 or newer, see
   [Linux and macOS](README.en.md#linux-and-macos). Official Linux support is planned for version 10.0.
+
+### Docker gives a permissions error on the data folder
+
+In Docker the app runs as user `1000:1000`, or as the user you set with `user:` in the compose file (for example
+`568:568`, the *apps* user on TrueNAS). That user must own the folder you mount as `/data`, and everything in it. If
+it only works when *Others* (everyone) have write permission, the files almost certainly belong to a different user.
+Usually the container first ran as 1000; whatever it created then, such as the database, still belongs to 1000.
+
+- Give the folder and everything in it to the right user: `sudo chown -R 568:568 /path/to/data` (with the numbers
+  from `user:`, or `1000:1000` if you don't use `user:`).
+- On TrueNAS you can also do this on the dataset → *Edit Permissions*: set user and group to *apps* and tick *Apply
+  permissions recursively*. Permissions for *Others* are then no longer needed; turn them off again. If the dataset
+  has an ACL (NFSv4), give *apps* full permissions there too.
+- Then restart the container. To check: `docker exec spotvervanger id` shows which user the app runs as, and
+  `docker exec spotvervanger ls -ln /data` who owns the files. Those numbers must match.
+
+More details under [Permissions on the data folder](docs/docker.en.md#permissions-on-the-data-folder).
 
 ### Can I use it on my phone?
 
