@@ -136,10 +136,21 @@ Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze ins
 **Docker: samenwerking en updates**
 - [x] Werkt met een bestaande SABnzbd-installatie of SABnzbd-container.
 - [x] De ingebouwde updater staat in Docker uit; bijwerken gaat door een nieuwe containerimage op te halen.
-- [ ] Getest: compatibiliteit van de database, migratie en terugdraaien naar een vorige image. Migratie (database overzetten naar een container) wordt bij elke build getest; terugdraaien kan pas zodra er een tweede image is.
+- [x] Getest: compatibiliteit van de database, migratie en terugdraaien naar een vorige image. Migratie (database overzetten naar een container) wordt bij elke build getest.
 
 **Documentatie**
 - [x] Installatie en gebruik met Docker, in het Nederlands en Engels.
+
+## Versie 9.5 – NZBGet en NZB opslaan in een map
+Gepland, eerst als bèta 9.5b1. Op verzoek van gebruikers: naast SABnzbd ook andere downloadprogramma's.
+
+- [ ] Bij Instellingen een keuze *Downloadprogramma*: SABnzbd (standaard, zoals nu), NZBGet of NZB opslaan in een map. Bestaande SABnzbd-instellingen blijven gewoon werken.
+- [ ] NZBGet via zijn eigen API: verbinding testen, categorieën ophalen, spots versturen en de wachtrij bovenin tonen, net als bij SABnzbd.
+- [ ] NZB opslaan in een map: de NZB komt in een map die je kiest, eventueel met aparte submappen voor films en series. Zo werkt elk programma dat een map in de gaten houdt, zoals NewsLeecher, Newsbin Pro, GrabIt of Download Station op een Synology-NAS.
+- [ ] De knoppen en meldingen volgen je keuze, bijvoorbeeld "⬇ SAB", "⬇ NZBGet" of "⬇ Opslaan", en "Alles naar NZBGet".
+- [ ] Het wachtwoord van NZBGet wordt net zo bewaard als nu de API-key van SABnzbd: niet in de export van de database en nooit in een foutmelding.
+- [ ] Werkt ook in Docker (de map moet dan als volume gekoppeld zijn).
+- [ ] README en de uitleg voor Docker bijgewerkt, in het Nederlands en Engels.
 
 ## Versie 10.0 – Native Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
@@ -149,7 +160,7 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op
 - [ ] Een kant-en-klaar pakket per platform, met Python erin (onder Linux bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
 - [ ] Startscripts `start.sh` en `start-demo.sh`.
 - [ ] Te gebruiken op een Linux-desktop en op een server zonder scherm (headless).
-- [ ] Integratie met SABnzbd.
+- [ ] Integratie met SABnzbd en NZBGet, en NZB opslaan in een map.
 - [ ] Windows-instellingen alleen zichtbaar onder Windows.
 - [ ] Bestaande Windows-installaties werken zonder herinstallatie bij naar 10.0.
 
@@ -187,7 +198,7 @@ Op verzoek van een gebruiker: Spotvervanger (bijvoorbeeld in Docker) laten werke
 - [ ] Zoeken op tekst, en voor series op titel met seizoen en aflevering. De app herkent series nu al gedeeltelijk.
 - [ ] Spotnet-categorieën vertaald naar de standaardcategorieën van Newznab (films, series, muziek, boeken), en de NZB op te halen via de API.
 - [ ] Ingetrokken spots en afzenders die je hebt geblokkeerd komen niet in de resultaten.
-- [ ] Optioneel zoeken op ID (IMDb, TVDB), zoals Spotweb: de app zoekt dan bij TVMaze of IMDb de titel bij dat ID op. Dit is een aparte optie die standaard uit staat, omdat Spotvervanger verder alleen verbinding maakt met je Usenet-server, SABnzbd, GitHub en (als je dat kiest) externe afbeeldingen. Er gaat alleen het ID naar buiten. Zonder deze optie zoeken Sonarr en Radarr gewoon op titel.
+- [ ] Optioneel zoeken op ID (IMDb, TVDB), zoals Spotweb: de app zoekt dan bij TVMaze of IMDb de titel bij dat ID op. Dit is een aparte optie die standaard uit staat, omdat Spotvervanger verder alleen verbinding maakt met je Usenet-server, SABnzbd of NZBGet, GitHub en (als je dat kiest) externe afbeeldingen. Er gaat alleen het ID naar buiten. Zonder deze optie zoeken Sonarr en Radarr gewoon op titel.
 
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
@@ -205,7 +216,8 @@ Releasevolgorde:
 1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit), 9.3b6 (Mijn filters, sorteren en verder laden), 9.3b7 (pictogram in het systeemvak onder Windows), 9.3b8 (reactie-compatibiliteit met Spotnet), 9.3b9 (netwerk als instelling, venster van het systeemvak) 9.3b10 (Opslaan bewaart ook Beveiliging, knop Nu herstarten) en 9.4a1/9.4a2 (Docker).
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
-4. 10.0: native Linux-ondersteuning.
+4. 9.5: NZBGet en NZB opslaan in een map, eerst als bèta 9.5b1.
+5. 10.0: native Linux-ondersteuning.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -371,10 +383,21 @@ Windows only, not in Docker. Optional and off by default; without it everything 
 **Docker: integration and updates**
 - [x] Works with an existing SABnzbd installation or SABnzbd container.
 - [x] The built-in updater is off in Docker; you update by pulling a new container image.
-- [ ] Tested: database compatibility, migration and rolling back to a previous image. Migration (moving a database into a container) is tested with every build; rolling back can only be tested once there is a second image.
+- [x] Tested: database compatibility, migration and rolling back to a previous image. Migration (moving a database into a container) is tested with every build.
 
 **Documentation**
 - [x] Installing and using with Docker, in Dutch and English.
+
+### Version 9.5 – NZBGet and saving NZBs to a folder
+Planned, first as beta 9.5b1. At users' request: other download programs besides SABnzbd.
+
+- [ ] A *Download program* choice in Settings: SABnzbd (default, as now), NZBGet or save the NZB to a folder. Existing SABnzbd settings keep working.
+- [ ] NZBGet through its own API: test the connection, fetch categories, send spots and show the queue at the top, just like with SABnzbd.
+- [ ] Save the NZB to a folder: the NZB goes into a folder you choose, optionally with separate subfolders for movies and series. This works with any program that watches a folder, such as NewsLeecher, Newsbin Pro, GrabIt or Download Station on a Synology NAS.
+- [ ] Buttons and messages follow your choice, for example "⬇ SAB", "⬇ NZBGet" or "⬇ Save", and "All to NZBGet".
+- [ ] The NZBGet password is stored the same way as the SABnzbd API key is now: not in the database export and never in an error message.
+- [ ] Also works in Docker (the folder must then be mounted as a volume).
+- [ ] README and Docker documentation updated, in Dutch and English.
 
 ### Version 10.0 – Native Linux support
 Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.
@@ -384,7 +407,7 @@ Planned; the work follows when version 10.0 is developed. Builds on the platform
 - [ ] A ready-made package per platform with Python included (on Linux for example via Python Build Standalone). No separate Python installation or root rights needed.
 - [ ] Start scripts `start.sh` and `start-demo.sh`.
 - [ ] Usable on a Linux desktop and on a server without a screen (headless).
-- [ ] SABnzbd integration.
+- [ ] Integration with SABnzbd and NZBGet, and saving NZBs to a folder.
 - [ ] Windows settings only shown on Windows.
 - [ ] Existing Windows installations update to 10.0 without reinstalling.
 
@@ -422,7 +445,7 @@ At a user's request: let Spotvervanger (for example in Docker) act as a Newznab 
 - [ ] Search by text, and for series by title with season and episode. The app already partly recognises series.
 - [ ] Spotnet categories mapped to the standard Newznab categories (movies, TV, music, books), and the NZB available through the API.
 - [ ] Withdrawn spots and posters you have blocked are left out of the results.
-- [ ] Optional search by ID (IMDb, TVDB), like Spotweb: the app then looks up the title for that ID at TVMaze or IMDb. This is a separate option that is off by default, because Spotvervanger otherwise only connects to your Usenet server, SABnzbd, GitHub and (if you choose so) external images. Only the ID is sent out. Without this option Sonarr and Radarr simply search by title.
+- [ ] Optional search by ID (IMDb, TVDB), like Spotweb: the app then looks up the title for that ID at TVMaze or IMDb. This is a separate option that is off by default, because Spotvervanger otherwise only connects to your Usenet server, SABnzbd or NZBGet, GitHub and (if you choose so) external images. Only the ID is sent out. Without this option Sonarr and Radarr simply search by title.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
@@ -440,7 +463,8 @@ Release order:
 1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity), 9.3b6 (My filters, sorting and loading more), 9.3b7 (system tray icon on Windows), 9.3b8 (comment compatibility with Spotnet), 9.3b9 (network as a setting, system tray window) 9.3b10 (Save also stores Security, Restart now button) and 9.4a1/9.4a2 (Docker).
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
-4. 10.0: native Linux support.
+4. 9.5: NZBGet and saving NZBs to a folder, first as beta 9.5b1.
+5. 10.0: native Linux support.
 
 Further development stays dependent on user feedback and interest.
 
