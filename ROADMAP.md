@@ -104,7 +104,7 @@ Je spotteridentiteit kun je ook los overzetten, zonder de hele database. Zo reag
 - [x] Sorteren door op een kolomkop te klikken (titel, genre, afzender, grootte, leeftijd).
 - [x] Verder laden onderaan de lijst, per 1.000 spots.
 - [x] Vernieuwen werkt ook terwijl de spotteridentiteit van oudere spots wordt aangevuld.
-- [ ] Later: filters in mappen, en filters overnemen uit Spotweb of Spotnet.
+- Filters in mappen en filters overnemen uit Spotweb of Spotnet: zie versie 9.6.
 
 **Windows: pictogram in het systeemvak.** Gebouwd in interne testversie 9.3b7.
 Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze instelling blijft alles zoals nu.
@@ -152,8 +152,28 @@ Gepland, eerst als bèta 9.5b1. Op verzoek van gebruikers: naast SABnzbd ook and
 - [ ] Werkt ook in Docker (de map moet dan als volume gekoppeld zijn).
 - [ ] README en de uitleg voor Docker bijgewerkt, in het Nederlands en Engels.
 
+**Ook in 9.5**
+- [ ] Het zwarte venster bij het starten zegt duidelijk wat je moet doen: open je browser op het getoonde adres (bijvoorbeeld http://127.0.0.1:8765) als hij niet vanzelf opengaat, en laat het venster open zolang je Spotvervanger gebruikt. Zo denkt niemand meer dat alleen een zwart venster betekent dat het niet werkt.
+- [ ] Wie per ongeluk de broncode (*Source code*) start op een pc zonder Python, krijgt een begrijpelijke melding met een verwijzing naar de Windows-zip (met Python erin), in plaats van een onduidelijke melding van Windows of de Microsoft Store.
+- [ ] Een instelling om de nieuw-markeringen te wissen bij *Vernieuwen*: wat al nieuw was, is dan niet meer dikgedrukt en de +tellers bij de categorieën en filters beginnen opnieuw; alleen wat bij dat Vernieuwen binnenkomt, is nieuw. Standaard blijft het zoals nu: dikgedrukt tot je Spotvervanger opnieuw start.
+- [ ] Veelgestelde vragen in de README, in het Nederlands en Engels, op basis van de vragen van gebruikers (bijvoorbeeld: ik zie alleen een zwart venster; moet ik Python installeren; kan ik de SABnzbd van Spotnet gebruiken).
+
 **Opgelost**
 - [ ] De welkomstmelding bij het openen noemt alleen wat echt nog ontbreekt. Nu vraagt hij bij elke start ook om de Usenet-gegevens als alleen de API-key van SABnzbd leeg is, terwijl de spots gewoon binnenkomen. Wie NZBGet of een map kiest, krijgt geen melding over SABnzbd.
+
+## Versie 9.6 – Filters in mappen en filters overnemen uit Spotweb en Spotnet
+Gepland, eerst als bèta. Bouwt voort op Mijn filters uit 9.4.
+
+**Filters in mappen**
+- [ ] Je filters groeperen in mappen onder Mijn filters, bijvoorbeeld een map "Series" met "NL-series" en "4K-series". Mappen kun je in- en uitklappen, een naam en een pictogram geven en van volgorde veranderen.
+- [ ] Een filter naar een andere map verplaatsen; een map verwijderen vraagt eerst wat er met de filters erin moet gebeuren.
+- [ ] Mappen gaan mee met het exporteren en importeren van filters en met het overzetten van de database. Filters uit een export van 9.4 of 9.5 komen gewoon zonder map binnen.
+
+**Filters overnemen uit Spotweb en Spotnet**
+- [ ] Importeren uit Spotweb: het XML-bestand van *Download your filters*. Categorieën, subcategorieën, titel, afzender, tag, spotter-ID, grootte en leeftijd komen over. Spotweb berekent het spotter-ID op dezelfde manier als Spotvervanger, dus filters op spotter-ID werken meteen. De indeling in mappen uit Spotweb wordt zoveel mogelijk overgenomen.
+- [ ] Importeren uit Spotnet: het bestand `filters.xml` uit de instellingenmap van Spotnet. De gewone filters (categorie, subcategorie, titel, afzender, tag) worden omgezet.
+- [ ] Wat niet past, zoals sortering, meldingen of een ingewikkelde combinatie, wordt overgeslagen. Je ziet vooraf per filter wat er overkomt en wat niet, en kiest zelf welke je importeert.
+- [ ] Het bestand wordt veilig ingelezen: alleen gegevens, nooit uitvoerbare code of verwijzingen naar buiten.
 
 ## Versie 10.0 – Native Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
@@ -220,7 +240,10 @@ Releasevolgorde:
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 9.5: NZBGet en NZB opslaan in een map, eerst als bèta 9.5b1.
-5. 10.0: native Linux-ondersteuning.
+5. 9.6: filters in mappen en filters overnemen uit Spotweb en Spotnet.
+6. 10.0: native Linux-ondersteuning.
+
+Een versie met een derde cijfer, zoals 9.4.1, bevat alleen reparaties en geen nieuwe functies. Die komt er alleen als er tussendoor een ernstige fout opgelost moet worden.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -354,7 +377,7 @@ You can also move your spotter identity on its own, without the whole database. 
 - [x] Sort by clicking a column header (title, genre, poster, size, age).
 - [x] Load more at the bottom of the list, 1,000 spots at a time.
 - [x] Refresh also works while the spotter identity of older spots is being filled in.
-- [ ] Later: filters in folders, and taking over filters from Spotweb or Spotnet.
+- Filters in folders and taking over filters from Spotweb or Spotnet: see version 9.6.
 
 **Windows: system tray icon.** Built in internal test build 9.3b7.
 Windows only, not in Docker. Optional and off by default; without it everything stays as it is now.
@@ -402,8 +425,28 @@ Planned, first as beta 9.5b1. At users' request: other download programs besides
 - [ ] Also works in Docker (the folder must then be mounted as a volume).
 - [ ] README and Docker documentation updated, in Dutch and English.
 
+**Also in 9.5**
+- [ ] The black window at startup clearly says what to do: open your browser at the address shown (for example http://127.0.0.1:8765) if it does not open by itself, and keep the window open while you use Spotvervanger. That way nobody thinks a black window on its own means it is not working.
+- [ ] Anyone who accidentally starts the source code (*Source code*) on a PC without Python gets a clear message pointing to the Windows zip (with Python included), instead of an unclear message from Windows or the Microsoft Store.
+- [ ] A setting to clear the new markers on *Refresh*: what was already new is no longer bold and the + counters for categories and filters start over; only what comes in with that Refresh is new. The default stays as it is now: bold until you restart Spotvervanger.
+- [ ] Frequently asked questions in the README, in Dutch and English, based on questions from users (for example: I only see a black window; do I need to install Python; can I use Spotnet's SABnzbd).
+
 **Fixed**
 - [ ] The welcome message on opening only mentions what is actually missing. Right now it also asks for the Usenet details at every start when only the SABnzbd API key is empty, even though spots are coming in. If you choose NZBGet or a folder, you get no message about SABnzbd.
+
+### Version 9.6 – Filters in folders and taking over filters from Spotweb and Spotnet
+Planned, first as a beta. Builds on My filters from 9.4.
+
+**Filters in folders**
+- [ ] Group your filters in folders under My filters, for example a folder "Series" with "Dutch series" and "4K series". Folders can be collapsed and expanded, given a name and an icon, and reordered.
+- [ ] Move a filter to another folder; deleting a folder first asks what should happen to the filters in it.
+- [ ] Folders come along when exporting and importing filters and when transferring the database. Filters from a 9.4 or 9.5 export simply arrive without a folder.
+
+**Taking over filters from Spotweb and Spotnet**
+- [ ] Import from Spotweb: the XML file from *Download your filters*. Categories, subcategories, title, poster, tag, spotter ID, size and age come along. Spotweb calculates the spotter ID the same way Spotvervanger does, so filters on spotter ID work right away. Spotweb's folder layout is taken over as far as possible.
+- [ ] Import from Spotnet: the `filters.xml` file from Spotnet's settings folder. The regular filters (category, subcategory, title, poster, tag) are converted.
+- [ ] Anything that does not fit, such as sorting, notifications or a complicated combination, is skipped. You see beforehand, per filter, what comes along and what does not, and choose which ones to import.
+- [ ] The file is read safely: data only, never executable code or references to outside sources.
 
 ### Version 10.0 – Native Linux support
 Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.
@@ -470,7 +513,10 @@ Release order:
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 9.5: NZBGet and saving NZBs to a folder, first as beta 9.5b1.
-5. 10.0: native Linux support.
+5. 9.6: filters in folders and taking over filters from Spotweb and Spotnet.
+6. 10.0: native Linux support.
+
+A version with a third number, such as 9.4.1, contains only fixes and no new features. It only comes out if a serious bug has to be fixed in between.
 
 Further development stays dependent on user feedback and interest.
 
