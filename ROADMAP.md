@@ -243,8 +243,6 @@ Releasevolgorde:
 5. 9.6: filters in mappen en filters overnemen uit Spotweb en Spotnet.
 6. 10.0: native Linux-ondersteuning.
 
-Een versie met een derde cijfer, zoals 9.4.1, bevat alleen reparaties en geen nieuwe functies. Die komt er alleen als er tussendoor een ernstige fout opgelost moet worden.
-
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
 - Eén gezamenlijke broncode, één roadmap en één versienummer voor alle ondersteunde platformen.
@@ -515,8 +513,6 @@ Release order:
 4. 9.5: NZBGet and saving NZBs to a folder, first as beta 9.5b1.
 5. 9.6: filters in folders and taking over filters from Spotweb and Spotnet.
 6. 10.0: native Linux support.
-
-A version with a third number, such as 9.4.1, contains only fixes and no new features. It only comes out if a serious bug has to be fixed in between.
 
 Further development stays dependent on user feedback and interest.
 
