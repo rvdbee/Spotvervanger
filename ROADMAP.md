@@ -152,6 +152,9 @@ Gepland, eerst als bèta 9.5b1. Op verzoek van gebruikers: naast SABnzbd ook and
 - [ ] Werkt ook in Docker (de map moet dan als volume gekoppeld zijn).
 - [ ] README en de uitleg voor Docker bijgewerkt, in het Nederlands en Engels.
 
+**Opgelost**
+- [ ] De welkomstmelding bij het openen noemt alleen wat echt nog ontbreekt. Nu vraagt hij bij elke start ook om de Usenet-gegevens als alleen de API-key van SABnzbd leeg is, terwijl de spots gewoon binnenkomen. Wie NZBGet of een map kiest, krijgt geen melding over SABnzbd.
+
 ## Versie 10.0 – Native Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
 
@@ -398,6 +401,9 @@ Planned, first as beta 9.5b1. At users' request: other download programs besides
 - [ ] The NZBGet password is stored the same way as the SABnzbd API key is now: not in the database export and never in an error message.
 - [ ] Also works in Docker (the folder must then be mounted as a volume).
 - [ ] README and Docker documentation updated, in Dutch and English.
+
+**Fixed**
+- [ ] The welcome message on opening only mentions what is actually missing. Right now it also asks for the Usenet details at every start when only the SABnzbd API key is empty, even though spots are coming in. If you choose NZBGet or a folder, you get no message about SABnzbd.
 
 ### Version 10.0 – Native Linux support
 Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.
