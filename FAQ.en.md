@@ -1,0 +1,170 @@
+[Nederlands](FAQ.md) | **English** | [Manual](README.en.md) | [Website](https://rvdbee.github.io/Spotvervanger/en/)
+
+# Frequently asked questions
+
+Answers to questions users often ask. If your question is not here, have a look at the [manual](README.en.md) or
+[get in touch](#how-do-i-get-in-touch-or-report-a-bug).
+
+**Installing and starting**
+- [Which zip should I download?](#which-zip-should-i-download)
+- [I only see a black window](#i-only-see-a-black-window)
+- [Windows says it protected my PC](#windows-says-it-protected-my-pc)
+- [Do I need to install Python?](#do-i-need-to-install-python)
+- [How long does it take before all spots are there?](#how-long-does-it-take-before-all-spots-are-there)
+
+**SABnzbd and downloading**
+- [Where do I find the SABnzbd API key?](#where-do-i-find-the-sabnzbd-api-key)
+- [Can I use the SABnzbd built into Spotnet 3?](#can-i-use-the-sabnzbd-built-into-spotnet-3)
+- [I get the message SABnzbd is not running](#i-get-the-message-sabnzbd-is-not-running)
+- [Does it work with NZBGet or another download program?](#does-it-work-with-nzbget-or-another-download-program)
+
+**Other**
+- [Does it work on Linux, a Mac or a NAS?](#does-it-work-on-linux-a-mac-or-a-nas)
+- [Can I use it on my phone?](#can-i-use-it-on-my-phone)
+- [How do I update to a new version?](#how-do-i-update-to-a-new-version)
+- [How do I remove Spotvervanger?](#how-do-i-remove-spotvervanger)
+- [Does Spotvervanger collect data about me?](#does-spotvervanger-collect-data-about-me)
+- [How do I get in touch or report a bug?](#how-do-i-get-in-touch-or-report-a-bug)
+
+## Installing and starting
+
+### Which zip should I download?
+
+On the [Releases](https://github.com/rvdbee/Spotvervanger/releases/latest) page, under **Assets**, there is a file
+`Spotvervanger-<version>-windows.zip`, for example `Spotvervanger-9.4-windows.zip`. That is the one you need: Python
+is already included. Unzip it (right-click → *Extract All*) and double-click `start.bat` in the new folder.
+
+Below it, GitHub automatically adds *Source code (zip)* and *Source code (tar.gz)* to every release. That is just the
+source code, without Python. If you start it on a PC without Python, you see a message such as *Python was not found*
+or a pointer to the Microsoft Store, and Spotvervanger does not start.
+
+### I only see a black window
+
+That black window is Spotvervanger itself: the program runs in it, and you use it in your browser. After a few
+seconds your browser opens `http://127.0.0.1:8765` by itself. If that doesn't happen, type that address into your
+browser yourself (and bookmark it). Leave the window open: if you close it, Spotvervanger stops.
+
+- If all is well, the window says *Spotvervanger 9.4 is running at http://127.0.0.1:8765* (with your version).
+- If it says something else, such as *Python was not found*, you have probably downloaded the source code instead of
+  the Windows zip: see [Which zip should I download?](#which-zip-should-i-download)
+- If it shows another error, please send that text (see [get in touch](#how-do-i-get-in-touch-or-report-a-bug)).
+- Rather not have a black window? Turn on the system tray icon under Settings → *Windows integration* (from 9.4).
+  Spotvervanger then runs without a window, with an icon at the bottom right next to the clock.
+
+### Windows says it protected my PC
+
+If you see *Windows protected your PC* when starting `start.bat`, click *More info* and then *Run anyway*. Windows
+shows that message for files from the internet that it hasn't seen often yet. Spotvervanger is open source: the zip
+is built on GitHub itself from the source code you see here.
+
+### Do I need to install Python?
+
+No. The Windows zip has its own Python (the embeddable version from python.org) in the `app` folder. It is not
+installed, it is not added to the Start menu or to `PATH`, and it does nothing to any Python you already have.
+Spotvervanger only uses that Python of its own, and your own Python won't notice a thing.
+
+If you would rather use your own Python, download the source code; see
+[Installing and starting](README.en.md#installing-and-starting-windows).
+
+### How long does it take before all spots are there?
+
+The first time, after *Refresh*, Spotvervanger first fetches the newest spots and then fills in the whole history in
+the background: well over 2 million spots, expect 5 to 15 minutes. You can use the app in the meantime; the bar at
+the top shows how far it has got. After that it only fetches the new spots: every time it starts, and every half
+hour while it runs. Want less history? Set the number of days in Settings.
+
+## SABnzbd and downloading
+
+### Where do I find the SABnzbd API key?
+
+Open SABnzbd in your browser (usually `http://127.0.0.1:8080`), click the gear at the top right (*Config*) and choose
+*General*. The *API Key* is under *Security*; copy it. In Spotvervanger, fill in the address and the API key under
+Settings → *SABnzbd* and click *Test SABnzbd*.
+
+No SABnzbd yet? Download it for free from [sabnzbd.org](https://sabnzbd.org/). Tick *Run at startup* during
+installation, and it will start with Windows from then on.
+
+### Can I use the SABnzbd built into Spotnet 3?
+
+Yes, but a separate SABnzbd works better. Spotnet 3 has its own SABnzbd built in, at `http://127.0.0.1:8090`. It
+only starts when you start a download in Spotnet, and it stops again when you close Spotnet. So Spotvervanger can
+only send something to it while Spotnet is running and that SABnzbd has already started; otherwise you get the
+message *SABnzbd is not running*.
+
+If you want to use it anyway: start a download in Spotnet, open `http://127.0.0.1:8090` in your browser and copy the
+API key as described [above](#where-do-i-find-the-sabnzbd-api-key). If it stops working after Spotnet restarts,
+check whether the API key is still the same.
+
+### I get the message SABnzbd is not running
+
+This means Spotvervanger cannot connect to the SABnzbd address in Settings. Usually SABnzbd simply hasn't been
+started: start SABnzbd and try again. Otherwise check that the address and port are right (usually
+`http://127.0.0.1:8080`; the SABnzbd built into Spotnet 3 uses `8090`, see above) and click *Test SABnzbd* in
+Settings. In Docker, `127.0.0.1` is the container itself: see [SABnzbd in Docker](docs/docker.en.md#sabnzbd).
+
+### Does it work with NZBGet or another download program?
+
+Not directly yet: for now Spotvervanger only sends to SABnzbd. NZBGet, and saving the NZB to a folder for any other
+download program, are planned for version 9.5 (see the [roadmap](ROADMAP.md)). There is no date yet.
+
+Until then, you can do this: open the spot, click *Download NZB* and save the file in the folder your download
+program watches. For NZBGet that is the `nzb` folder (the *NzbDir* setting); NZBGet picks up the file from there by
+itself. You can also add the NZB through the NZBGet web interface. With other programs (such as NewsLeecher or
+GrabIt), open the NZB file with that program.
+
+## Other
+
+### Does it work on Linux, a Mac or a NAS?
+
+- **NAS, Raspberry Pi, server or Linux PC**: yes, with Docker (from 9.4, AMD64 and ARM64). See
+  [Spotvervanger in Docker](docs/docker.en.md).
+- **Linux and macOS without Docker**: from the source code with your own Python 3.10 or newer, see
+  [Linux and macOS](README.en.md#linux-and-macos). Official Linux support is planned for version 10.0.
+
+### Can I use it on my phone?
+
+Yes, while Spotvervanger runs on your PC or in Docker. On the PC, turn on *Also reachable from phones and laptops on
+your network* under Settings → *Security*, set a password and restart Spotvervanger. Then open
+`http://<ip-of-your-pc>:8765` on your phone. See [From your phone or laptop](README.en.md#from-your-phone-or-laptop).
+
+### How do I update to a new version?
+
+From 9.0 on, Spotvervanger updates itself. When there is a new version, it says so at the top right of the app.
+Click it and then *Update now*; your settings and spots stay where they are. If you have a version older than 9.0,
+you update by hand once: see [Updating to a new version](README.en.md#updating-to-a-new-version). In Docker you pull
+the new image: see [Updating in Docker](docs/docker.en.md#updating).
+
+### How do I remove Spotvervanger?
+
+Nothing is installed, so removing it means deleting the folder. If you created a desktop shortcut or turned on
+*Start automatically when signing in to Windows* under Settings → *Windows integration*, remove those first. Then
+close Spotvervanger and delete the `Spotvervanger-...` folder. Your spots and settings are in the `data` folder inside
+it; if you want to keep them for later, move that folder somewhere else first.
+
+### Does Spotvervanger collect data about me?
+
+No. There is no account, and the app sends no statistics or any other data about you or your use to the maker or to
+anyone else. Spotvervanger only connects to:
+
+- your own Usenet server, to fetch spots, comments and NZBs (and to post when you write a comment or post a spot
+  yourself);
+- your own SABnzbd;
+- GitHub, at startup and then once a day, to check whether there is a new version. Nothing of yours is sent along;
+  you can turn it off under Settings → *Updates*.
+
+By default the app does not load images from other websites, so those websites can't see which spots you look at
+(Settings → *Images in spots*). Your settings, passwords and spots stay on your own PC.
+
+### How do I get in touch or report a bug?
+
+- **A bug or an idea**: open an [issue on GitHub](https://github.com/rvdbee/Spotvervanger/issues) (you need a free
+  GitHub account for that). Mention which version you have (top right in the app), whether it's Windows or Docker,
+  and the exact error message from the black window or from `data\logs\spotvervanger.log`. An issue is public: don't
+  put passwords, API keys or your email address in it.
+- **A security problem**: not in a public issue, but through **Security → Report a vulnerability**
+  ([form](https://github.com/rvdbee/Spotvervanger/security/advisories/new)). Only you and the maker can see it. See
+  [SECURITY.md](SECURITY.md).
+- **Rather not on GitHub**: send a private message to **rvdbee** on [spotnet.forum](https://spotnet.forum/), a Dutch forum.
+
+Spotvervanger is an independent hobby project and not affiliated with Spotnet or Spotweb, so Spotnet can't help with
+questions about Spotvervanger.

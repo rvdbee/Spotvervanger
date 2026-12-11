@@ -1,0 +1,170 @@
+**Nederlands** | [English](FAQ.en.md) | [Handleiding](README.md) | [Website](https://rvdbee.github.io/Spotvervanger/)
+
+# Veelgestelde vragen
+
+Antwoorden op vragen die gebruikers vaak stellen. Staat je vraag er niet bij, kijk dan in de
+[handleiding](README.md) of [neem contact op](#hoe-neem-ik-contact-op-of-meld-ik-een-fout).
+
+**Installeren en starten**
+- [Welke zip moet ik downloaden?](#welke-zip-moet-ik-downloaden)
+- [Ik zie alleen een zwart venster](#ik-zie-alleen-een-zwart-venster)
+- [Windows zegt dat het mijn pc heeft beschermd](#windows-zegt-dat-het-mijn-pc-heeft-beschermd)
+- [Moet ik Python installeren?](#moet-ik-python-installeren)
+- [Hoe lang duurt het voordat alle spots er zijn?](#hoe-lang-duurt-het-voordat-alle-spots-er-zijn)
+
+**SABnzbd en downloaden**
+- [Waar vind ik de API-key van SABnzbd?](#waar-vind-ik-de-api-key-van-sabnzbd)
+- [Kan ik de SABnzbd van Spotnet 3 gebruiken?](#kan-ik-de-sabnzbd-van-spotnet-3-gebruiken)
+- [Ik krijg de melding SABnzbd draait niet](#ik-krijg-de-melding-sabnzbd-draait-niet)
+- [Werkt het met NZBGet of een ander downloadprogramma?](#werkt-het-met-nzbget-of-een-ander-downloadprogramma)
+
+**Overig**
+- [Werkt het op Linux, een Mac of een NAS?](#werkt-het-op-linux-een-mac-of-een-nas)
+- [Kan ik het op mijn telefoon gebruiken?](#kan-ik-het-op-mijn-telefoon-gebruiken)
+- [Hoe werk ik bij naar een nieuwe versie?](#hoe-werk-ik-bij-naar-een-nieuwe-versie)
+- [Hoe verwijder ik Spotvervanger?](#hoe-verwijder-ik-spotvervanger)
+- [Verzamelt Spotvervanger gegevens over mij?](#verzamelt-spotvervanger-gegevens-over-mij)
+- [Hoe neem ik contact op of meld ik een fout?](#hoe-neem-ik-contact-op-of-meld-ik-een-fout)
+
+## Installeren en starten
+
+### Welke zip moet ik downloaden?
+
+Op de pagina [Releases](https://github.com/rvdbee/Spotvervanger/releases/latest) staat onder **Assets** het
+bestand `Spotvervanger-<versie>-windows.zip`, bijvoorbeeld `Spotvervanger-9.4-windows.zip`. Die moet je hebben:
+daar zit Python al in. Pak hem uit (rechtsklik → *Alles uitpakken*) en dubbelklik in de nieuwe map op `start.bat`.
+
+Daaronder zet GitHub bij elke release vanzelf *Source code (zip)* en *Source code (tar.gz)*. Dat is alleen de
+broncode, zonder Python. Start je die op een pc zonder Python, dan zie je een melding als *Python was not found* of
+een verwijzing naar de Microsoft Store, en start Spotvervanger niet.
+
+### Ik zie alleen een zwart venster
+
+Dat zwarte venster is Spotvervanger zelf: het programma draait daarin, en je gebruikt het in je browser. Na een paar
+seconden opent je browser vanzelf `http://127.0.0.1:8765`. Gebeurt dat niet, typ dat adres dan zelf in je browser
+(en zet het in je favorieten). Laat het venster open: sluit je het, dan stopt Spotvervanger.
+
+- Als het goed is, staat in het venster *Spotvervanger 9.4 draait op http://127.0.0.1:8765* (met jouw versie).
+- Staat er iets anders, zoals *Python was not found*, dan heb je waarschijnlijk de broncode gedownload in plaats van
+  de Windows-zip: zie [Welke zip moet ik downloaden?](#welke-zip-moet-ik-downloaden)
+- Staat er een andere foutmelding, stuur die tekst dan op (zie [contact](#hoe-neem-ik-contact-op-of-meld-ik-een-fout)).
+- Liever geen zwart venster? Zet bij Instellingen → *Windows-integratie* het pictogram in het systeemvak aan (vanaf
+  9.4). Spotvervanger draait dan zonder venster, met een pictogram rechtsonder bij de klok.
+
+### Windows zegt dat het mijn pc heeft beschermd
+
+Zie je bij `start.bat` de melding *Windows heeft uw pc beschermd*, klik dan op *Meer informatie* en daarna op
+*Toch uitvoeren*. Windows laat die melding zien bij bestanden van internet die het nog niet vaak heeft gezien.
+Spotvervanger is open source: de zip wordt op GitHub zelf gebouwd uit de broncode die je hier ziet.
+
+### Moet ik Python installeren?
+
+Nee. De Windows-zip heeft zijn eigen Python (de losse versie van python.org) in de map `app`. Die wordt niet
+geïnstalleerd, komt niet in het menu Start of in `PATH` en doet niets met een Python die je al hebt. Spotvervanger
+gebruikt alleen die eigen Python, en je eigen Python merkt er niets van.
+
+Wil je toch je eigen Python gebruiken, download dan de broncode; zie
+[Installeren en starten](README.md#installeren-en-starten-windows).
+
+### Hoe lang duurt het voordat alle spots er zijn?
+
+De eerste keer haalt Spotvervanger na *Vernieuwen* eerst de nieuwste spots op en vult daarna op de achtergrond de
+hele geschiedenis aan: ruim 2 miljoen spots, reken op 5 tot 15 minuten. Je kunt de app intussen gewoon gebruiken;
+bovenin zie je hoe ver hij is. Daarna haalt hij alleen nog de nieuwe spots op: bij elke start en elk half uur
+zolang hij draait. Wil je minder geschiedenis, zet dan bij Instellingen het aantal dagen.
+
+## SABnzbd en downloaden
+
+### Waar vind ik de API-key van SABnzbd?
+
+Open SABnzbd in je browser (meestal `http://127.0.0.1:8080`), klik rechtsboven op het tandwiel (*Config*) en kies
+*General*. Onder *Security* staat de *API Key*; kopieer die. Vul in Spotvervanger bij Instellingen → *SABnzbd* het
+adres en de API-key in en klik op *Test SABnzbd*.
+
+Nog geen SABnzbd? Download hem gratis van [sabnzbd.org](https://sabnzbd.org/). Vink bij het installeren *Run at
+startup* aan, dan start hij voortaan vanzelf met Windows.
+
+### Kan ik de SABnzbd van Spotnet 3 gebruiken?
+
+Ja, maar een losse SABnzbd werkt prettiger. Spotnet 3 heeft een eigen SABnzbd ingebouwd, op `http://127.0.0.1:8090`.
+Die start pas als je in Spotnet een download begint, en stopt weer als je Spotnet afsluit. Spotvervanger kan er dus
+alleen iets naartoe sturen zolang Spotnet draait en die SABnzbd al gestart is; anders krijg je de melding
+*SABnzbd draait niet*.
+
+Wil je het toch: begin in Spotnet een download, open `http://127.0.0.1:8090` in je browser en neem de API-key over
+zoals [hierboven](#waar-vind-ik-de-api-key-van-sabnzbd). Werkt het na een herstart van Spotnet niet meer, kijk dan of
+de API-key nog dezelfde is.
+
+### Ik krijg de melding SABnzbd draait niet
+
+Spotvervanger krijgt dan geen verbinding met het adres van SABnzbd bij Instellingen. Meestal is SABnzbd gewoon niet
+gestart: start SABnzbd en probeer het opnieuw. Kijk anders of het adres en de poort kloppen (meestal
+`http://127.0.0.1:8080`; de ingebouwde SABnzbd van Spotnet 3 gebruikt `8090`, zie hierboven) en klik bij
+Instellingen op *Test SABnzbd*. In Docker is `127.0.0.1` de container zelf: zie [SABnzbd in Docker](docs/docker.md#sabnzbd).
+
+### Werkt het met NZBGet of een ander downloadprogramma?
+
+Nog niet rechtstreeks: Spotvervanger stuurt nu alleen naar SABnzbd. NZBGet, en een NZB opslaan in een map voor elk
+ander downloadprogramma, staan gepland voor versie 9.5 (zie de [roadmap](ROADMAP.md)). Een datum is er nog niet.
+
+Tot die tijd kan het zo: open de spot, klik op *NZB downloaden* en sla het bestand op in de map die je
+downloadprogramma in de gaten houdt. Bij NZBGet is dat de map `nzb` (instelling *NzbDir*); NZBGet pakt het bestand
+daar vanzelf op. Je kunt de NZB ook toevoegen via de webinterface van NZBGet. Bij andere programma's (zoals
+NewsLeecher of GrabIt) open je het NZB-bestand met dat programma.
+
+## Overig
+
+### Werkt het op Linux, een Mac of een NAS?
+
+- **NAS, Raspberry Pi, server of Linux-pc**: ja, met Docker (vanaf 9.4, AMD64 en ARM64). Zie
+  [Spotvervanger in Docker](docs/docker.md).
+- **Linux en macOS zonder Docker**: vanaf de broncode met je eigen Python 3.10 of nieuwer, zie
+  [Linux en macOS](README.md#linux-en-macos). Officiële Linux-ondersteuning staat gepland voor versie 10.0.
+
+### Kan ik het op mijn telefoon gebruiken?
+
+Ja, als Spotvervanger op je pc of in Docker draait. Zet op de pc bij Instellingen → *Beveiliging* *Ook bereikbaar
+vanaf telefoon en laptop in je netwerk* aan, stel een wachtwoord in en start Spotvervanger opnieuw. Open daarna op je
+telefoon `http://<ip-van-je-pc>:8765`. Zie [Vanaf telefoon of laptop](README.md#vanaf-telefoon-of-laptop).
+
+### Hoe werk ik bij naar een nieuwe versie?
+
+Vanaf 9.0 werkt Spotvervanger zichzelf bij. Is er een nieuwe versie, dan staat dat rechtsboven in de app. Klik erop
+en dan op *Nu bijwerken*; je instellingen en spots blijven staan. Heb je een versie van voor 9.0, dan werk je één
+keer met de hand bij: zie [Bijwerken naar een nieuwe versie](README.md#bijwerken-naar-een-nieuwe-versie). In Docker
+haal je het nieuwe image op: zie [Bijwerken in Docker](docs/docker.md#bijwerken).
+
+### Hoe verwijder ik Spotvervanger?
+
+Er wordt niets geïnstalleerd, dus verwijderen is de map weggooien. Heb je bij Instellingen → *Windows-integratie*
+een snelkoppeling op het bureaublad gemaakt of *Automatisch starten bij het aanmelden in Windows* aangezet, haal die
+dan eerst weg. Sluit daarna Spotvervanger en gooi de map `Spotvervanger-...` weg. Je spots en instellingen staan in de
+map `data` daarin; wil je die bewaren voor later, zet die map dan eerst ergens anders neer.
+
+### Verzamelt Spotvervanger gegevens over mij?
+
+Nee. Er is geen account, en de app stuurt geen statistieken of andere gegevens over jou of je gebruik naar de maker of
+naar anderen. Spotvervanger maakt alleen verbinding met:
+
+- je eigen Usenet-server, om spots, reacties en NZB's op te halen (en om te plaatsen als je zelf reageert of een spot
+  plaatst);
+- je eigen SABnzbd;
+- GitHub, bij het opstarten en daarna elke dag, om te kijken of er een nieuwe versie is. Er gaat niets van jou mee;
+  uitzetten kan bij Instellingen → *Updates*.
+
+Afbeeldingen van andere websites laadt de app standaard niet, zodat die websites niet zien welke spots je bekijkt
+(Instellingen → *Afbeeldingen bij spots*). Je instellingen, wachtwoorden en spots blijven op je eigen pc.
+
+### Hoe neem ik contact op of meld ik een fout?
+
+- **Een fout of een idee**: maak een [issue op GitHub](https://github.com/rvdbee/Spotvervanger/issues) (daar heb je
+  een gratis GitHub-account voor nodig). Zet erbij welke versie je hebt (rechtsboven in de app), of het Windows of
+  Docker is, en de precieze foutmelding uit het zwarte venster of uit `data\logs\spotvervanger.log`. Een issue is
+  openbaar: zet er geen wachtwoorden, API-keys of je mailadres in.
+- **Een beveiligingsprobleem**: niet in een openbaar issue, maar via **Security → Report a vulnerability**
+  ([formulier](https://github.com/rvdbee/Spotvervanger/security/advisories/new)). Alleen jij en de maker zien het.
+  Zie [SECURITY.md](SECURITY.md).
+- **Liever niet op GitHub**: stuur een privébericht aan **rvdbee** op [spotnet.forum](https://spotnet.forum/).
+
+Spotvervanger is een los hobbyproject en niet verbonden aan Spotnet of Spotweb. Met vragen over Spotvervanger kun je
+dus niet bij Spotnet terecht.

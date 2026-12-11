@@ -1,4 +1,4 @@
-**Nederlands** | [English](README.en.md) | [Website](https://rvdbee.github.io/Spotvervanger/) | [Filmpje](https://rvdbee.github.io/Spotvervanger/#filmpje)
+**Nederlands** | [English](README.en.md) | [Website](https://rvdbee.github.io/Spotvervanger/) | [Filmpje](https://rvdbee.github.io/Spotvervanger/#filmpje) | [Veelgestelde vragen](FAQ.md)
 
 # Spotvervanger
 
@@ -43,6 +43,8 @@ broncode en installeer Python 3.10 of nieuwer van [python.org](https://www.pytho
 
 Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat`**
 (verzonnen voorbeeldspots op poort 8766, er wordt niets echt naar SABnzbd gestuurd).
+
+Lukt iets niet, of zie je alleen een zwart venster? Kijk bij de [veelgestelde vragen](FAQ.md).
 
 ## Wat kan het
 
