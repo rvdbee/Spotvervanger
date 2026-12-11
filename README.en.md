@@ -1,4 +1,4 @@
-[Nederlands](README.md) | **English** | [Website](https://rvdbee.github.io/Spotvervanger/en/)
+[Nederlands](README.md) | **English** | [Website](https://rvdbee.github.io/Spotvervanger/en/) | [FAQ](FAQ.en.md)
 
 # Spotvervanger
 
@@ -46,6 +46,8 @@ The first time, `start.bat` then creates an environment with the required packag
 
 Want to look around first without setting anything up? Double-click **`start-demo.bat`**
 (made-up sample spots on port 8766; nothing is actually sent to SABnzbd).
+
+Something not working, or do you only see a black window? See the [frequently asked questions](FAQ.en.md).
 
 ## Features
 
