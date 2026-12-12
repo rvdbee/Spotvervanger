@@ -162,6 +162,7 @@ Gepland, eerst als bèta 9.5b1. Op verzoek van gebruikers: naast SABnzbd ook and
 - [ ] De welkomstmelding bij het openen noemt alleen wat echt nog ontbreekt. Nu vraagt hij bij elke start ook om de Usenet-gegevens als alleen de API-key van SABnzbd leeg is, terwijl de spots gewoon binnenkomen. Wie NZBGet of een map kiest, krijgt geen melding over SABnzbd.
 - [ ] Docker: de controle bij het starten kijkt ook naar de bestanden die al in `/data` staan, niet alleen naar de map zelf. Heeft de container eerst als een andere gebruiker gedraaid (bijvoorbeeld eerst als 1000 en daarna met `user: "568:568"`), dan zegt de app meteen dat die bestanden van een andere gebruiker zijn en met welk `chown`-commando je dat oplost, in plaats van later een onduidelijke fout van de database.
 - [ ] Telefoon: scrollen in het spotvenster werkt altijd. Nu pakt iOS soms de lijst achter het venster, vooral als de reacties net binnenkomen; die blijven dan uit beeld tot je ergens in het venster tikt. De lijst erachter staat voortaan stil zolang het spotvenster open is.
+- [ ] De API-key van SABnzbd komt niet meer in het logboek. Nu schrijft de app elke aanvraag aan SABnzbd met het volledige adres in het log (in Windows `data\logs\spotvervanger.log`, in Docker `docker logs`), dus ook de API-key; wie zijn log deelt om hulp te vragen, geeft die key mee.
 
 ## Versie 9.6 – Filters in mappen en filters overnemen uit Spotweb en Spotnet
 Gepland, eerst als bèta. Bouwt voort op Mijn filters uit 9.4.
@@ -435,6 +436,7 @@ Planned, first as beta 9.5b1. At users' request: other download programs besides
 - [ ] The welcome message on opening only mentions what is actually missing. Right now it also asks for the Usenet details at every start when only the SABnzbd API key is empty, even though spots are coming in. If you choose NZBGet or a folder, you get no message about SABnzbd.
 - [ ] Docker: the check at startup also looks at the files already in `/data`, not just the folder itself. If the container ran as a different user before (for example first as 1000 and then with `user: "568:568"`), the app says right away that those files belong to another user and which `chown` command fixes it, instead of an unclear database error later.
 - [ ] Phone: scrolling in the spot window always works. Right now iOS sometimes scrolls the list behind the window, especially just after the comments arrive; they then stay out of view until you tap somewhere in the window. From now on the list behind stays still while the spot window is open.
+- [ ] The SABnzbd API key no longer ends up in the log. Right now the app writes every request to SABnzbd with its full address to the log (on Windows `data\logs\spotvervanger.log`, in Docker `docker logs`), including the API key; anyone who shares their log to ask for help shares that key too.
 
 ### Version 9.6 – Filters in folders and taking over filters from Spotweb and Spotnet
 Planned, first as a beta. Builds on My filters from 9.4.
