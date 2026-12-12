@@ -224,6 +224,15 @@ Op verzoek van een gebruiker: Spotvervanger (bijvoorbeeld in Docker) laten werke
 - [ ] Ingetrokken spots en afzenders die je hebt geblokkeerd komen niet in de resultaten.
 - [ ] Optioneel zoeken op ID (IMDb, TVDB), zoals Spotweb: de app zoekt dan bij TVMaze of IMDb de titel bij dat ID op. Dit is een aparte optie die standaard uit staat, omdat Spotvervanger verder alleen verbinding maakt met je Usenet-server, SABnzbd of NZBGet, GitHub en (als je dat kiest) externe afbeeldingen. Er gaat alleen het ID naar buiten. Zonder deze optie zoeken Sonarr en Radarr gewoon op titel.
 
+**Reacties op de achtergrond ophalen**
+Nu haalt de app de reacties pas op als je bij een spot op de knop drukt; bij oudere spots kan dat tien seconden of langer duren. Het idee: de reacties vooraf op de achtergrond verzamelen. Of dit er komt, hangt af van de vraag van gebruikers.
+- [ ] Een instelling, standaard uit, met een periode die je zelf kiest (bijvoorbeeld 90 dagen, 1 jaar of alles).
+- [ ] De reacties komen in een aparte database, net als bij zoeken in omschrijvingen. De hoofddatabase verandert niet, dus de lijst en het zoeken worden er niet trager van. Met een aparte wisknop.
+- [ ] Ophalen met één eigen verbinding en lage voorrang. Het wacht zolang er spots worden opgehaald of SABnzbd downloadt.
+- [ ] Op de achtergrond alleen de koppen (welke reactie bij welke spot hoort). De tekst komt pas binnen als je een spot opent, en dat gaat dan in tienden van een seconde.
+- [ ] In de lijst een teller met het aantal reacties per spot.
+- [ ] Vooraf meten hoeveel reacties er in de nieuwsgroep staan, om de standaardperiode te bepalen.
+
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
 - [ ] Bugfixes en prestatieverbeteringen
@@ -495,6 +504,15 @@ At a user's request: let Spotvervanger (for example in Docker) act as a Newznab 
 - [ ] Spotnet categories mapped to the standard Newznab categories (movies, TV, music, books), and the NZB available through the API.
 - [ ] Withdrawn spots and posters you have blocked are left out of the results.
 - [ ] Optional search by ID (IMDb, TVDB), like Spotweb: the app then looks up the title for that ID at TVMaze or IMDb. This is a separate option that is off by default, because Spotvervanger otherwise only connects to your Usenet server, SABnzbd or NZBGet, GitHub and (if you choose so) external images. Only the ID is sent out. Without this option Sonarr and Radarr simply search by title.
+
+**Fetching comments in the background**
+Right now the app only fetches comments when you press the button on a spot; for older spots that can take ten seconds or more. The idea: collect comments in advance, in the background. Whether this happens depends on demand from users.
+- [ ] A setting, off by default, with a period you choose yourself (for example 90 days, 1 year or everything).
+- [ ] Comments go into a separate database, as with search in descriptions. The main database does not change, so the list and search do not get slower. With its own clear button.
+- [ ] Fetching over one connection of its own with low priority. It waits while spots are being fetched or SABnzbd is downloading.
+- [ ] In the background only the headers (which comment belongs to which spot). The text only comes in when you open a spot, and then takes tenths of a second.
+- [ ] A counter in the list with the number of comments per spot.
+- [ ] First measure how many comments the newsgroup holds, to decide the default period.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
