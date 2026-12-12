@@ -130,13 +130,26 @@ In Docker draait de app als gebruiker `1000:1000`, of als de gebruiker die je bi
 de bestanden vrijwel zeker van een andere gebruiker. Meestal heeft de container eerst als 1000 gedraaid; wat hij toen
 aanmaakte, zoals de database, is dan nog van 1000.
 
-- Maak de map en alles erin van de juiste gebruiker: `sudo chown -R 568:568 /pad/naar/data` (met de nummers uit
-  `user:`, of `1000:1000` als je geen `user:` gebruikt).
-- Op TrueNAS kan dat ook bij de dataset → *Edit Permissions*: zet gebruiker en groep op *apps* en vink *Apply
-  permissions recursively* aan. Rechten voor *Others* zijn daarna niet nodig; zet die weer uit. Heeft de dataset een
-  ACL (NFSv4), geef *apps* daar dan ook volledige rechten.
-- Herstart daarna de container. Controleren: `docker exec spotvervanger id` laat zien als welke gebruiker de app
-  draait, en `docker exec spotvervanger ls -ln /data` van wie de bestanden zijn. Die nummers moeten gelijk zijn.
+Kies een van deze twee:
+
+- **Het eenvoudigst: alles op 1000.** Zet geen `user:` in het compose-bestand (of haal hem weg), en maak de map en
+  alles erin van 1000: `sudo chown -R 1000:1000 /pad/naar/data`. Op een Linux-pc of Raspberry Pi is 1000 meestal je
+  eigen account. Op TrueNAS maak je een aparte gebruiker en groep met ID 1000 aan, zonder inlog- of beheerrechten,
+  maak je die eigenaar van de dataset (*Edit Permissions*, met *Apply permissions recursively*) en maak je de
+  container opnieuw aan.
+- **Een eigen nummer houden**, bijvoorbeeld `568:568` (*apps* op TrueNAS): zet `user: "568:568"` in het
+  compose-bestand en maak de map en alles erin van dat nummer: `sudo chown -R 568:568 /pad/naar/data`. Op TrueNAS kan
+  dat bij de dataset → *Edit Permissions*: zet gebruiker en groep op *apps* en vink *Apply permissions recursively*
+  aan.
+
+In beide gevallen zijn rechten voor *Others* daarna niet nodig; zet die weer uit. Dat is ook voor de veiligheid
+belangrijk: in de map `data` staan je Usenet-wachtwoord en de API-key van SABnzbd, en met *Others* aan kan iedereen met
+toegang tot de NAS die lezen en aanpassen. Laat de container ook nooit als root draaien (`user: "0:0"`) om een
+rechtenprobleem op te lossen. Heeft de dataset een ACL (NFSv4), geef de gebruiker daar dan ook volledige rechten.
+Herstart daarna de container.
+
+Controleren: `docker exec spotvervanger id` laat zien als welke gebruiker de app draait, en
+`docker exec spotvervanger ls -ln /data` van wie de bestanden zijn. Die nummers moeten gelijk zijn.
 
 Meer uitleg staat bij [Rechten op de map data](docs/docker.md#rechten-op-de-map-data).
 

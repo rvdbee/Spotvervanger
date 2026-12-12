@@ -129,13 +129,23 @@ In Docker the app runs as user `1000:1000`, or as the user you set with `user:` 
 it only works when *Others* (everyone) have write permission, the files almost certainly belong to a different user.
 Usually the container first ran as 1000; whatever it created then, such as the database, still belongs to 1000.
 
-- Give the folder and everything in it to the right user: `sudo chown -R 568:568 /path/to/data` (with the numbers
-  from `user:`, or `1000:1000` if you don't use `user:`).
-- On TrueNAS you can also do this on the dataset → *Edit Permissions*: set user and group to *apps* and tick *Apply
-  permissions recursively*. Permissions for *Others* are then no longer needed; turn them off again. If the dataset
-  has an ACL (NFSv4), give *apps* full permissions there too.
-- Then restart the container. To check: `docker exec spotvervanger id` shows which user the app runs as, and
-  `docker exec spotvervanger ls -ln /data` who owns the files. Those numbers must match.
+Choose one of these two:
+
+- **The simplest: everything on 1000.** Don't put `user:` in the compose file (or remove it), and give the folder and
+  everything in it to 1000: `sudo chown -R 1000:1000 /path/to/data`. On a Linux PC or Raspberry Pi, 1000 is usually
+  your own account. On TrueNAS, create a separate user and group with ID 1000, without login or admin rights, make
+  them the owner of the dataset (*Edit Permissions*, with *Apply permissions recursively*) and recreate the container.
+- **Keep a number of your own**, for example `568:568` (*apps* on TrueNAS): put `user: "568:568"` in the compose file
+  and give the folder and everything in it to that number: `sudo chown -R 568:568 /path/to/data`. On TrueNAS you can
+  do this on the dataset → *Edit Permissions*: set user and group to *apps* and tick *Apply permissions recursively*.
+
+Either way, permissions for *Others* are no longer needed afterwards; turn them off again. That matters for security
+too: the `data` folder holds your Usenet password and the SABnzbd API key, and with *Others* on, anyone with access to
+the NAS can read and change them. Also never run the container as root (`user: "0:0"`) to fix a permissions problem.
+If the dataset has an ACL (NFSv4), give the user full permissions there too. Then restart the container.
+
+To check: `docker exec spotvervanger id` shows which user the app runs as, and
+`docker exec spotvervanger ls -ln /data` who owns the files. Those numbers must match.
 
 More details under [Permissions on the data folder](docs/docker.en.md#permissions-on-the-data-folder).
 
