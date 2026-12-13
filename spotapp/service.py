@@ -1,4 +1,4 @@
-"""Bedrijfslogica: spots synchroniseren, NZB's ophalen en naar SABnzbd sturen."""
+"""Bedrijfslogica: spots synchroniseren, NZB's ophalen en naar het downloadprogramma sturen."""
 from __future__ import annotations
 
 import bisect
@@ -14,8 +14,11 @@ from pathlib import Path
 
 from .db import DB, HIDE_WITHDRAWN, ID_MASK, POSTED_ARTNUM, spot_id
 from .i18n import N_, fmt, tr
-from .nntp import NNTP, NNTPError
+from .nntp import NNTP, NNTPError, login_tip
 from .releases import Prefs
+from . import downloader as dl
+from .nzbfolder import NzbFolder
+from .nzbget import NzbGet
 from .sab import Sab, SabError
 from . import signing, spotnet
 from .spotnet import (SPOT_GROUP, COMMENT_GROUP, MODERATOR, Withdrawal, check_header, genre_of, owner_of,
@@ -204,6 +207,7 @@ class SpotService:
         self._sab_transport = sab_transport
         self._sab: tuple[tuple[str, str], Sab] | None = None  # ((adres, API-key), koppeling), zie sab()
         self._sab_lock = threading.Lock()
+        self._nzbget: tuple[tuple[str, str, str], NzbGet] | None = None  # ((adres, naam, wachtwoord), koppeling)
         self._stop = threading.Event()
         self._ctx = multiprocessing.get_context("spawn")
         self._proc = None
@@ -242,6 +246,27 @@ class SpotService:
                 # De vorige niet sluiten: misschien loopt er nog een verzoek mee. Die ruimt Python zelf op.
                 self._sab = (key, Sab(s["sab_url"], s["sab_apikey"], transport=self._sab_transport))
             return self._sab[1]
+
+    def nzbget(self) -> NzbGet:
+        """De koppeling met NZBGet (sinds 9.5), op dezelfde manier hergebruikt als die met SABnzbd."""
+        s = self.db.settings()
+        key = (str(s["nzbget_url"]), str(s["nzbget_user"]), str(s["nzbget_pass"]))
+        with self._sab_lock:
+            if self._nzbget is None or self._nzbget[0] != key:
+                self._nzbget = (key, NzbGet(*key, transport=self._sab_transport))
+            return self._nzbget[1]
+
+    def downloader(self):
+        """De koppeling met het gekozen downloadprogramma (Instellingen > Downloadprogramma, zie downloader.py):
+        SABnzbd, NZBGet of een map. Alle drie kennen version(), prepare() en add_nzb(); een map heeft geen
+        wachtrij (has_queue)."""
+        s = self.db.settings()
+        kind = dl.client_of(s)
+        if kind == dl.NZBGET:
+            return self.nzbget()
+        if kind == dl.FOLDER:
+            return NzbFolder(s["nzb_dir"])
+        return self.sab()
 
     def prefs(self) -> Prefs:
         s = self.db.settings()
@@ -624,6 +649,9 @@ class SpotService:
             d["message"] = fmt(msg[0], msg[1])
         if d.pop("interrupted", False):
             d["message"] = tr("Onderbroken: {msg}", msg=d.get("message", ""))
+        tip = login_tip(d.get("error"))
+        if tip and not d.get("running"):  # inloggen geweigerd: een korte tip erbij (sinds 9.5)
+            d["message"] = (d.get("message") or "").rstrip() + " " + tr(tip)
         return d
 
     def start_scheduler(self):
@@ -1127,11 +1155,14 @@ class SpotService:
         return {"withdrawn": wmid, "demo": bool(own["demo"]), "items": self.own_spots()}
 
     def send(self, messageids: list[str]) -> dict:
-        """Stuurt spots naar SABnzbd. Geeft per spot het resultaat terug."""
+        """Stuurt spots naar het gekozen downloadprogramma (SABnzbd, NZBGet of een map). Geeft per spot het
+        resultaat terug."""
         s = self.db.settings()
         # Alleen de demo-modus verstuurt niets echt. Niet op de message-id letten: die kiest wie de spot
         # plaatst, dus een spot met "@demo.spot" zou anders stil niet verstuurd worden (#23).
-        sab = None if self.demo else self.sab()
+        target = None if self.demo else self.downloader()
+        if target is not None:
+            target.prepare()  # een map die niet bestaat: één duidelijke melding, niet één per spot
         results = []
         for mid in messageids:
             spot = self.db.get_spot(mid)
@@ -1144,11 +1175,10 @@ class SpotService:
                 continue
             try:
                 nzb = self.get_nzb(mid)
-                cat = {"films": s["sab_cat_films"], "series": s["sab_cat_series"]}.get(spot["category"], s["sab_cat_other"])
-                nzo = sab.add_nzb(nzb, spot["title"], cat)
+                nzo = target.add_nzb(nzb, spot["title"], dl.category_for(s, spot["category"]))
                 self.db.mark_downloaded(spot, nzo)
                 results.append({"messageid": mid, "ok": True, "title": spot["title"], "nzo_id": nzo})
-            except (NNTPError, SabError, ValueError, OSError) as e:
+            except (NNTPError, dl.DownloadError, ValueError, OSError) as e:
                 log.warning("versturen mislukt voor %s: %s", mid, e)
                 results.append({"messageid": mid, "ok": False, "title": spot["title"], "error": str(e)})
         return {"sent": sum(r["ok"] for r in results), "failed": sum(not r["ok"] for r in results), "results": results}

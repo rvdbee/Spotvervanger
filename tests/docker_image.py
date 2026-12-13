@@ -13,7 +13,8 @@ het script met het log van de container. Wat hier getest wordt:
 - het ophaalproces (apart proces, spawn) start in de alleen-lezen container;
 - healthcheck gezond; docker stop stopt netjes (code 0, binnen de 30 s uit compose);
 - gegevens blijven bewaard; HTTPS na herstart, met de namen uit SPOTAPP_HTTPS_NAMES in het certificaat;
-- --reset-password via docker exec; wachtwoord uit een Docker secret; een /data waarin niet geschreven kan worden;
+- --reset-password via docker exec; wachtwoord uit een Docker secret; een /data waarin niet geschreven kan worden,
+  en (sinds 9.5) een /data met bestanden van een andere gebruiker;
 - een database-export (Instellingen > Overzetten, zelfde formaat als onder Windows) importeren in een andere
   container: de app start zichzelf opnieuw via de opstarter;
 - kill -9 terwijl er spots worden opgeslagen: de database blijft heel (SQLite in WAL-modus).
@@ -395,6 +396,19 @@ def main() -> int:
                check=False, timeout=60)
         code = int(docker("inspect", "-f", "{{.State.ExitCode}}", current.name).stdout.strip())
         expect(code == 1 and "chown" in current.logs(), f"Code {code}, log: {current.logs()}")
+
+        step("bestanden in /data van een andere gebruiker (sinds 9.5): melding met het bestand en chown")
+        # De map zelf voor iedereen schrijfbaar maken; de database erin blijft van gebruiker 1000. Zo ziet /data
+        # eruit als de container eerst als de ene en daarna als een andere gebruiker draait.
+        docker("run", "--rm", "--user", "0:0", "--entrypoint", "/opt/venv/bin/python", "-v", f"{volume}:/data",
+               a.image, "-c", "import os; os.chmod('/data', 0o777)")
+        current = Container(a.image, f"sv-eigenaar-{run_id}", volume, ["--user", "1234:1234", "--restart", "no"])
+        made.append(current)
+        docker("run", "--name", current.name, *HARDENED, "-v", f"{volume}:/data", "--user", "1234:1234", a.image,
+               check=False, timeout=60)
+        code = int(docker("inspect", "-f", "{{.State.ExitCode}}", current.name).stdout.strip())
+        expect(code == 1 and "spots.db" in current.logs() and "chown -R 1234:1234" in current.logs(),
+               f"Code {code}, log: {current.logs()}")
 
         print("Alles in orde.")
         if a.summary:

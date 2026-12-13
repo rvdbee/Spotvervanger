@@ -81,6 +81,15 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
           python -m zipfile -e src.zip src
           echo "SRC=$(ls -d src/*/ | head -1)" >> "$GITHUB_ENV"
+      - name: NZBGet installeren (voor de test tegen een echte NZBGet, sinds 9.5)
+        # Alleen op Linux en alleen voor tests/test_download.py::test_real_nzbget. Lukt het installeren niet, dan
+        # slaat die ene test zichzelf over; de rest test met een nagebootste NZBGet.
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends nzbget
+          nzbget -v
       - name: Tests
         env:
           # Python 3.14 (Windows-zip en Docker): precies de pakketten uit requirements.lock.

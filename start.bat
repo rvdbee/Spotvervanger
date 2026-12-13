@@ -24,16 +24,54 @@ goto einde
 REM Ook hier: code 75 = opnieuw starten (bijvoorbeeld na het importeren van een database)
 set "SPOTAPP_RESTART=1"
 if exist python\python.exe goto met_python
-if not exist .venv (
-    echo Eerste keer: virtuele omgeving aanmaken... / First run: creating a virtual environment...
-    py -3 -m venv .venv 2>nul || python -m venv .venv
-    .venv\Scripts\python -m pip install --upgrade pip >nul
-    .venv\Scripts\python -m pip install -r requirements.txt
-)
+if exist .venv\Scripts\python.exe goto opnieuw_venv
+REM De broncode (Source code op GitHub) heeft Python nodig. Staat dat niet op deze pc, dan kwam hier een
+REM onduidelijke melding van Windows over de Microsoft Store. Daarom eerst kijken of er een Python is (sinds 9.5).
+set "SPOTAPP_PY="
+py -3 -c "import sys" >nul 2>nul
+if not errorlevel 1 set "SPOTAPP_PY=py -3"
+if defined SPOTAPP_PY goto venv_maken
+python -c "import sys" >nul 2>nul
+if not errorlevel 1 set "SPOTAPP_PY=python"
+if not defined SPOTAPP_PY goto geen_python
+:venv_maken
+echo Eerste keer: virtuele omgeving aanmaken... / First run: creating a virtual environment...
+%SPOTAPP_PY% -m venv .venv
+if not exist .venv\Scripts\python.exe goto geen_venv
+.venv\Scripts\python -m pip install --upgrade pip >nul
+.venv\Scripts\python -m pip install -r requirements.txt
 :opnieuw_venv
 .venv\Scripts\python -m spotapp %*
 if errorlevel 76 if not errorlevel 77 goto systeemvak
 if errorlevel 75 if not errorlevel 76 goto opnieuw_venv
+goto einde
+
+:geen_python
+echo.
+echo Dit is de broncode van Spotvervanger. Om die te starten is Python nodig, en dat staat niet op deze pc.
+echo Download in plaats daarvan de Windows-zip: daar zit Python al in en hoef je niets te installeren.
+echo.
+echo     https://github.com/rvdbee/Spotvervanger/releases/latest
+echo.
+echo Kies daar onder Assets het bestand Spotvervanger-...-windows.zip (niet Source code), pak het uit
+echo en dubbelklik in die map op start.bat.
+echo.
+echo This is the source code of Spotvervanger. Starting it needs Python, which is not installed on this PC.
+echo Download the Windows zip instead: it includes Python, so there is nothing to install.
+echo Under Assets pick the file Spotvervanger-...-windows.zip (not Source code), unzip it
+echo and double-click start.bat in that folder.
+echo.
+goto einde
+
+:geen_venv
+echo.
+echo De virtuele omgeving (.venv) kon niet worden gemaakt. Staat Python 3.10 of nieuwer goed op deze pc?
+echo Makkelijker: download de Windows-zip, daar zit Python al in:
+echo     https://github.com/rvdbee/Spotvervanger/releases/latest
+echo.
+echo The virtual environment (.venv) could not be created. Is Python 3.10 or newer installed correctly?
+echo Easier: download the Windows zip, which includes Python (see the address above).
+echo.
 goto einde
 
 :met_python

@@ -46,8 +46,11 @@ seconden opent je browser vanzelf `http://127.0.0.1:8765`. Gebeurt dat niet, typ
 (en zet het in je favorieten). Laat het venster open: sluit je het, dan stopt Spotvervanger.
 
 - Als het goed is, staat in het venster *Spotvervanger 9.4 draait op http://127.0.0.1:8765* (met jouw versie).
+  Vanaf 9.5 staat er ook bij wat je moet doen: *Open in je browser: http://127.0.0.1:8765* en *Laat dit venster
+  open zolang je Spotvervanger gebruikt*.
 - Staat er iets anders, zoals *Python was not found*, dan heb je waarschijnlijk de broncode gedownload in plaats van
-  de Windows-zip: zie [Welke zip moet ik downloaden?](#welke-zip-moet-ik-downloaden)
+  de Windows-zip: zie [Welke zip moet ik downloaden?](#welke-zip-moet-ik-downloaden) Vanaf 9.5 zegt `start.bat`
+  dat zelf, met een verwijzing naar de Windows-zip.
 - Staat er een andere foutmelding, stuur die tekst dan op (zie [contact](#hoe-neem-ik-contact-op-of-meld-ik-een-fout)).
 - Liever geen zwart venster? Zet bij Instellingen → *Windows-integratie* het pictogram in het systeemvak aan (vanaf
   9.4). Spotvervanger draait dan zonder venster, met een pictogram rechtsonder bij de klok.
@@ -79,8 +82,8 @@ zolang hij draait. Wil je minder geschiedenis, zet dan bij Instellingen het aant
 ### Waar vind ik de API-key van SABnzbd?
 
 Open SABnzbd in je browser (meestal `http://127.0.0.1:8080`), klik rechtsboven op het tandwiel (*Config*) en kies
-*General*. Onder *Security* staat de *API Key*; kopieer die. Vul in Spotvervanger bij Instellingen → *SABnzbd* het
-adres en de API-key in en klik op *Test SABnzbd*.
+*General*. Onder *Security* staat de *API Key*; kopieer die. Vul in Spotvervanger bij Instellingen → *SABnzbd*
+(vanaf 9.5: *Downloadprogramma*) het adres en de API-key in en klik op *Test SABnzbd*.
 
 Nog geen SABnzbd? Download hem gratis van [sabnzbd.org](https://sabnzbd.org/). Vink bij het installeren *Run at
 startup* aan, dan start hij voortaan vanzelf met Windows.
@@ -105,11 +108,17 @@ Instellingen op *Test SABnzbd*. In Docker is `127.0.0.1` de container zelf: zie 
 
 ### Werkt het met NZBGet of een ander downloadprogramma?
 
-Nog niet rechtstreeks: Spotvervanger stuurt nu alleen naar SABnzbd. NZBGet, en een NZB opslaan in een map voor elk
-ander downloadprogramma, staan gepland voor versie 9.5 (zie de [roadmap](ROADMAP.md)). Een datum is er nog niet.
+Ja, vanaf versie 9.5 (eerst als bèta 9.5b1). Kies bij Instellingen → *Downloadprogramma* → *Spots versturen naar*:
 
-Tot die tijd kan het zo: open de spot, klik op *NZB downloaden* en sla het bestand op in de map die je
-downloadprogramma in de gaten houdt. Bij NZBGet is dat de map `nzb` (instelling *NzbDir*); NZBGet pakt het bestand
+- **NZBGet**: vul het adres in (meestal `http://127.0.0.1:6789`) en de gebruikersnaam en het wachtwoord waarmee je
+  NZBGet opent (NZBGet → Settings → SECURITY: *ControlUsername* en *ControlPassword*), en klik op *Test NZBGet*.
+- **NZB opslaan in een map**: voor NewsLeecher, Newsbin Pro, GrabIt, Download Station en elk ander programma dat een
+  map in de gaten houdt. Vul de map in en stel in je downloadprogramma dezelfde map in als *watch folder*.
+
+Meer uitleg staat in de README bij [Downloadprogramma kiezen](README.md#downloadprogramma-kiezen).
+
+In 9.4 en ouder stuurt Spotvervanger alleen naar SABnzbd. Daar kan het zo: open de spot, klik op *NZB downloaden* en
+sla het bestand op in de map die je downloadprogramma in de gaten houdt. Bij NZBGet is dat de map `nzb` (instelling *NzbDir*); NZBGet pakt het bestand
 daar vanzelf op. Je kunt de NZB ook toevoegen via de webinterface van NZBGet. Bij andere programma's (zoals
 NewsLeecher of GrabIt) open je het NZB-bestand met dat programma.
 
@@ -150,6 +159,10 @@ Herstart daarna de container.
 
 Controleren: `docker exec spotvervanger id` laat zien als welke gebruiker de app draait, en
 `docker exec spotvervanger ls -ln /data` van wie de bestanden zijn. Die nummers moeten gelijk zijn.
+
+Vanaf 9.5 kijkt de app daar bij het starten zelf naar: zijn de database of andere bestanden in `/data` van een andere
+gebruiker, dan stopt de container meteen met een melding in het log die zegt om welk bestand het gaat en met welk
+`chown`-commando je het oplost.
 
 Meer uitleg staat bij [Rechten op de map data](docs/docker.md#rechten-op-de-map-data).
 

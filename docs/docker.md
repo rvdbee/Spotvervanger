@@ -113,6 +113,31 @@ van de computer met SABnzbd in, bijvoorbeeld `http://192.168.1.10:8080`. Draait 
 compose-bestand, dan kan ook de servicenaam: `http://sabnzbd:8080`. De app stuurt de NZB via de API van SABnzbd, dus
 een gedeelde map is niet nodig.
 
+## NZBGet
+
+Vanaf 9.5. Kies bij Instellingen → *Downloadprogramma* → *Spots versturen naar* **NZBGet** en vul het adres van de
+computer met NZBGet in, bijvoorbeeld `http://192.168.1.10:6789` (of de servicenaam als NZBGet in hetzelfde
+compose-bestand staat: `http://nzbget:6789`), met de gebruikersnaam en het wachtwoord van NZBGet (*ControlUsername*
+en *ControlPassword*). Ook hier is `localhost` de container zelf. De NZB gaat via de API van NZBGet, dus een gedeelde
+map is niet nodig.
+
+## NZB opslaan in een map
+
+Vanaf 9.5, voor downloadprogramma's die een map in de gaten houden (bijvoorbeeld Download Station op een Synology).
+De container kan alleen bij mappen die je eraan koppelt. Koppel daarom de map die je downloadprogramma in de gaten
+houdt als extra volume, bijvoorbeeld op `/nzb`:
+
+```yaml
+    volumes:
+      - ./data:/data
+      - /volume1/downloads/nzb:/nzb
+```
+
+Doe daarna `docker compose up -d`, kies bij Instellingen → *Downloadprogramma* **NZB opslaan in een map**, vul bij
+*Map voor de NZB-bestanden* `/nzb` in (het pad in de container, rechts van de dubbele punt) en klik op *Test map*.
+De gebruiker van de container (standaard `1000:1000`, of wat je bij `user:` zet) moet in die map kunnen schrijven;
+anders zegt *Test map* dat erbij. De rest van de container blijft alleen-lezen.
+
 ## HTTPS
 
 Zonder HTTPS gaat je wachtwoord onversleuteld door je thuisnetwerk. Twee manieren:
@@ -217,12 +242,21 @@ Lukt dat niet, dan stopt de container meteen met een melding in het log zoals *S
 - Of laat de app draaien als de eigenaar van de map: zet in het compose-bestand `user: "1026:100"` (met de nummers
   die `ls -ln` bij de map laat zien). Op een Synology is dat vaak `1026:100`, op Unraid `99:100`.
 
+Vanaf 9.5 kijkt de app bij het starten ook naar wat er al in `data` staat. Heeft de container eerst als een andere
+gebruiker gedraaid (bijvoorbeeld eerst als 1000 en daarna met `user: "568:568"`), dan is de database nog van de
+vorige gebruiker. De container stopt dan met een melding zoals *In /data staan bestanden waar Spotvervanger niet bij
+kan, bijvoorbeeld spots.db (van gebruiker 1000:1000)*, met het `chown`-commando erbij. Gebruik `chown -R`, zodat ook
+alles in de map van de nieuwe gebruiker wordt.
+
 ## Problemen oplossen
 
 - **Wat doet hij?** `docker compose logs -f` toont het log, `docker compose ps` of hij *healthy* is.
 - ***Geweigerd: Spotvervanger werkt alleen via een IP-adres of een naam die je toestaat*:** zet die naam in
   `SPOTAPP_ALLOW_HOSTS` en doe `docker compose up -d`.
-- ***SABnzbd: In Docker is http://localhost:8080 de container zelf*:** vul het IP-adres van je NAS of pc in.
+- ***SABnzbd: In Docker is http://localhost:8080 de container zelf*:** vul het IP-adres van je NAS of pc in. Voor
+  NZBGet geldt hetzelfde.
+- ***De map /nzb bestaat niet in de container*:** de map is nog niet als volume gekoppeld, zie
+  [NZB opslaan in een map](#nzb-opslaan-in-een-map).
 - **De pagina laadt niet:** klopt de poort links in `ports:`? Staat HTTPS aan, gebruik dan `https://`; `http://`
   wordt doorgestuurd.
 - **HTTPS kapot of certificaat kwijt:** verwijder `data/https/cert.pem` en `key.pem` en herstart; de app maakt een

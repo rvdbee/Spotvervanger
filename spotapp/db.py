@@ -286,6 +286,16 @@ DEFAULT_SETTINGS = {
     "sab_cat_films": "movies",
     "sab_cat_series": "tv",
     "sab_cat_other": "",
+    "download_client": "sabnzbd",   # waar spots naartoe gaan: "sabnzbd", "nzbget" of "folder" (downloader.py, sinds 9.5)
+    "nzbget_url": "http://localhost:6789",
+    "nzbget_user": "nzbget",        # ControlUsername van NZBGet (dit is zijn standaardwaarde)
+    "nzbget_pass": "",              # ControlPassword
+    "nzbget_cat_films": "Movies",   # de categorieën die NZBGet zelf al heeft
+    "nzbget_cat_series": "Series",
+    "nzbget_cat_other": "",
+    "nzb_dir": "",                  # NZB opslaan in een map: de map (volledig pad)
+    "nzb_dir_films": "",            # ...met een submap voor films ("" = geen submap)
+    "nzb_dir_series": "",           # ...en voor series
     "history_days": 0,          # zoveel dagen geschiedenis ophalen, 0 = alles wat de server heeft
     "sync_interval_min": 30,    # 0 = alleen bij het opstarten en handmatig
     "pref_resolution": 2160,
@@ -306,13 +316,14 @@ DEFAULT_SETTINGS = {
     "update_beta": False,       # ook bètaversies aanbieden
     "images": "usenet",         # afbeeldingen bij spots: "all", "usenet" (geen andere websites) of "none" (app.py)
     "theme": "auto",            # licht of donker: "auto" (zoals Windows of de telefoon), "light" of "dark"
+    "new_reset_on_refresh": False,  # nieuw-markeringen (dikgedrukt, +tellers) wissen bij de knop Vernieuwen (9.5)
     "desc_search": False,       # zoeken in omschrijvingen (aparte zoekdatabase, zie descindex.py)
     "desc_days": 90,            # ...zoveel dagen terug (30, 90, 365, 1095, 1825, 3650; 0 = alles)
     "desc_connections": 2,      # ...met zoveel eigen verbindingen met de Usenet-server
     "id_backfill": True,        # spotteridentiteit van oudere spots aanvullen (service.SpotService._backfill)
 }
 
-SECRET_KEYS = {"nntp_pass", "sab_apikey"}
+SECRET_KEYS = {"nntp_pass", "sab_apikey", "nzbget_pass"}
 
 
 _FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")

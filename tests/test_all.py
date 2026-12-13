@@ -1069,6 +1069,33 @@ def test_new_since_last_look(env3, tmp_path):
     assert [e["best"]["artnum"] > client.get("/api/status").json()["new_after"] for e in eps] == [False, True]
 
 
+def test_new_marks_cleared_at_refresh(env3, tmp_path, monkeypatch):
+    """Sinds 9.5, als je daarvoor kiest: met de knop Vernieuwen begint 'nieuw' opnieuw. Standaard niet (dikgedrukt
+    tot het programma opnieuw start), en het automatische vernieuwen doet het nooit."""
+    _, svc, db, srv = env3
+    svc.sync()
+    client = TestClient(create_app(db_path=str(tmp_path / "t3.db"), data_dir=str(tmp_path), service=svc,
+                                   start_scheduler=False))
+    monkeypatch.setattr(svc, "start_sync", lambda: svc.sync() and True)  # in dit proces, zoals de knop het start
+    new = lambda: sum(client.get("/api/status").json()["new_counts"].values())
+    _new_spot(srv, 3, "n1@spot.net")
+    assert client.post("/api/sync").status_code == 200 and new() == 1
+    before = client.get("/api/status").json()["new_after"]
+    assert client.post("/api/sync").json()["new_after"] == before and new() == 1  # standaard: blijft nieuw
+    db.save_settings({"new_reset_on_refresh": True})
+    _new_spot(srv, 4, "n2@spot.net")
+    svc.sync()                                  # automatisch vernieuwen: beide blijven nieuw
+    assert new() == 2
+    _new_spot(srv, 5, "n3@spot.net")
+    out = client.post("/api/sync").json()       # de knop: wat er al stond is niet meer nieuw, alleen wat nu binnenkomt
+    assert out["new_after"] > before and out["new_after"] == client.get("/api/status").json()["new_after"]
+    assert new() == 1
+    only = client.get("/api/spots?only_new=true").json()
+    assert [g["variants"][0]["messageid"] for g in only["groups"]] == ["n3@spot.net"]
+    assert client.post("/api/sync").status_code == 200 and new() == 0  # nog een keer: alles gezien
+    assert db.count() == 5                      # er wordt niets gewist, alleen de markering
+
+
 def test_migrate_v2_to_v5(tmp_path):
     """Een database van versie 2 wordt bijgewerkt; alles blijft staan. De oude instelling 'Afzenders
     negeren' wordt de lijst met geblokkeerde afzenders."""
@@ -1372,8 +1399,8 @@ from spotapp import i18n
 
 ROOT = Path(__file__).resolve().parent.parent
 # Teksten die in elke taal hetzelfde zijn (merknaam, techniek)
-NEUTRAL = {"Spotvervanger", "Spot", "vervanger", "720p", "1080p", "4K", "2160p (4K)", "×", "SSL", "SABnzbd",
-           "http://localhost:8080"}
+NEUTRAL = {"Spotvervanger", "Spot", "vervanger", "720p", "1080p", "4K", "2160p (4K)", "×", "SSL", "SABnzbd", "NZBGet",
+           "http://localhost:8080", "http://localhost:6789"}
 
 
 @contextlib.contextmanager

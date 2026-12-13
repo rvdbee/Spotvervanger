@@ -51,6 +51,12 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 - **Je wachtwoorden blijven bij hun server**: verander je de Usenet-server (of zet je SSL uit) of het adres van
   SABnzbd, dan wist de app het opgeslagen wachtwoord of de API-key, zodat die niet naar de nieuwe server gaat.
   De SABnzbd API-key komt ook nooit in een foutmelding (vanaf 9.1), want die zie je in beeld en deel je misschien.
+  Vanaf 9.5 geldt hetzelfde voor het wachtwoord van NZBGet (gewist bij een ander adres, nooit in een melding, en
+  alleen in de Authorization-kop van het verzoek, niet in het adres), en staat de SABnzbd API-key ook niet meer
+  in het logboek: daar kwam hij eerder in terecht omdat elk verzoek met het volledige adres werd gelogd.
+- **NZB opslaan in een map** (vanaf 9.5): de bestandsnaam komt uit de titel van de spot, en die schrijft iemand
+  anders. Tekens waarmee je een andere map kunt aanwijzen gaan eruit, het bestand komt altijd in de gekozen map (of
+  één submap daarvan) met `.nzb` erachter, en een bestand dat er al staat wordt nooit overschreven.
 - **Meldingen bij beveiligingsupdates** (vanaf 9.1): de melding midden in beeld komt uit het ondertekende manifest
   van de nieuwste gewone versie, nooit van een bèta. Er wordt niets gedwongen geïnstalleerd.
 - **Geschiedenis wissen** (vanaf 9.1): wat je wist, wordt ook in het databasebestand overschreven (SQLite
@@ -78,7 +84,7 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 - HTTPS staat standaard uit (een zelfgemaakt certificaat geeft in elke browser eerst een waarschuwing). Zonder
   HTTPS gaat het wachtwoord onversleuteld door je eigen netwerk; via internet hoort er altijd HTTPS op (ingebouwd,
   of een reverse proxy met een eigen certificaat).
-- Je Usenet-wachtwoord en SABnzbd API-key staan onversleuteld in `data/spots.db`, zoals bij de meeste
+- Je Usenet-wachtwoord, SABnzbd API-key en (vanaf 9.5) het wachtwoord van NZBGet staan onversleuteld in `data/spots.db`, zoals bij de meeste
   downloadprogramma's. Wie bij je bestanden kan, kan ze lezen.
 - Exportbestanden worden niet met AES versleuteld: Python heeft dat niet zelf en het zou een extra pakket kosten.
   HMAC-SHA256 als pseudowillekeurige functie in tellermodus, met een aparte sleutel voor de controle, is een
@@ -149,6 +155,12 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 - **Your passwords stay with their server**: if you change the Usenet server (or switch off SSL) or the SABnzbd
   address, the app clears the stored password or API key, so it is not sent to the new server. The SABnzbd API key
   also never ends up in an error message (from 9.1), because you see those on screen and may share them.
+  From 9.5 the same goes for the NZBGet password (cleared when the address changes, never in a message, and only in
+  the Authorization header of the request, not in the address), and the SABnzbd API key no longer ends up in the
+  log either: it used to, because every request was logged with its full address.
+- **Saving NZBs to a folder** (from 9.5): the file name comes from the spot's title, which someone else writes.
+  Characters that could point to another folder are removed, the file always lands in the chosen folder (or one
+  subfolder of it) with `.nzb` at the end, and a file that is already there is never overwritten.
 - **Security update notices** (from 9.1): the notice in the middle of the screen comes from the signed manifest of
   the newest regular version, never from a beta. Nothing is ever installed by force.
 - **Clear history** (from 9.1): what you clear is also overwritten in the database file (SQLite `secure_delete`),
@@ -176,7 +188,7 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 - HTTPS is off by default (a self-made certificate gives a warning in every browser first). Without HTTPS the
   password travels unencrypted through your own network; over the internet there should always be HTTPS (built in,
   or a reverse proxy with its own certificate).
-- Your Usenet password and SABnzbd API key are stored unencrypted in `data/spots.db`, as with most download
+- Your Usenet password, SABnzbd API key and (from 9.5) NZBGet password are stored unencrypted in `data/spots.db`, as with most download
   programs. Anyone who can read your files can read them.
 - Export files are not encrypted with AES: Python does not have it built in and it would take an extra package.
   HMAC-SHA256 as a pseudorandom function in counter mode, with a separate key for the check, is a well-known and

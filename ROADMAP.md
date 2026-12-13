@@ -141,29 +141,29 @@ Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze ins
 **Documentatie**
 - [x] Installatie en gebruik met Docker, in het Nederlands en Engels.
 
-## Versie 9.5 – NZBGet en NZB opslaan in een map
-Gepland, eerst als bèta 9.5b1. Op verzoek van gebruikers: naast SABnzbd ook andere downloadprogramma's.
+## Versie 9.5 – NZBGet en NZB opslaan in een map (bèta)
+In bèta: [9.5b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5b1). Op verzoek van gebruikers: naast SABnzbd ook andere downloadprogramma's. De stabiele 9.5 volgt als de bèta goed bevalt.
 
-- [ ] Bij Instellingen een keuze *Downloadprogramma*: SABnzbd (standaard, zoals nu), NZBGet of NZB opslaan in een map. Bestaande SABnzbd-instellingen blijven gewoon werken.
-- [ ] NZBGet via zijn eigen API: verbinding testen, categorieën ophalen, spots versturen en de wachtrij bovenin tonen, net als bij SABnzbd.
-- [ ] NZB opslaan in een map: de NZB komt in een map die je kiest, eventueel met aparte submappen voor films en series. Zo werkt elk programma dat een map in de gaten houdt, zoals NewsLeecher, Newsbin Pro, GrabIt of Download Station op een Synology-NAS.
-- [ ] De knoppen en meldingen volgen je keuze, bijvoorbeeld "⬇ SAB", "⬇ NZBGet" of "⬇ Opslaan", en "Alles naar NZBGet".
-- [ ] Het wachtwoord van NZBGet wordt net zo bewaard als nu de API-key van SABnzbd: niet in de export van de database en nooit in een foutmelding.
-- [ ] Werkt ook in Docker (de map moet dan als volume gekoppeld zijn).
-- [ ] README en de uitleg voor Docker bijgewerkt, in het Nederlands en Engels.
+- [x] Bij Instellingen een keuze *Downloadprogramma*: SABnzbd (standaard, zoals nu), NZBGet of NZB opslaan in een map. Bestaande SABnzbd-instellingen blijven gewoon werken.
+- [x] NZBGet via zijn eigen API: verbinding testen, categorieën ophalen, spots versturen en de wachtrij bovenin tonen, net als bij SABnzbd.
+- [x] NZB opslaan in een map: de NZB komt in een map die je kiest, eventueel met aparte submappen voor films en series. Zo werkt elk programma dat een map in de gaten houdt, zoals NewsLeecher, Newsbin Pro, GrabIt of Download Station op een Synology-NAS.
+- [x] De knoppen en meldingen volgen je keuze, bijvoorbeeld "⬇ SAB", "⬇ NZBGet" of "⬇ Opslaan", en "Alles naar NZBGet".
+- [x] Het wachtwoord van NZBGet wordt net zo bewaard als nu de API-key van SABnzbd: niet in de export van de database en nooit in een foutmelding.
+- [x] Werkt ook in Docker (de map moet dan als volume gekoppeld zijn).
+- [x] README en de uitleg voor Docker bijgewerkt, in het Nederlands en Engels.
 
 **Ook in 9.5**
-- [ ] Het zwarte venster bij het starten zegt duidelijk wat je moet doen: open je browser op het getoonde adres (bijvoorbeeld http://127.0.0.1:8765) als hij niet vanzelf opengaat, en laat het venster open zolang je Spotvervanger gebruikt. Zo denkt niemand meer dat alleen een zwart venster betekent dat het niet werkt.
-- [ ] Wie per ongeluk de broncode (*Source code*) start op een pc zonder Python, krijgt een begrijpelijke melding met een verwijzing naar de Windows-zip (met Python erin), in plaats van een onduidelijke melding van Windows of de Microsoft Store.
-- [ ] Een instelling om de nieuw-markeringen te wissen bij *Vernieuwen*: wat al nieuw was, is dan niet meer dikgedrukt en de +tellers bij de categorieën en filters beginnen opnieuw; alleen wat bij dat Vernieuwen binnenkomt, is nieuw. Standaard blijft het zoals nu: dikgedrukt tot je Spotvervanger opnieuw start.
-- [ ] Veelgestelde vragen in de README, in het Nederlands en Engels, op basis van de vragen van gebruikers (bijvoorbeeld: ik zie alleen een zwart venster; moet ik Python installeren; kan ik de SABnzbd van Spotnet gebruiken).
+- [x] Het zwarte venster bij het starten zegt duidelijk wat je moet doen: open je browser op het getoonde adres (bijvoorbeeld http://127.0.0.1:8765) als hij niet vanzelf opengaat, en laat het venster open zolang je Spotvervanger gebruikt. Zo denkt niemand meer dat alleen een zwart venster betekent dat het niet werkt.
+- [x] Wie per ongeluk de broncode (*Source code*) start op een pc zonder Python, krijgt een begrijpelijke melding met een verwijzing naar de Windows-zip (met Python erin), in plaats van een onduidelijke melding van Windows of de Microsoft Store.
+- [x] Een instelling om de nieuw-markeringen te wissen bij *Vernieuwen*: wat al nieuw was, is dan niet meer dikgedrukt en de +tellers bij de categorieën en filters beginnen opnieuw; alleen wat bij dat Vernieuwen binnenkomt, is nieuw. Standaard blijft het zoals nu: dikgedrukt tot je Spotvervanger opnieuw start.
+- [x] Veelgestelde vragen in de README, in het Nederlands en Engels, op basis van de vragen van gebruikers (bijvoorbeeld: ik zie alleen een zwart venster; moet ik Python installeren; kan ik de SABnzbd van Spotnet gebruiken).
 
 **Opgelost**
-- [ ] De welkomstmelding bij het openen noemt alleen wat echt nog ontbreekt. Nu vraagt hij bij elke start ook om de Usenet-gegevens als alleen de API-key van SABnzbd leeg is, terwijl de spots gewoon binnenkomen. Wie NZBGet of een map kiest, krijgt geen melding over SABnzbd.
-- [ ] Docker: de controle bij het starten kijkt ook naar de bestanden die al in `/data` staan, niet alleen naar de map zelf. Heeft de container eerst als een andere gebruiker gedraaid (bijvoorbeeld eerst als 1000 en daarna met `user: "568:568"`), dan zegt de app meteen dat die bestanden van een andere gebruiker zijn en met welk `chown`-commando je dat oplost, in plaats van later een onduidelijke fout van de database.
-- [ ] Telefoon: scrollen in het spotvenster werkt altijd. Nu pakt iOS soms de lijst achter het venster, vooral als de reacties net binnenkomen; die blijven dan uit beeld tot je ergens in het venster tikt. De lijst erachter staat voortaan stil zolang het spotvenster open is.
-- [ ] De API-key van SABnzbd komt niet meer in het logboek. Nu schrijft de app elke aanvraag aan SABnzbd met het volledige adres in het log (met het systeemvakpictogram in `data\logs\spotvervanger.log`, in Docker in `docker logs`), dus ook de API-key; wie zijn log deelt om hulp te vragen, geeft die key mee.
-- [ ] Spaties aan het begin of eind van de Usenet-gebruikersnaam en het wachtwoord worden bij het opslaan weggehaald. Die komen er makkelijk in bij plakken uit een wachtwoordmanager of mail, en dan weigert de server de inlog terwijl het wachtwoord goed lijkt. Mislukt het inloggen toch, dan geeft de app een korte tip: controleer je gebruikersnaam (bij Eweka je gebruikersnaam, niet je e-mailadres) en je wachtwoord.
+- [x] De welkomstmelding bij het openen noemt alleen wat echt nog ontbreekt. Nu vraagt hij bij elke start ook om de Usenet-gegevens als alleen de API-key van SABnzbd leeg is, terwijl de spots gewoon binnenkomen. Wie NZBGet of een map kiest, krijgt geen melding over SABnzbd.
+- [x] Docker: de controle bij het starten kijkt ook naar de bestanden die al in `/data` staan, niet alleen naar de map zelf. Heeft de container eerst als een andere gebruiker gedraaid (bijvoorbeeld eerst als 1000 en daarna met `user: "568:568"`), dan zegt de app meteen dat die bestanden van een andere gebruiker zijn en met welk `chown`-commando je dat oplost, in plaats van later een onduidelijke fout van de database.
+- [x] Telefoon: scrollen in het spotvenster werkt altijd. Nu pakt iOS soms de lijst achter het venster, vooral als de reacties net binnenkomen; die blijven dan uit beeld tot je ergens in het venster tikt. De lijst erachter staat voortaan stil zolang het spotvenster open is.
+- [x] De API-key van SABnzbd komt niet meer in het logboek. Nu schrijft de app elke aanvraag aan SABnzbd met het volledige adres in het log (met het systeemvakpictogram in `data\logs\spotvervanger.log`, in Docker in `docker logs`), dus ook de API-key; wie zijn log deelt om hulp te vragen, geeft die key mee.
+- [x] Spaties aan het begin of eind van de Usenet-gebruikersnaam en het wachtwoord worden bij het opslaan weggehaald. Die komen er makkelijk in bij plakken uit een wachtwoordmanager of mail, en dan weigert de server de inlog terwijl het wachtwoord goed lijkt. Mislukt het inloggen toch, dan geeft de app een korte tip: controleer je gebruikersnaam (bij Eweka je gebruikersnaam, niet je e-mailadres) en je wachtwoord.
 
 ## Versie 9.6 – Filters in mappen en filters overnemen uit Spotweb en Spotnet
 Gepland, eerst als bèta. Bouwt voort op Mijn filters uit 9.4.
@@ -252,7 +252,7 @@ Releasevolgorde:
 1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit), 9.3b6 (Mijn filters, sorteren en verder laden), 9.3b7 (pictogram in het systeemvak onder Windows), 9.3b8 (reactie-compatibiliteit met Spotnet), 9.3b9 (netwerk als instelling, venster van het systeemvak) 9.3b10 (Opslaan bewaart ook Beveiliging, knop Nu herstarten) en 9.4a1/9.4a2 (Docker).
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
-4. 9.5: NZBGet en NZB opslaan in een map, eerst als bèta 9.5b1.
+4. 9.5: NZBGet en NZB opslaan in een map. Bèta 9.5b1 is uit; daarna 9.5 stabiel.
 5. 9.6: filters in mappen en filters overnemen uit Spotweb en Spotnet.
 6. 10.0: native Linux-ondersteuning.
 
@@ -425,29 +425,29 @@ Windows only, not in Docker. Optional and off by default; without it everything 
 **Documentation**
 - [x] Installing and using with Docker, in Dutch and English.
 
-### Version 9.5 – NZBGet and saving NZBs to a folder
-Planned, first as beta 9.5b1. At users' request: other download programs besides SABnzbd.
+### Version 9.5 – NZBGet and saving NZBs to a folder (beta)
+In beta: [9.5b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5b1). At users' request: other download programs besides SABnzbd. The stable 9.5 follows once the beta holds up.
 
-- [ ] A *Download program* choice in Settings: SABnzbd (default, as now), NZBGet or save the NZB to a folder. Existing SABnzbd settings keep working.
-- [ ] NZBGet through its own API: test the connection, fetch categories, send spots and show the queue at the top, just like with SABnzbd.
-- [ ] Save the NZB to a folder: the NZB goes into a folder you choose, optionally with separate subfolders for movies and series. This works with any program that watches a folder, such as NewsLeecher, Newsbin Pro, GrabIt or Download Station on a Synology NAS.
-- [ ] Buttons and messages follow your choice, for example "⬇ SAB", "⬇ NZBGet" or "⬇ Save", and "All to NZBGet".
-- [ ] The NZBGet password is stored the same way as the SABnzbd API key is now: not in the database export and never in an error message.
-- [ ] Also works in Docker (the folder must then be mounted as a volume).
-- [ ] README and Docker documentation updated, in Dutch and English.
+- [x] A *Download program* choice in Settings: SABnzbd (default, as now), NZBGet or save the NZB to a folder. Existing SABnzbd settings keep working.
+- [x] NZBGet through its own API: test the connection, fetch categories, send spots and show the queue at the top, just like with SABnzbd.
+- [x] Save the NZB to a folder: the NZB goes into a folder you choose, optionally with separate subfolders for movies and series. This works with any program that watches a folder, such as NewsLeecher, Newsbin Pro, GrabIt or Download Station on a Synology NAS.
+- [x] Buttons and messages follow your choice, for example "⬇ SAB", "⬇ NZBGet" or "⬇ Save", and "All to NZBGet".
+- [x] The NZBGet password is stored the same way as the SABnzbd API key is now: not in the database export and never in an error message.
+- [x] Also works in Docker (the folder must then be mounted as a volume).
+- [x] README and Docker documentation updated, in Dutch and English.
 
 **Also in 9.5**
-- [ ] The black window at startup clearly says what to do: open your browser at the address shown (for example http://127.0.0.1:8765) if it does not open by itself, and keep the window open while you use Spotvervanger. That way nobody thinks a black window on its own means it is not working.
-- [ ] Anyone who accidentally starts the source code (*Source code*) on a PC without Python gets a clear message pointing to the Windows zip (with Python included), instead of an unclear message from Windows or the Microsoft Store.
-- [ ] A setting to clear the new markers on *Refresh*: what was already new is no longer bold and the + counters for categories and filters start over; only what comes in with that Refresh is new. The default stays as it is now: bold until you restart Spotvervanger.
-- [ ] Frequently asked questions in the README, in Dutch and English, based on questions from users (for example: I only see a black window; do I need to install Python; can I use Spotnet's SABnzbd).
+- [x] The black window at startup clearly says what to do: open your browser at the address shown (for example http://127.0.0.1:8765) if it does not open by itself, and keep the window open while you use Spotvervanger. That way nobody thinks a black window on its own means it is not working.
+- [x] Anyone who accidentally starts the source code (*Source code*) on a PC without Python gets a clear message pointing to the Windows zip (with Python included), instead of an unclear message from Windows or the Microsoft Store.
+- [x] A setting to clear the new markers on *Refresh*: what was already new is no longer bold and the + counters for categories and filters start over; only what comes in with that Refresh is new. The default stays as it is now: bold until you restart Spotvervanger.
+- [x] Frequently asked questions in the README, in Dutch and English, based on questions from users (for example: I only see a black window; do I need to install Python; can I use Spotnet's SABnzbd).
 
 **Fixed**
-- [ ] The welcome message on opening only mentions what is actually missing. Right now it also asks for the Usenet details at every start when only the SABnzbd API key is empty, even though spots are coming in. If you choose NZBGet or a folder, you get no message about SABnzbd.
-- [ ] Docker: the check at startup also looks at the files already in `/data`, not just the folder itself. If the container ran as a different user before (for example first as 1000 and then with `user: "568:568"`), the app says right away that those files belong to another user and which `chown` command fixes it, instead of an unclear database error later.
-- [ ] Phone: scrolling in the spot window always works. Right now iOS sometimes scrolls the list behind the window, especially just after the comments arrive; they then stay out of view until you tap somewhere in the window. From now on the list behind stays still while the spot window is open.
-- [ ] The SABnzbd API key no longer ends up in the log. Right now the app writes every request to SABnzbd with its full address to the log (with the tray icon in `data\logs\spotvervanger.log`, in Docker in `docker logs`), including the API key; anyone who shares their log to ask for help shares that key too.
-- [ ] Spaces at the start or end of the Usenet username and password are removed when saving. They easily slip in when pasting from a password manager or e-mail, and then the server refuses the login while the password looks right. If logging in still fails, the app gives a short tip: check your username (for Eweka your username, not your e-mail address) and your password.
+- [x] The welcome message on opening only mentions what is actually missing. Right now it also asks for the Usenet details at every start when only the SABnzbd API key is empty, even though spots are coming in. If you choose NZBGet or a folder, you get no message about SABnzbd.
+- [x] Docker: the check at startup also looks at the files already in `/data`, not just the folder itself. If the container ran as a different user before (for example first as 1000 and then with `user: "568:568"`), the app says right away that those files belong to another user and which `chown` command fixes it, instead of an unclear database error later.
+- [x] Phone: scrolling in the spot window always works. Right now iOS sometimes scrolls the list behind the window, especially just after the comments arrive; they then stay out of view until you tap somewhere in the window. From now on the list behind stays still while the spot window is open.
+- [x] The SABnzbd API key no longer ends up in the log. Right now the app writes every request to SABnzbd with its full address to the log (with the tray icon in `data\logs\spotvervanger.log`, in Docker in `docker logs`), including the API key; anyone who shares their log to ask for help shares that key too.
+- [x] Spaces at the start or end of the Usenet username and password are removed when saving. They easily slip in when pasting from a password manager or e-mail, and then the server refuses the login while the password looks right. If logging in still fails, the app gives a short tip: check your username (for Eweka your username, not your e-mail address) and your password.
 
 ### Version 9.6 – Filters in folders and taking over filters from Spotweb and Spotnet
 Planned, first as a beta. Builds on My filters from 9.4.
@@ -536,7 +536,7 @@ Release order:
 1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity), 9.3b6 (My filters, sorting and loading more), 9.3b7 (system tray icon on Windows), 9.3b8 (comment compatibility with Spotnet), 9.3b9 (network as a setting, system tray window) 9.3b10 (Save also stores Security, Restart now button) and 9.4a1/9.4a2 (Docker).
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
-4. 9.5: NZBGet and saving NZBs to a folder, first as beta 9.5b1.
+4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 is out; 9.5 stable follows.
 5. 9.6: filters in folders and taking over filters from Spotweb and Spotnet.
 6. 10.0: native Linux support.
 

@@ -113,6 +113,30 @@ the computer running SABnzbd, for example `http://192.168.1.10:8080`. If SABnzbd
 service name works too: `http://sabnzbd:8080`. The app sends the NZB through the SABnzbd API, so no shared folder is
 needed.
 
+## NZBGet
+
+From 9.5. Under Settings → *Download program* → *Send spots to*, choose **NZBGet** and fill in the address of the
+computer running NZBGet, for example `http://192.168.1.10:6789` (or the service name if NZBGet is in the same compose
+file: `http://nzbget:6789`), with the NZBGet username and password (*ControlUsername* and *ControlPassword*). Here
+too, `localhost` is the container itself. The NZB goes through the NZBGet API, so no shared folder is needed.
+
+## Saving NZBs to a folder
+
+From 9.5, for download programs that watch a folder (for example Download Station on a Synology). The container can
+only reach folders you mount into it. So mount the folder your download program watches as an extra volume, for
+example at `/nzb`:
+
+```yaml
+    volumes:
+      - ./data:/data
+      - /volume1/downloads/nzb:/nzb
+```
+
+Then run `docker compose up -d`, choose **Save NZB to a folder** under Settings → *Download program*, fill in `/nzb`
+under *Folder for the NZB files* (the path inside the container, to the right of the colon) and click *Test folder*.
+The container's user (`1000:1000` by default, or whatever you set with `user:`) must be able to write to that folder;
+if it cannot, *Test folder* says so. The rest of the container stays read-only.
+
 ## HTTPS
 
 Without HTTPS your password travels unencrypted through your home network. Two ways:
@@ -215,12 +239,21 @@ schrijven in /data*. Two solutions:
 - Or run the app as the owner of the folder: put `user: "1026:100"` in the compose file (with the numbers that
   `ls -ln` shows for the folder). On a Synology that is often `1026:100`, on Unraid `99:100`.
 
+From 9.5 the app also looks at what is already in `data` when it starts. If the container first ran as a different
+user (for example first as 1000 and then with `user: "568:568"`), the database still belongs to the previous user.
+The container then stops with a message such as */data contains files Spotvervanger cannot access, for example
+spots.db (owned by user 1000:1000)*, including the `chown` command. Use `chown -R`, so that everything in the folder
+goes to the new user as well.
+
 ## Troubleshooting
 
 - **What is it doing?** `docker compose logs -f` shows the log, `docker compose ps` whether it is *healthy*.
 - ***Refused: Spotvervanger only works via an IP address or a name you allow*:** put that name in
   `SPOTAPP_ALLOW_HOSTS` and run `docker compose up -d`.
 - ***SABnzbd: In Docker, http://localhost:8080 is the container itself*:** fill in the IP address of your NAS or PC.
+  The same goes for NZBGet.
+- ***The folder /nzb does not exist in the container*:** the folder is not mounted as a volume yet, see
+  [Saving NZBs to a folder](#saving-nzbs-to-a-folder).
 - **The page does not load:** is the port on the left of `ports:` right? With HTTPS on, use `https://`; `http://` is
   redirected.
 - **HTTPS broken or certificate lost:** delete `data/https/cert.pem` and `key.pem` and restart; the app makes a new

@@ -249,7 +249,7 @@ def test_hold_reason_from_sync_and_sab(world, monkeypatch):
         def sync_phase(self):
             return self.phase if self.busy else ""
 
-        def sab(self):
+        def downloader(self):  # het gekozen downloadprogramma (sinds 9.5: SABnzbd of NZBGet)
             return self
 
         def queue(self):  # noqa: F811 - nep-SABnzbd
@@ -271,6 +271,14 @@ def test_hold_reason_from_sync_and_sab(world, monkeypatch):
     Svc.q = {"paused": True, "status": "Paused", "slots": [{"status": "Downloading"}]}
     d._sab_checked = 0
     assert d._hold_reason(s) == 0  # SABnzbd gepauzeerd: dan downloadt hij niet
+    # Sinds 9.5: NZBGet telt net zo; een map (NZB opslaan in een map) heeft geen wachtrij om op te wachten
+    Svc.q = {"paused": False, "status": "Downloading", "slots": []}
+    d._sab_checked = 0
+    assert d._hold_reason({**db.settings(), "download_client": "nzbget"}) == HOLD_SAB
+    d._sab_checked = 0
+    assert d._hold_reason({**db.settings(), "download_client": "folder", "nzb_dir": str(tmp)}) == 0
+    d._sab_checked = 0
+    assert d._hold_reason({**db.settings(), "sab_apikey": ""}) == 0  # SABnzbd niet ingesteld: niets te vragen
 
 
 def test_connection_trouble_backs_off(world):

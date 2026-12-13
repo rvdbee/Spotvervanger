@@ -3,7 +3,7 @@
 # Spotvervanger
 
 A fast replacement for the Spotnet client: browse spots in your browser and send them to SABnzbd with one click
-(or in bulk). Series are recognised, so you can send a whole season, or all seasons, in one go.
+(or in bulk); from 9.5 also to NZBGet, or as an NZB file in a folder. Series are recognised, so you can send a whole season, or all seasons, in one go.
 The app runs on your own PC and fetches the spots with your own Usenet account; no server or website is needed.
 
 Spotnet is a Dutch system for announcing downloads on Usenet. These announcements are called spots, and most of
@@ -16,7 +16,9 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
 - A Windows PC, or Docker (from 9.4, AMD64 and ARM64: a NAS, Raspberry Pi or server), see
   [Spotvervanger in Docker](docs/docker.en.md). Linux and macOS work too from the source code, see
   [Linux and macOS](#linux-and-macos).
-- A Usenet subscription, for example with Eweka, and [SABnzbd](https://sabnzbd.org/).
+- A Usenet subscription, for example with Eweka, and a download program: [SABnzbd](https://sabnzbd.org/), or from
+  9.5 [NZBGet](https://nzbget.com/) or a program that watches a folder for NZB files (such as NewsLeecher, Newsbin
+  Pro, GrabIt or Download Station), see [Choosing a download program](#choosing-a-download-program).
 - You don't need to install Python: it is included in the zip.
 
 ## Installing and starting (Windows)
@@ -31,9 +33,10 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
      password. If your provider is not in the list, choose *Other…* and fill in the server yourself (usually port
      `563` with SSL on).
      Click *Test connection*.
-   - **SABnzbd**: address `http://localhost:8080` (or whichever port you use) and the API key
-     (SABnzbd → Config → General → API Key). Click *Test SABnzbd*; it also shows your SAB categories.
-     Under *Category for movies/series*, enter the names exactly as they are in SABnzbd.
+   - **SABnzbd** (from 9.5 under *Download program*): address `http://localhost:8080` (or whichever port you use)
+     and the API key (SABnzbd → Config → General → API Key). Click *Test SABnzbd*; it also shows your SAB
+     categories. Under *Category for movies/series*, enter the names exactly as they are in SABnzbd.
+     Using NZBGet or another program? See [Choosing a download program](#choosing-a-download-program).
 5. Click **Refresh**. It first fetches the newest spots and then fills in the whole history in the background
    (well over 2 million spots, expect 5 to 15 minutes). You can use the app in the meantime; the bar at the top
    shows how far it has got. If it stops halfway, it carries on where it left off next time.
@@ -47,11 +50,27 @@ The first time, `start.bat` then creates an environment with the required packag
 Want to look around first without setting anything up? Double-click **`start-demo.bat`**
 (made-up sample spots on port 8766; nothing is actually sent to SABnzbd).
 
-Something not working, or do you only see a black window? See the [frequently asked questions](FAQ.en.md).
+Something not working, or do you only see a black window? See the
+[frequently asked questions](#frequently-asked-questions).
+
+## Frequently asked questions
+
+All questions and answers are in [FAQ.en.md](FAQ.en.md). The most common ones:
+
+- [Which zip should I download?](FAQ.en.md#which-zip-should-i-download)
+- [I only see a black window](FAQ.en.md#i-only-see-a-black-window)
+- [Do I need to install Python?](FAQ.en.md#do-i-need-to-install-python)
+- [Where do I find the SABnzbd API key?](FAQ.en.md#where-do-i-find-the-sabnzbd-api-key)
+- [Can I use the SABnzbd built into Spotnet 3?](FAQ.en.md#can-i-use-the-sabnzbd-built-into-spotnet-3)
+- [Does it work with NZBGet or another download program?](FAQ.en.md#does-it-work-with-nzbget-or-another-download-program)
+- [Docker gives a permissions error on the data folder](FAQ.en.md#docker-gives-a-permissions-error-on-the-data-folder)
+- [How do I update to a new version?](FAQ.en.md#how-do-i-update-to-a-new-version)
 
 ## Features
 
 - **One click**: the **⬇ SAB** button on every row sends the NZB straight to SABnzbd. No need to open the spot first.
+  With NZBGet the button is called **⬇ NZBGet**, with a folder **⬇ Save** (from 9.5, see
+  [Choosing a download program](#choosing-a-download-program)).
 - **Bulk**: tick rows (Shift-click selects a range) and click *Send to SABnzbd*.
 - **Variants grouped**: all versions of the same movie or episode are on one row; the version that best matches
   your preferences (2160p and Dutch subtitles by default) is at the top. Click *other versions* to see them all.
@@ -71,11 +90,14 @@ Something not working, or do you only see a black window? See the [frequently as
   and just as fast. Accents don't matter (*cafe* finds *café*), and an asterisk matches the start of a word
   (`season*` also finds *seasons*). Settings shows the progress, lets you pause (it stays paused after a restart)
   and clear the search database. Images and NZBs are not fetched.
-- **Queue**: the top right shows how much is in SABnzbd and how fast it is going.
+- **Queue**: the top right shows how much is in SABnzbd (or NZBGet) and how fast it is going.
 - **New is bold**: spots that arrived since you last had the program open are shown in bold (just like in
   Spotnet). If you leave the program open, new bold spots are added every half hour, and everything stays bold
   until you close the program and start it again. On the left you see how many are new per category (`+12`),
   and *New spots only* shows just those. In *Series by season*, series and episodes with something new are bold too.
+  Rather start over with every click on *Refresh*? Tick *Clear the new marks on Refresh* under Settings →
+  *Fetching and display* (from 9.5, off by default): what was already new is then no longer bold, and only what
+  comes in with that Refresh is new.
 - **Image**: click a title to see the image and the description. In Settings → *Images in spots* you choose all
   images, only those from Usenet (the default) or none. Your browser fetches an image on another website from that
   site itself, and the site then sees your IP address and which spot you open. When the app does not load such an
@@ -143,6 +165,29 @@ Something not working, or do you only see a black window? See the [frequently as
   see [Adding a language](#adding-a-language).
 - **Light or dark** (from 9.4): by default the app follows Windows or your phone. In Settings → *Fetching and
   display* → *Theme* you can also choose *Always light* or *Always dark*.
+
+## Choosing a download program
+
+From 9.5 you choose where your spots go under Settings → *Download program* → *Send spots to*. The buttons and
+messages follow your choice: **⬇ SAB**, **⬇ NZBGet** or **⬇ Save**.
+
+- **SABnzbd** (default): as always, with the address and API key of SABnzbd. If you already use SABnzbd, nothing
+  changes.
+- **NZBGet**: fill in the address (usually `http://localhost:6789`) and the username and password you open NZBGet
+  with (NZBGet → Settings → SECURITY: *ControlUsername* and *ControlPassword*). Click *Test NZBGet*; it also shows
+  your categories. Under *Category for movies/series*, enter the names exactly as they are in NZBGet. The NZBGet
+  queue is shown at the top right, just like with SABnzbd.
+- **Save NZB to a folder**: for any other download program that watches a folder, such as NewsLeecher, Newsbin Pro,
+  GrabIt or Download Station on a Synology NAS. Fill in the full folder (for example `C:\Downloads\NZB`) and set
+  the same folder in your download program as the folder it watches (*watch folder*). Spotvervanger puts every NZB
+  there as `<title>.nzb`, in a separate subfolder for movies and for series if you like. A file that is already
+  there is never overwritten. The folder must already exist; *Test folder* shows whether Spotvervanger can write to
+  it. There is no queue with this choice: you see that in your download program.
+
+The NZBGet password is stored just like the SABnzbd API key: it is only in your own database, is not included in an
+export and never appears in an error message. If you change the address, you fill it in again.
+In Docker: see [NZBGet](docs/docker.en.md#nzbget) and
+[Saving NZBs to a folder](docs/docker.en.md#saving-nzbs-to-a-folder).
 
 ## From your phone or laptop
 
@@ -307,7 +352,8 @@ The tests check that every line is still in use and that the placeholders match.
 
 Spots are on Usenet in the group `free.pt`; title, category and size are in the headers.
 Only when you send something does the app fetch the full spot, then the NZB from `alt.binaries.ftd`,
-unpack it and pass it on through the SABnzbd API (`mode=addfile`). A spot's image is also in
+unpack it and pass it on through the SABnzbd API (`mode=addfile`); with NZBGet through its JSON-RPC API
+(`append`), with a folder as a file. A spot's image is also in
 `alt.binaries.ftd` and is fetched when you open the spot.
 
 Comments are in `free.usenet` and refer (References) to their spot. When you click *Fetch comments*, the app
