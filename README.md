@@ -78,7 +78,10 @@ Alle vragen en antwoorden staan in [FAQ.md](FAQ.md). De meest gestelde:
 - **Geen dubbele downloads**: wat je al verstuurd hebt krijgt een vinkje, en wordt bij een seizoen overgeslagen.
 - **Filters**: periode, minimale kwaliteit, alleen NL-ondertitels, verberg wat je al hebt.
   Zoeken met `-woord` sluit iets uit (bijv. `-cam`). Druk op `/` om te zoeken.
-- **Mijn filters** (vanaf 9.4): eigen filters met een naam en pictogram, op categorie, genre, formaat, taal, zoekwoorden, afzender, spotter-ID en grootte, met het aantal nieuwe spots erbij. Sorteren op een kolom en verder laden onderaan de lijst.
+- **Mijn filters** (vanaf 9.4): eigen filters met een naam en pictogram, op categorie, genre, formaat, taal, zoekwoorden, afzender, spotter-ID en grootte, met het aantal nieuwe spots erbij. Sorteren op een kolom en verder laden onderaan de lijst. Vanaf 9.6 zet je filters
+  in mappen (📁 naast *Mijn filters*), en neem je je filters over uit Spotweb (*Download your filters*) of Spotnet
+  (`filters.xml` in `C:\ProgramData\Spotnet`) met *Importeren* bij Instellingen → *Mijn filters*. Je ziet eerst wat
+  er overkomt en kiest zelf welke filters je toevoegt.
 - **Zoeken in omschrijvingen** (vanaf 9.4, standaard uit): zet het aan bij Instellingen → *Zoeken in
   omschrijvingen* en kies hoe ver terug (30 dagen tot alles, standaard 90 dagen). De app haalt dan op de achtergrond
   de omschrijvingen op, nieuwste eerst, via eigen verbindingen met je Usenet-server (standaard 2), en zet ze in een
@@ -187,6 +190,23 @@ Het wachtwoord van NZBGet wordt net zo bewaard als de API-key van SABnzbd: het s
 gaat niet mee in een export en staat nooit in een foutmelding. Verander je het adres, dan vul je het opnieuw in.
 In Docker: zie [NZBGet](docs/docker.md#nzbget) en [NZB opslaan in een map](docs/docker.md#nzb-opslaan-in-een-map).
 
+## Sonarr, Radarr en Prowlarr (Newznab)
+
+Vanaf 9.6 kan Spotvervanger zich gedragen als een Newznab-indexer. Programma's als Sonarr, Radarr, Lidarr, Prowlarr
+en NZBHydra2 zoeken dan in je spots en halen de NZB op via Spotvervanger. Zet bij Instellingen → *Newznab-API* het
+vinkje *Newznab-API aanzetten* aan; je ziet dan de URL, het API-pad (`/api`) en een API-key. Voeg in Sonarr of
+Radarr een indexer *Newznab* (Custom) toe en vul die drie in. Draait Sonarr op een andere computer, gebruik dan het IP-adres van deze
+pc en zet *Ook bereikbaar vanaf telefoon en laptop* aan (zie hieronder).
+
+- De API-key is de enige toegang: zonder (geldige) key geeft de API niets. Met *Nieuwe API-key maken* werkt de oude
+  meteen niet meer. De key gaat niet mee in een export van de database.
+- Ingetrokken spots, geblokkeerde afzenders en spotters, en erotiek als je die helemaal verbergt, komen nooit in de
+  resultaten.
+- *Ook zoeken op ID* (standaard uit): Sonarr en Radarr zoeken vaak op een ID (TVDB, TVMaze, IMDb). Spotnet kent
+  geen ID's, dus Spotvervanger zoekt dan de titel op bij TVMaze (series) of IMDb (films) en zoekt daarop. Alleen
+  het ID gaat naar buiten, en het antwoord wordt een dag onthouden. Staat dit uit, dan zoeken Sonarr en Radarr
+  gewoon op titel.
+
 ## Vanaf telefoon of laptop
 
 Standaard is de app alleen op je eigen pc bereikbaar. Zet bij Instellingen → *Beveiliging* *Ook bereikbaar vanaf
@@ -225,7 +245,9 @@ de zekerheid ook *Ook op deze pc om het wachtwoord vragen* aan. Gaat er met HTTP
 De app neemt alleen verzoeken aan via een IP-adres, `localhost` of de naam van je pc, en weigert opdrachten die
 van een andere website komen (ook met een CSRF-token). Zo kan een website die je bezoekt de app niet stiekem bedienen
 of je instellingen uitlezen. Open je hem via een andere naam (bijvoorbeeld achter een reverse proxy), start dan met
-`--allow-host die-naam`. Updates installeren en de bureaubladsnelkoppeling maken kan alleen op de pc zelf.
+`--allow-host die-naam`. De bureaubladsnelkoppeling maken kan alleen op de pc zelf. Bijwerken kan vanaf 9.6 ook vanaf
+je telefoon of een andere pc, maar alleen als je daar met een wachtwoord bent ingelogd; teruggaan naar de vorige
+versie kan alleen op de pc zelf.
 
 ## Snelheid
 
@@ -250,8 +272,10 @@ testteksten: zo'n 95 MB per 100.000 spots, voor alles dus rond de 2 GB.
 Vanaf versie 9.0 werkt Spotvervanger zichzelf bij. Is er een nieuwe versie, dan staat dat rechtsboven in de app,
 waar normaal het versienummer staat. Klik erop en dan op **Nu bijwerken**: de app downloadt de nieuwe versie van
 GitHub, controleert de handtekening en of het bestand klopt (SHA-256), probeert hem uit en start zichzelf opnieuw.
-De pagina laadt daarna vanzelf opnieuw. Je instellingen en spots blijven gewoon staan. Bijwerken kan alleen op de
-pc zelf, niet via een telefoon of laptop.
+De pagina laadt daarna vanzelf opnieuw. Je instellingen en spots blijven gewoon staan. Bijwerken kan op de pc
+zelf, en vanaf 9.6 ook vanaf je telefoon of een andere pc als je daar met een wachtwoord bent ingelogd (zie
+[Vanaf telefoon of laptop](#vanaf-telefoon-of-laptop)). Na het bijwerken laadt de pagina daar ook vanzelf opnieuw;
+je blijft ingelogd.
 
 - Vanaf 9.0b4 is elke versie ondertekend. De app installeert niets als de handtekening ontbreekt of niet klopt;
   zo kan iemand die een bestand op GitHub weet te vervangen, je geen andere app laten installeren. Zie

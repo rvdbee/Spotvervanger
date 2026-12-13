@@ -30,7 +30,9 @@ from . import i18n, runtime, spotnet, winshortcut, wintray
 from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, sort_rows
 from .descindex import DescIndexer, norm_connections, norm_days
+from . import filterimport
 from . import filters as myfilters
+from . import newznab
 from .i18n import N_, tr, tr_msg
 from .nntp import NNTPError, login_tip
 from .nzbfolder import NzbFolder, clean_subdir
@@ -256,7 +258,8 @@ MAX_BODY_POST_SPOT = 48 << 20            # eigen spot: NZB tot 32 MB + afbeeldin
 MAX_SEND = 5000                          # spots in één keer naar het downloadprogramma
 THEMES = ("auto", "light", "dark")       # Instellingen > Ophalen en weergave > Thema
 MAX_UPLOAD = 256 << 30                   # database importeren (zie transfer.py): vooral de vrije schijfruimte telt
-BODY_LIMITS = {"/api/own-spots": MAX_BODY_POST_SPOT, "/api/transfer/upload": MAX_UPLOAD}
+BODY_LIMITS = {"/api/own-spots": MAX_BODY_POST_SPOT, "/api/transfer/upload": MAX_UPLOAD,
+               "/api/filters/import/preview": 2 << 20}  # filterbestand tot 1 MB, in base64
 MAX_COMMENT_IN = 20_000                  # tekens in een reactie vóór het opschonen (daarna hooguit 900)
 
 
@@ -331,6 +334,16 @@ class FilterReq(BaseModel):
     icon: str = ""
     show_new: bool = True
     spec: dict = {}
+    folder: int | None = None   # sinds 9.6: map (id), None = geen map
+
+
+class FolderReq(BaseModel):
+    name: str = ""
+    icon: str = ""
+
+
+class ImportItemsReq(BaseModel):
+    items: list = []
 
 
 class MoveReq(BaseModel):
@@ -526,6 +539,19 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        if request.url.path.rstrip("/") == newznab.PATH:
+            # Newznab-API (sinds 9.6): Sonarr en dergelijke hebben geen browser, inlogsessie of CSRF-token, en
+            # gebruiken vaak een eigen naam (in Docker de naam van de container). Toegang alleen met de eigen
+            # API-key, die het antwoord zelf nakijkt; alleen GET (lezen). Een andere website kan zonder die key
+            # niets, ook niet via een eigen domeinnaam (DNS-rebinding).
+            if request.method.upper() not in ("GET", "HEAD"):
+                resp = PlainTextResponse("Method not allowed", status_code=405)
+            else:
+                resp = await call_next(request)
+            for k, v in SECURITY_HEADERS.items():
+                resp.headers.setdefault(k, v)
+            resp.headers.setdefault("Cache-Control", "no-store")
+            return resp
         problem = request_problem(request.headers.get("host", ""), request.headers.get("origin"),
                                   request.method, extra_hosts, request.url.path,
                                   request.headers.get("sec-fetch-site"))
@@ -838,6 +864,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "login": bool(request.state.sid),  # knop Uitloggen
             "imported": xfer.last_result(),   # na een herstart: de database is geïmporteerd (of niet)
             "filters": filter_list(),         # Mijn filters (zijbalk), met het aantal nieuwe spots
+            "folders": db.list_folders(),     # ...en hun mappen (sinds 9.6)
         }
 
     @app.get("/api/spots")
@@ -913,19 +940,31 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
 
     def filters_changed() -> dict:
         cache.pop("filters", None)
-        return {"filters": filter_list()}
+        return {"filters": filter_list(), "folders": db.list_folders()}
+
+    def check_folder(folder: int | None) -> int | None:
+        if folder and not any(f["id"] == folder for f in db.list_folders()):
+            raise HTTPException(404, tr("Deze map bestaat niet meer"))
+        return folder or None
+
+    def room_for(filters_n: int = 0, folders_n: int = 0):
+        if filters_n and len(db.list_filters()) + filters_n > myfilters.MAX_FILTERS:
+            raise HTTPException(400, tr("Hooguit {n} filters", n=i18n.num(myfilters.MAX_FILTERS)))
+        if folders_n and len(db.list_folders()) + folders_n > myfilters.MAX_FOLDERS:
+            raise HTTPException(400, tr("Hooguit {n} mappen", n=i18n.num(myfilters.MAX_FOLDERS)))
 
     @app.post("/api/filters")
     def filter_add(req: FilterReq):
         f = saved_filter(req)
-        if len(db.list_filters()) >= myfilters.MAX_FILTERS:
-            raise HTTPException(400, tr("Hooguit {n} filters", n=i18n.num(myfilters.MAX_FILTERS)))
-        fid = db.add_filter(f)
+        room_for(1)
+        fid = db.add_filter(f, folder=check_folder(req.folder))
         return {"id": fid, **filters_changed()}
 
     @app.put("/api/filters/{fid}")
     def filter_update(fid: int, req: FilterReq):
-        if not db.update_filter(fid, saved_filter(req)):
+        f = saved_filter(req)
+        folder = check_folder(req.folder) if "folder" in req.model_fields_set else ...
+        if not db.update_filter(fid, f, folder=folder):
             raise HTTPException(404, tr("Dit filter bestaat niet meer"))
         return {"id": fid, **filters_changed()}
 
@@ -941,12 +980,58 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise HTTPException(404, tr("Dit filter bestaat niet meer"))
         return filters_changed()
 
+    # --- mappen voor Mijn filters (sinds 9.6) ---
+    def saved_folder(req: FolderReq) -> dict:
+        try:
+            return myfilters.clean_folder(req.model_dump())
+        except myfilters.FilterError as e:
+            raise filter_error(e) from None
+
+    @app.post("/api/folders")
+    def folder_add(req: FolderReq):
+        f = saved_folder(req)
+        room_for(folders_n=1)
+        return {"id": db.add_folder(f), **filters_changed()}
+
+    @app.put("/api/folders/{fid}")
+    def folder_update(fid: int, req: FolderReq):
+        if not db.update_folder(fid, saved_folder(req)):
+            raise HTTPException(404, tr("Deze map bestaat niet meer"))
+        return {"id": fid, **filters_changed()}
+
+    @app.delete("/api/folders/{fid}")
+    def folder_delete(fid: int, filters: str = "keep"):
+        """filters=keep: de filters erin komen zonder map te staan; filters=delete: die gaan ook weg."""
+        if filters not in ("keep", "delete"):
+            raise HTTPException(400, tr("Kies wat er met de filters in de map moet gebeuren"))
+        n = db.delete_folder(fid, with_filters=filters == "delete")
+        if n is None:
+            raise HTTPException(404, tr("Deze map bestaat niet meer"))
+        return {"filters_in_folder": n, **filters_changed()}
+
+    @app.post("/api/folders/{fid}/move")
+    def folder_move(fid: int, req: MoveReq):
+        if not db.move_folder(fid, req.step):
+            raise HTTPException(404, tr("Deze map bestaat niet meer"))
+        return filters_changed()
+
     @app.get("/api/filters/export")
     def filter_export():
-        doc = myfilters.export_doc(filter_rows(), upd.brief().get("version", ""))
+        doc = myfilters.export_doc(filter_rows(), upd.brief().get("version", ""), db.list_folders())
         return Response(json.dumps(doc, ensure_ascii=False, indent=1), media_type="application/json",
                         headers={"Content-Disposition": 'attachment; filename="spotvervanger-filters.json"',
                                  "Cache-Control": "no-store"})
+
+    def add_with_folders(items: list[dict], folders: list[dict]) -> int:
+        """Filters toevoegen; een map met dezelfde naam als een bestaande wordt die map (geen dubbele mappen)."""
+        ids: list[int | None] = []
+        new = [f for f in folders if db.folder_named(f["name"]) is None]
+        room_for(len(items), len({f["name"].casefold() for f in new}))
+        for f in folders:
+            ids.append(db.folder_named(f["name"]) or db.add_folder(f))
+        for f in items:
+            db.add_filter(f, folder=ids[f["folder"]] if f.get("folder") is not None else None)
+        return len(items)
 
     @app.post("/api/filters/import")
     async def filter_import(request: Request):
@@ -954,16 +1039,60 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if len(body) > 1 << 20:
             raise HTTPException(400, tr("Dit is geen filterbestand van Spotvervanger"))
         try:
-            items = myfilters.import_doc(json.loads(body))
+            folders, items = myfilters.import_doc(json.loads(body))
         except ValueError as e:  # ook FilterError
             if isinstance(e, myfilters.FilterError):
                 raise filter_error(e) from None
             raise HTTPException(400, tr("Dit is geen filterbestand van Spotvervanger")) from None
-        if len(db.list_filters()) + len(items) > myfilters.MAX_FILTERS:
+        return {"added": add_with_folders(items, folders), **filters_changed()}
+
+    # --- filters overnemen uit Spotweb en Spotnet (sinds 9.6, zie filterimport.py) ---
+    @app.post("/api/filters/import/preview")
+    async def filter_import_preview(request: Request):
+        """Het XML-bestand lezen en per filter laten zien wat er overkomt. Er wordt nog niets toegevoegd."""
+        body = await request.body()
+        try:
+            data = base64.b64decode(json.loads(body)["b64"], validate=True)  # de interface stuurt het bestand zo
+        except (ValueError, KeyError, TypeError, binascii.Error):
+            raise HTTPException(400, tr("Dit is geen filterbestand van Spotweb of Spotnet")) from None
+        try:
+            source, items = filterimport.parse(data)
+        except filterimport.ImportError_ as e:
+            raise HTTPException(400, tr(str(e))) from None
+
+        def text(note) -> str:
+            msg, values = note
+            return tr(msg, **{k: (tr(v) if k == "cat" else v) for k, v in values.items()})
+        out = [{"name": it["name"], "icon": it["icon"], "folder": it["folder"], "show_new": it["show_new"],
+                "spec": it["spec"], "on": it["on"], "notes": [text(n) for n in it["notes"]],
+                "skip": text(it["skip"]) if it["skip"] else ""} for it in items[:myfilters.MAX_FILTERS]]
+        return {"source": source, "items": out, "more": len(items) > myfilters.MAX_FILTERS}
+
+    @app.post("/api/filters/import/apply")
+    def filter_import_apply(req: ImportItemsReq):
+        """De gekozen voorstellen toevoegen. Elk filter wordt hier opnieuw nagekeken (clean_filter), net als een
+        filter dat je zelf maakt; een map heet zoals in Spotweb."""
+        if len(req.items) > myfilters.MAX_FILTERS:
             raise HTTPException(400, tr("Hooguit {n} filters", n=i18n.num(myfilters.MAX_FILTERS)))
-        for f in items:
-            db.add_filter(f)
-        return {"added": len(items), **filters_changed()}
+        folders: list[dict] = []
+        items: list[dict] = []
+        for raw in req.items:
+            if not isinstance(raw, dict):
+                raise HTTPException(400, tr("Ongeldig filter"))
+            try:
+                f = myfilters.clean_filter(raw)
+                ref = None
+                if raw.get("folder"):
+                    folder = myfilters.clean_folder(raw["folder"])
+                    ref = next((i for i, x in enumerate(folders) if x["name"].casefold() == folder["name"].casefold()),
+                               None)
+                    if ref is None:
+                        folders.append(folder)
+                        ref = len(folders) - 1
+            except myfilters.FilterError as e:
+                raise filter_error(e) from None
+            items.append({**f, "folder": ref})
+        return {"added": add_with_folders(items, folders), **filters_changed()}
 
     @app.get("/api/series")
     def series_list(q: str = "", days: int = 0):
@@ -1270,29 +1399,146 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         return Response(data, media_type="application/x-nzb",
                         headers={"Content-Disposition": f'attachment; filename="{safe}.nzb"'})
 
+    # --- Newznab-API voor Sonarr, Radarr, Prowlarr enz. (sinds 9.6, zie newznab.py) ---
+    lookup = newznab.Lookup(f"Spotvervanger/{upd.version}")  # alleen de app en zijn versie, niets over jou
+    app.state.newznab_lookup = lookup  # de tests zetten hier een nep-internet in
+    nz_fail = {"n": 0, "at": 0.0}
+
+    def nz_xml(body: bytes) -> Response:
+        return Response(body, media_type="application/xml; charset=utf-8")
+
+    @app.get(newznab.PATH)
+    @app.get(newznab.PATH + "/")
+    def newznab_api(request: Request, t: str = "", apikey: str = "", q: str = "", cat: str = "", offset: int = 0,
+                    limit: int = newznab.LIMIT, maxage: int = 0, season: str = "", ep: str = "", id: str = "",
+                    imdbid: str = "", tvdbid: str = "", tvmazeid: str = "", rid: str = "", extended: int = 1):
+        s = db.settings()
+        if not s.get("newznab_enabled"):
+            return nz_xml(newznab.xml_error(910))
+        if not newznab.key_ok(apikey, str(s.get("newznab_key") or "")):
+            if time.time() - nz_fail["at"] > 60:  # niet het hele logboek vol
+                log.warning("Newznab: verzoek met een verkeerde API-key (van %s)",
+                            request.client.host if request.client else "?")
+            nz_fail["at"] = time.time()
+            return nz_xml(newznab.xml_error(100))
+        t = t.lower()
+        hide_all, hide_in_all = bool(s.get("hide_erotiek_all")), bool(s.get("hide_erotiek"))
+        if t == "caps":
+            return nz_xml(newznab.caps(bool(s.get("newznab_ids")), not hide_all, upd.brief().get("version", "")))
+        base = str(request.base_url).rstrip("/")
+        key = str(s["newznab_key"])
+        if t in ("get", "details"):
+            spot = db.get_spot(id) if id else None
+            if not spot or spot.get("hidden") or (spot.get("category") == "erotiek" and hide_all):
+                return nz_xml(newznab.xml_error(300))
+            if t == "details":
+                return nz_xml(newznab.rss([spot], base, key, 0, 1))
+            try:
+                data = svc.get_nzb(spot["messageid"])
+            except Exception as e:  # noqa: BLE001
+                log.warning("Newznab: NZB ophalen voor %s mislukt: %s", spot["messageid"], e)
+                return nz_xml(newznab.xml_error(300, "NZB not available: " + tr_msg(e)[:200]))
+            safe = "".join(c for c in spot["title"] if c.isalnum() or c in " .-_")[:150] or "spot"
+            return Response(data, media_type="application/x-nzb",
+                            headers={"Content-Disposition": f'attachment; filename="{safe}.nzb"'})
+        if t not in ("search", "tvsearch", "tv-search", "movie", "music", "audio", "book"):
+            return nz_xml(newznab.xml_error(202))
+        t = {"tv-search": "tvsearch", "audio": "music"}.get(t, t)
+        offset = max(0, min(offset, newznab.MAX_OFFSET))
+        limit = max(1, min(limit, newznab.LIMIT))
+        words = newznab.clean_query(q)
+        where: list[str] = []
+        args: list = []
+        if not words and s.get("newznab_ids") and (imdbid or tvdbid or tvmazeid or rid):
+            found = (lookup.show(tvdbid=tvdbid, tvmazeid=tvmazeid, imdbid=imdbid, rid=rid) if t == "tvsearch"
+                     else lookup.movie(imdbid) if t == "movie" else None)
+            if not found:
+                return nz_xml(newznab.rss([], base, key, offset, 0))
+            words = newznab.clean_query(found[0])
+            if t == "movie" and found[1]:  # films: hetzelfde jaar (of een jaar ernaast), als de spot een jaar heeft
+                where.append("(s.year IS NULL OR s.year BETWEEN ? AND ?)")
+                args += [found[1] - 1, found[1] + 1]
+        elif not words and (imdbid or tvdbid or tvmazeid or rid):
+            return nz_xml(newznab.rss([], base, key, offset, 0))  # alleen een ID, en opzoeken staat uit
+        cats = newznab.parse_cats(cat)
+        if cats:
+            cw = newznab.cat_where(cats, hide_all)
+            if cw is None:
+                return nz_xml(newznab.rss([], base, key, offset, 0))
+            where += cw[0]
+            args += cw[1]
+            excluded = ["erotiek"] if hide_all else []
+        elif t in newznab.DEFAULT_CATS:
+            ours = newznab.DEFAULT_CATS[t]
+            where.append(f"s.category IN ({','.join('?' * len(ours))})")
+            args += ours
+            excluded = []
+        else:
+            excluded = ["erotiek"] if hide_all or hide_in_all else []
+        if t == "tvsearch":
+            ew, ea = newznab.episode_where(season, ep)
+            where += ew
+            args += ea
+        since = int(time.time()) - maxage * 86400 if maxage > 0 else 0
+        try:
+            rows = db.query_spots(None, words, since, exclude_categories=excluded, limit=limit + 1,
+                                  extra=(where, args), offset=offset)
+        except sqlite3.OperationalError as e:
+            log.warning("Newznab: zoeken mislukt: %s", e)
+            return nz_xml(newznab.xml_error(900, "Database busy, try again"))
+        more = len(rows) > limit
+        rows = rows[:limit]
+        return nz_xml(newznab.rss(rows, base, key, offset, offset + len(rows) + (limit if more else 0),
+                                  extended=bool(extended)))
+
+    @app.get("/api/newznab")
+    def newznab_info():
+        """Voor Instellingen: aan of uit, de API-key en wat je in Sonarr of Radarr invult."""
+        s = db.settings()
+        return {"enabled": bool(s.get("newznab_enabled")), "key": str(s.get("newznab_key") or ""),
+                "ids": bool(s.get("newznab_ids")), "path": newznab.PATH.rsplit("/", 1)[0], "api_path": "/api"}
+
+    @app.post("/api/newznab/key")
+    def newznab_new_key():
+        """Een nieuwe API-key: de oude werkt dan meteen niet meer (opnieuw invullen in Sonarr en dergelijke)."""
+        db.save_settings({"newznab_key": newznab.new_key()})
+        return newznab_info()
+
     # --- bijwerken (zie update.py) ---
     def local(request: Request) -> bool:
-        """Installeren of terugzetten alleen vanaf de pc zelf, niet via telefoon of een reverse proxy."""
+        """De pc zelf (127.0.0.1), niet via telefoon of een reverse proxy. Terugzetten naar de vorige versie, Nu
+        herstarten en de snelkoppeling kunnen alleen hier."""
         client = request.client.host if request.client else ""
         return (authmod.from_this_pc(client, request.headers)
                 and _hostname(request.headers.get("host", "")) in ("127.0.0.1", "localhost", "::1"))
 
+    def may_install(request: Request) -> bool:
+        """Sinds 9.6: een nieuwe versie installeren kan ook vanaf je telefoon of een andere pc, maar alleen als je
+        met een wachtwoord bent ingelogd. Staat het netwerk open zonder wachtwoord, dan alleen op de pc zelf.
+        Er komt nog steeds alleen een ondertekende versie van GitHub op, met eerst een proefstart."""
+        return local(request) or bool(request.state.sid)
+
+    def update_view(request: Request) -> dict:
+        return upd.info(may_install(request), local(request))
+
     @app.get("/api/update")
     def update_info(request: Request):
-        return upd.info(local(request))
+        return update_view(request)
 
     @app.post("/api/update/check")
     def update_check(request: Request):
         upd.check()
-        return upd.info(local(request))
+        return update_view(request)
 
     @app.post("/api/update/install")
     def update_install(request: Request):
         try:
-            upd.install(local(request))
+            upd.install(may_install(request))
         except UpdateError as e:
             raise HTTPException(409, str(e))
-        return upd.info(local(request))
+        if not local(request):
+            log.info("Bijwerken gestart vanaf %s (ingelogd)", request.state.client or "?")
+        return update_view(request)
 
     @app.post("/api/update/notice")
     def update_notice(req: NoticeReq):
@@ -1304,11 +1550,15 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
 
     @app.post("/api/update/rollback")
     def update_rollback(request: Request):
+        """Alleen op de pc zelf: vanaf het netwerk zou je anders een oudere versie met een bekend lek terugzetten."""
+        if not local(request):
+            raise HTTPException(409, tr("Teruggaan naar de vorige versie kan alleen op de pc waar Spotvervanger "
+                                        "draait (via 127.0.0.1)"))
         try:
-            upd.rollback(local(request))
+            upd.rollback(True)
         except UpdateError as e:
             raise HTTPException(409, str(e))
-        return upd.info(local(request))
+        return update_view(request)
 
     # --- Windows-integratie: snelkoppeling op het bureaublad (zie winshortcut.py) ---
     def install_root() -> Path | None:
@@ -1430,7 +1680,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
 
     @app.post("/api/restart")
     def restart_now(request: Request):
-        """Nu herstarten, zodat netwerk of HTTPS (Beveiliging) meteen geldt. Alleen op de pc zelf, zoals bijwerken."""
+        """Nu herstarten, zodat netwerk of HTTPS (Beveiliging) meteen geldt. Alleen op de pc zelf, zoals teruggaan naar de vorige versie."""
         if not local(request):
             raise HTTPException(403, tr("Dit kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1)"))
         return restart_soon()
@@ -1451,6 +1701,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             clean["theme"] = "auto"
         if "download_client" in clean:
             clean["download_client"] = dl.client_of(clean)
+        clean.pop("newznab_key", None)  # die maakt de app zelf (/api/newznab/key)
+        if clean.get("newznab_enabled") is True and not db.settings().get("newznab_key"):
+            clean["newznab_key"] = newznab.new_key()
         for k in ("nzb_dir_films", "nzb_dir_series"):  # een submap is één naam, geen pad
             if k in clean:
                 clean[k] = clean_subdir(clean[k])

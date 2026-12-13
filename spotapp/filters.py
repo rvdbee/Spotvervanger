@@ -6,6 +6,9 @@ omgezet naar extra voorwaarden voor de lijst (spec_where). Alles gaat met parame
 nooit als tekst in een SQL-opdracht. Opgeslagen in de tabel `filters` van spots.db (zie db.py), zodat filters
 meegaan met een reservekopie en met exporteren/importeren.
 
+Sinds 9.6 kunnen filters in mappen staan (één niveau, tabel `filter_folders`); een filter zonder map staat onder
+de mappen. Mappen gaan mee met exporteren (bestandsversie 2) en met het overzetten van de database.
+
 Periode, kwaliteit, NL-ondertitels en "verberg verstuurd" staan ook in de spec: die zet de interface bij het
 openen van een filter in de zijbalk (daar kun je ze even aanpassen). De rest (categorie, subcategorieën,
 zoekwoorden, afzenders, spotters, grootte) past de server toe op de lijst.
@@ -32,6 +35,7 @@ LIST_MAX = 20            # zoveel afzenders of spotter-ID's per filter
 POSTER_MAX = 64
 SIZE_MAX_GB = 1000
 MAX_FILTERS = 200
+MAX_FOLDERS = 50
 SPOTTER_RE = re.compile(r"[A-Za-z0-9]{1,8}")
 SORTS = ("new", "old", "title", "title_desc", "genre", "genre_desc", "poster", "poster_desc", "size", "size_asc")
 
@@ -180,13 +184,10 @@ def clean_spec(raw) -> dict:
     return spec
 
 
-def clean_filter(raw: dict) -> dict:
-    """Naam, pictogram, 'nieuw tonen' en de spec van een filter, nagekeken."""
-    if not isinstance(raw, dict):
-        raise FilterError(N_("Ongeldig filter"))
+def _name_icon(raw: dict, empty_text: str) -> tuple[str, str]:
     name = raw.get("name", "")
     if not isinstance(name, str) or not name.strip():
-        raise FilterError(N_("Geef het filter een naam"))
+        raise FilterError(empty_text)
     name = " ".join(name.split())
     if len(name) > NAME_MAX:
         raise FilterError(N_("Naam: hooguit {n} tekens"), n=NAME_MAX)
@@ -195,8 +196,24 @@ def clean_filter(raw: dict) -> dict:
     icon = raw.get("icon", "") or ""
     if icon not in ICONS:
         raise FilterError(N_("Kies een pictogram uit de lijst"))
+    return name, icon
+
+
+def clean_filter(raw: dict) -> dict:
+    """Naam, pictogram, 'nieuw tonen' en de spec van een filter, nagekeken."""
+    if not isinstance(raw, dict):
+        raise FilterError(N_("Ongeldig filter"))
+    name, icon = _name_icon(raw, N_("Geef het filter een naam"))
     return {"name": name, "icon": icon, "show_new": _bool(raw.get("show_new", True)),
             "spec": clean_spec(raw.get("spec", {}))}
+
+
+def clean_folder(raw: dict) -> dict:
+    """Naam en pictogram van een map (sinds 9.6), nagekeken."""
+    if not isinstance(raw, dict):
+        raise FilterError(N_("Ongeldige map"))
+    name, icon = _name_icon(raw, N_("Geef de map een naam"))
+    return {"name": name, "icon": icon}
 
 
 def spec_where(spec: dict) -> tuple[list[str], list]:
@@ -227,20 +244,41 @@ def spec_where(spec: dict) -> tuple[list[str], list]:
     return where, args
 
 
-def export_doc(rows: list[dict], app_version: str) -> dict:
-    """Bestand met filters (Instellingen > Mijn filters > Exporteren)."""
-    return {"format": "spotvervanger-filters", "version": 1, "app_version": app_version,
-            "filters": [{"name": r["name"], "icon": r["icon"], "show_new": bool(r["show_new"]), "spec": r["spec"]}
-                        for r in rows]}
+def export_doc(rows: list[dict], app_version: str, folders: list[dict] | None = None) -> dict:
+    """Bestand met filters (Instellingen > Mijn filters > Exporteren). Versie 2 (sinds 9.6): met de mappen; een
+    filter verwijst naar zijn map met het volgnummer in "folders"."""
+    folders = folders or []
+    index = {f["id"]: i for i, f in enumerate(folders)}
+    out = []
+    for r in rows:
+        item = {"name": r["name"], "icon": r["icon"], "show_new": bool(r["show_new"]), "spec": r["spec"]}
+        if r.get("folder") in index:
+            item["folder"] = index[r["folder"]]
+        out.append(item)
+    return {"format": "spotvervanger-filters", "version": 2, "app_version": app_version,
+            "folders": [{"name": f["name"], "icon": f["icon"]} for f in folders], "filters": out}
 
 
-def import_doc(raw) -> list[dict]:
-    """Filters uit een exportbestand, nagekeken. FilterError als het bestand niet klopt."""
+def import_doc(raw) -> tuple[list[dict], list[dict]]:
+    """(mappen, filters) uit een exportbestand, nagekeken. Een filter heeft "folder": het volgnummer van zijn map
+    in de lijst mappen, of None. Een bestand van 9.4/9.5 (versie 1) heeft geen mappen. FilterError als het
+    bestand niet klopt."""
     if not isinstance(raw, dict) or raw.get("format") != "spotvervanger-filters":
         raise FilterError(N_("Dit is geen filterbestand van Spotvervanger"))
-    if not isinstance(raw.get("version"), int) or raw["version"] > 1:
+    if not isinstance(raw.get("version"), int) or isinstance(raw["version"], bool) or raw["version"] > 2:
         raise FilterError(N_("Dit filterbestand komt uit een nieuwere versie van Spotvervanger"))
     items = raw.get("filters")
     if not isinstance(items, list) or len(items) > MAX_FILTERS:
         raise FilterError(N_("Dit is geen filterbestand van Spotvervanger"))
-    return [clean_filter(f) for f in items]
+    folders_raw = raw.get("folders", []) if raw["version"] >= 2 else []
+    if not isinstance(folders_raw, list) or len(folders_raw) > MAX_FOLDERS:
+        raise FilterError(N_("Dit is geen filterbestand van Spotvervanger"))
+    folders = [clean_folder(f) for f in folders_raw]
+    out = []
+    for item in items:
+        f = clean_filter({k: v for k, v in item.items() if k != "folder"} if isinstance(item, dict) else item)
+        ref = item.get("folder")
+        if ref is not None and (isinstance(ref, bool) or not isinstance(ref, int) or not 0 <= ref < len(folders)):
+            raise FilterError(N_("Dit is geen filterbestand van Spotvervanger"))
+        out.append({**f, "folder": ref})
+    return folders, out

@@ -138,6 +138,15 @@ Doe daarna `docker compose up -d`, kies bij Instellingen → *Downloadprogramma*
 De gebruiker van de container (standaard `1000:1000`, of wat je bij `user:` zet) moet in die map kunnen schrijven;
 anders zegt *Test map* dat erbij. De rest van de container blijft alleen-lezen.
 
+## Sonarr, Radarr en Prowlarr (Newznab)
+
+Vanaf 9.6. Zet bij Instellingen → *Newznab-API* het vinkje *Newznab-API aanzetten* aan en voeg in Sonarr, Radarr of
+Prowlarr een indexer *Newznab* toe met de URL, het API-pad (`/api`) en de API-key die daar staan. Staat Sonarr in
+hetzelfde compose-bestand of Docker-netwerk, gebruik dan de servicenaam als adres: `http://spotvervanger:8765/newznab`.
+Anders het IP-adres van de machine met Spotvervanger. Die naam hoeft niet in `SPOTAPP_ALLOW_HOSTS`: de API-key is
+de toegang. Staat HTTPS aan met het certificaat van de app zelf, zet dan in Sonarr of Radarr (Settings → General)
+*Certificate Validation* op *Disabled for Local Addresses*.
+
 ## HTTPS
 
 Zonder HTTPS gaat je wachtwoord onversleuteld door je thuisnetwerk. Twee manieren:

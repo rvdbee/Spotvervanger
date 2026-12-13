@@ -135,6 +135,10 @@ def test_every_api_route_is_protected(env):
         for method in route.methods:
             if (method, route.path) in public:
                 continue
+            if route.path.startswith("/newznab/"):  # 9.6: Newznab-API, met een eigen API-key (test_newznab.py)
+                r = c.request(method, path)
+                assert r.status_code == 200 and b'<error code="910"' in r.content, (method, path)
+                continue
             r = c.request(method, path, json={}, follow_redirects=False)
             assert r.status_code in (401, 303), (method, path, r.status_code)
             if path.startswith("/api/"):

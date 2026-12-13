@@ -47,7 +47,9 @@ env:
   # app) hem. Bij een bèta blijft "Set as a pre-release" aangevinkt. "false": meteen publiceren, zoals tot 9.2,
   # en daarna start deze workflow zelf docker-publish.yml (een release die de workflow zelf publiceert, start
   # geen andere workflows). Sinds 9.4b2 "false": samenvoegen is publiceren.
-  RELEASE_AS_DRAFT: "false"
+  # 9.6b1: weer "true" (alleen een concept, zoals de 9.3-testversies). Pas terug naar "false" in de pull request
+  # van de eerste 9.6-versie die wél publiek moet; dat staat dan in de beschrijving van die pull request.
+  RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}

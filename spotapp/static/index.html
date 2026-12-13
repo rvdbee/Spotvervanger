@@ -216,9 +216,10 @@
         <p class="hint" id="hidden-info"></p>
       </fieldset>
       <fieldset><legend>Mijn filters</legend>
-        <p class="hint">Je eigen filters staan links onder de categorieën. Maak er een met + of met "Bewaar als filter…". Hier kun je ze bewaren in een bestand, of filters uit een bestand toevoegen (bijvoorbeeld van een andere pc).</p>
+        <p class="hint">Je eigen filters staan links onder de categorieën. Maak er een met + of met "Bewaar als filter…", en zet ze desgewenst in mappen (📁). Hier kun je ze bewaren in een bestand, of filters uit een bestand toevoegen (bijvoorbeeld van een andere pc).</p>
+        <p class="hint">Filters overnemen uit Spotweb of Spotnet kan ook: kies bij Filters importeren het XML-bestand. Spotweb: Download your filters (bij je filters). Spotnet: het bestand filters.xml, meestal in C:\ProgramData\Spotnet. Je ziet eerst per filter wat er overkomt.</p>
         <div class="update-actions"><a class="btn small" id="filters-export" href="/api/filters/export" download>Filters exporteren</a>
-          <label class="btn small file-btn">Filters importeren… <input type="file" id="filters-import" accept=".json,application/json" hidden></label>
+          <label class="btn small file-btn">Filters importeren… <input type="file" id="filters-import" accept=".json,.xml,application/json,text/xml,application/xml" hidden></label>
           <span id="filters-res" class="muted"></span></div>
       </fieldset>
       <fieldset><legend>Erotiek</legend>
@@ -272,6 +273,19 @@
           <button type="button" class="btn small" data-xfer="id-import">Spotteridentiteit importeren…</button></div>
         <p id="xfer-state" class="hint"></p>
       </fieldset>
+      <fieldset id="nz-box"><legend>Newznab-API (Sonarr, Radarr, Prowlarr)</legend>
+        <p class="hint">Hiermee kunnen programma's als Sonarr, Radarr, Lidarr, Prowlarr en NZBHydra2 in je spots zoeken en de NZB ophalen, net als bij een gewone Newznab-indexer. Ingetrokken spots en afzenders die je blokkeert, komen niet in de resultaten.</p>
+        <label class="chk"><input name="newznab_enabled" type="checkbox" id="nz-on"> Newznab-API aanzetten</label>
+        <div id="nz-info" class="hidden">
+          <p class="hint">Vul bij een nieuwe Newznab-indexer in Sonarr, Radarr of Prowlarr het volgende in (en sla daarna hier op):</p>
+          <div class="nz-grid"><span>URL</span><code id="nz-url"></code><span>API-pad</span><code id="nz-path"></code><span>API-key</span><code id="nz-key"></code></div>
+          <div class="update-actions"><button type="button" class="btn small" id="nz-copy">API-key kopiëren</button>
+            <button type="button" class="btn small" id="nz-new">Nieuwe API-key maken</button></div>
+          <p class="hint">Draait Sonarr op een andere computer, gebruik dan het IP-adres van deze pc in plaats van 127.0.0.1 en zet bij Beveiliging "Ook bereikbaar vanaf telefoon en laptop" aan. In Docker kan het ook met de naam van de container. Staat HTTPS aan, zet dan in Sonarr of Radarr (Settings &gt; General) Certificate Validation op "Disabled for Local Addresses".</p>
+        </div>
+        <label class="chk"><input name="newznab_ids" type="checkbox"> Ook zoeken op ID (IMDb, TVDB, TVMaze)</label>
+        <p class="hint">Standaard uit. Sonarr en Radarr zoeken dan op ID, en Spotvervanger zoekt de titel daarbij op bij TVMaze (series) of IMDb (films). Alleen het ID gaat naar buiten. Staat dit uit, dan zoeken Sonarr en Radarr gewoon op titel.</p>
+      </fieldset>
       <fieldset><legend>Updates</legend>
         <label class="chk"><input name="update_check" type="checkbox"> Automatisch controleren op nieuwe versies (bij het opstarten en elke dag)</label>
         <label class="chk"><input name="update_beta" type="checkbox"> Ook bètaversies aanbieden (nieuwe functies eerder proberen)</label>
@@ -303,6 +317,7 @@
         <label>Naam <input name="name" maxlength="40" required></label>
         <div class="fd-lbl">Pictogram (optioneel)</div>
         <div id="fd-icons" class="icon-pick"></div>
+        <label id="fd-folder-box">Map <select name="folder"></select></label>
         <label>Categorie <select name="category"></select></label>
         <div id="fd-sub"></div>
         <label>Zoekwoorden (alle woorden moeten erin staan; met een - ervoor juist niet) <input name="q" maxlength="200" placeholder="bijv. 2160p -cam"></label>
@@ -331,6 +346,46 @@
         <button type="submit" class="btn primary" id="fd-save">Opslaan</button>
       </div>
     </form>
+  </div>
+</div>
+
+<div id="folder-dlg" class="modal hidden">
+  <div class="modal-card">
+    <button class="close" data-close="folder-dlg">×</button>
+    <h2 id="fo-title">Nieuwe map</h2>
+    <form id="fo-form" novalidate autocomplete="off">
+      <label>Naam <input name="name" maxlength="40" required></label>
+      <div class="fd-lbl">Pictogram (optioneel)</div>
+      <div id="fo-icons" class="icon-pick"></div>
+      <p class="hint">Een filter zet je in een map via Filter bewerken.</p>
+      <div id="fo-del-box" class="hidden">
+        <p class="hint" id="fo-del-hint"></p>
+        <label class="chk"><input type="radio" name="del" value="keep" checked> Filters bewaren (ze komen zonder map te staan)</label>
+        <label class="chk"><input type="radio" name="del" value="delete"> Filters ook verwijderen</label>
+      </div>
+      <p id="fo-err" class="err-text hidden"></p>
+      <div class="fd-actions">
+        <button type="button" class="btn danger hidden" id="fo-delete">Verwijderen</button>
+        <span class="fd-move hidden" id="fo-move"><button type="button" class="btn small" id="fo-up" title="Hoger in de lijst">↑</button><button type="button" class="btn small" id="fo-down" title="Lager in de lijst">↓</button></span>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close="folder-dlg">Annuleren</button>
+        <button type="submit" class="btn primary" id="fo-save">Opslaan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="import-dlg" class="modal hidden">
+  <div class="modal-card">
+    <button class="close" data-close="import-dlg">×</button>
+    <h2 id="im-title">Filters overnemen</h2>
+    <p class="hint" id="im-hint"></p>
+    <div class="update-actions"><button type="button" class="btn small" id="im-all">Alles aanvinken</button><button type="button" class="btn small" id="im-none">Niets aanvinken</button></div>
+    <div id="im-list" class="im-list"></div>
+    <p id="im-err" class="err-text hidden"></p>
+    <div class="fd-actions"><span class="spacer"></span>
+      <button type="button" class="btn" data-close="import-dlg">Annuleren</button>
+      <button type="button" class="btn primary" id="im-add">Toevoegen</button></div>
   </div>
 </div>
 

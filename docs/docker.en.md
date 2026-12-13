@@ -137,6 +137,15 @@ under *Folder for the NZB files* (the path inside the container, to the right of
 The container's user (`1000:1000` by default, or whatever you set with `user:`) must be able to write to that folder;
 if it cannot, *Test folder* says so. The rest of the container stays read-only.
 
+## Sonarr, Radarr and Prowlarr (Newznab)
+
+From 9.6. Tick *Turn on the Newznab API* under Settings → *Newznab API* and add a *Newznab* indexer in Sonarr, Radarr
+or Prowlarr with the URL, the API path (`/api`) and the API key shown there. If Sonarr is in the same compose file or
+Docker network, use the service name as the address: `http://spotvervanger:8765/newznab`. Otherwise use the IP
+address of the machine running Spotvervanger. That name does not need to be in `SPOTAPP_ALLOW_HOSTS`: the API key is
+the access. If HTTPS is on with the app's own certificate, set *Certificate Validation* in Sonarr or Radarr
+(Settings → General) to *Disabled for Local Addresses*.
+
 ## HTTPS
 
 Without HTTPS your password travels unencrypted through your home network. Two ways:

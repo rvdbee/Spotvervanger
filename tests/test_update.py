@@ -490,3 +490,34 @@ def test_notice_api(tmp_path):
     r = c.post("/api/update/notice", json={"kind": "security"})
     assert r.status_code == 200 and r.json()["notice"] is None
     assert app.state.db.runtime_get("notice_snooze")["target"] == "9.2"
+
+
+def test_update_from_phone_only_when_logged_in(tmp_path, monkeypatch):
+    """Sinds 9.6: bijwerken kan ook vanaf je telefoon of een andere pc, maar alleen na inloggen met een wachtwoord.
+    Teruggaan naar de vorige versie blijft alleen op de pc zelf (anders zou je vanaf het netwerk een oudere versie
+    met een bekend lek kunnen terugzetten)."""
+    lay = _install(tmp_path)
+    app = create_app(db_path=str(tmp_path / "a.db"), data_dir=str(tmp_path), start_scheduler=False, layout=lay)
+    upd = app.state.updater
+    upd.version = "9.5"
+    upd.latest = {"version": "9.6b1", "beta": True, "url": "https://github.com/x", "published": "", "size": 5,
+                  "download": "", "sha256": ""}
+    started = []
+    monkeypatch.setattr(upd, "_install", lambda cand: started.append(cand["version"]))
+    monkeypatch.setattr(upd, "previous", lambda: "9.4")
+    pc = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))
+    phone = TestClient(app, base_url="http://192.168.1.10:8765", client=("192.168.1.20", 50000))
+    # Netwerk open zonder wachtwoord: alleen op de pc zelf
+    pc.post("/api/auth/settings", json={"ask_network": False, "confirm": True})
+    assert phone.get("/api/status").status_code == 200  # de webinterface is open...
+    info = phone.get("/api/update").json()
+    assert not info["can_install"] and "ingelogd" in info["reason"] and info["previous"] == ""  # ...bijwerken niet
+    assert phone.post("/api/update/install").status_code == 409 and started == []
+    # Met een wachtwoord en ingelogd: installeren wel, terugzetten niet
+    pc.post("/api/auth/settings", json={"password": "lange zin met woorden", "ask_network": True})
+    assert phone.post("/api/login", json={"password": "lange zin met woorden"}).status_code == 200
+    info = phone.get("/api/update").json()
+    assert info["can_install"] and info["previous"] == ""
+    assert phone.post("/api/update/rollback").status_code == 409
+    assert phone.post("/api/update/install").status_code == 200 and started == ["9.6b1"]
+    assert pc.get("/api/update").json()["previous"] == "9.4"  # op de pc zelf staat terugzetten er wel

@@ -480,7 +480,7 @@ def test_spotter_identity_and_blocked_spotters_move_along(tmp_path, source):
         c.execute("UPDATE spot_keys SET spotter = 'nep', fingerprint = 'nep' WHERE fingerprint = ?", (keys[1][0],))
         c.execute("UPDATE spot_keys SET modulus = '!!' WHERE fingerprint = ?", (keys[2][0],))
     data = rezip(export_zip(a), db=mess)
-    assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("manifest.json"))["version"] == transfer.DB_FORMAT_VERSION == 3
+    assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("manifest.json"))["version"] == transfer.DB_FORMAT_VERSION == 4
     b = make_app(tmp_path / "b")
     st = upload(b, data)
     assert st["job"]["state"] == "done", st["job"]
@@ -549,6 +549,39 @@ def test_filters_move_along(tmp_path, source):
         c.execute("DROP TABLE filters")
     data = rezip(export_zip(a), db=old, manifest=lambda m: m.update(version=2, app_version="9.3b5"))
     assert move(data, tmp_path / "c", "Van C") == [("Van C", "", True, 0)]
+
+
+def test_filter_folders_move_along(tmp_path, source):
+    """Sinds 9.6 gaan de mappen van Mijn filters mee. Een export van 9.3b6 t/m 9.5 (formaat 3, filters zonder map)
+    blijft te importeren: de filters komen dan zonder map."""
+    a, _ = source
+    ca = TestClient(a)
+    fid = ca.post("/api/folders", json={"name": "Series", "icon": "📺"}).json()["id"]
+    ca.post("/api/filters", json={"name": "NL", "folder": fid, "spec": {"category": "series"}})
+    ca.post("/api/filters", json={"name": "Los"})
+
+    def move(data, folder):
+        b = make_app(folder)
+        assert upload(b, data)["job"]["state"] == "done"
+        TestClient(b).post("/api/transfer/import", json={})
+        assert wait(b)["job"]["state"] == "done"
+        db = restart(b, folder).state.db
+        folders = {d["id"]: (d["name"], d["icon"]) for d in db.list_folders()}
+        return [(f["name"], folders.get(f["folder"])) for f in db.list_filters()]
+    data = export_zip(a)
+    assert json.loads(zipfile.ZipFile(io.BytesIO(data)).read("manifest.json"))["counts"]["filter_folders"] == 1
+    assert move(data, tmp_path / "b") == [("NL", ("Series", "📺")), ("Los", None)]
+
+    def old(c):
+        cols = ", ".join(c for c, _ in transfer.V3_FILTER_COLUMNS)
+        c.execute(f"CREATE TABLE f3 AS SELECT {cols} FROM filters")
+        c.execute("DROP TABLE filters")
+        c.execute("DROP TABLE filter_folders")
+        c.execute(transfer.create_sql("filters", columns=transfer.V3_FILTER_COLUMNS))
+        c.execute(f"INSERT INTO filters SELECT {cols} FROM f3")
+        c.execute("DROP TABLE f3")
+    data = rezip(export_zip(a), db=old, manifest=lambda m: m.update(version=3, app_version="9.5"))
+    assert move(data, tmp_path / "c") == [("NL", None), ("Los", None)]
 
 
 def test_cancel_and_failed_switch_keep_the_old_database(tmp_path, source):
