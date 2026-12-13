@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="csrf-token" content="">
 <title>Spotvervanger</title>
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=21">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%232f6fdb'/><path d='M10 17l4 4 8-9' stroke='white' stroke-width='3' fill='none'/></svg>">
 </head>
 <body class="i18n-wait">
@@ -17,7 +17,7 @@
     <label id="q-desc-box" class="q-desc hidden" title="Ook in de omschrijvingen uit de zoekdatabase zoeken (Instellingen). Hele woorden; seizoen* vindt ook seizoenen."><input type="checkbox" id="q-desc"> Ook zoeken in omschrijvingen</label>
   </div>
   <div class="top-right">
-    <div id="queue" class="queue" title="SABnzbd-wachtrij"></div>
+    <div id="queue" class="queue"></div>
     <button id="btn-sync" class="btn">Vernieuwen</button>
     <button id="btn-settings" class="btn ghost" title="Instellingen"><span class="ico-gear" aria-hidden="true"></span><span class="lbl">Instellingen</span></button>
     <button id="btn-version" class="ver" title="Versie en updates"></button>
@@ -85,10 +85,10 @@
     </section>
 
     <section id="view-history" class="hidden">
-      <div class="list-head"><h2>Verstuurd naar SABnzbd</h2>
+      <div class="list-head"><h2 id="hist-title"></h2>
         <span class="head-tools"><select id="hist-cat" title="Welke geschiedenis wissen"></select>
         <button type="button" id="hist-clear" class="btn small">Geschiedenis wissen</button></span></div>
-      <p class="hint">Wissen haalt deze geschiedenis uit Spotvervanger, samen met de bewaarde NZB-bestanden. Daarna weet de app niet meer wat je verstuurde: geen vinkje meer, en iets kan opnieuw worden verstuurd. De geschiedenis in SABnzbd zelf wis je in SABnzbd.</p>
+      <p class="hint">Wissen haalt deze geschiedenis uit Spotvervanger, samen met de bewaarde NZB-bestanden. Daarna weet de app niet meer wat je verstuurde: geen vinkje meer, en iets kan opnieuw worden verstuurd. <span id="hist-hint-app"></span></p>
       <table class="spots"><tbody id="history"></tbody></table>
     </section>
 
@@ -103,7 +103,7 @@
 
 <div id="bulkbar" class="bulkbar hidden">
   <span id="bulk-count"></span>
-  <button id="bulk-send" class="btn primary">Verstuur naar SABnzbd</button>
+  <button id="bulk-send" class="btn primary"></button>
   <button id="bulk-clear" class="btn ghost">Selectie wissen</button>
 </div>
 
@@ -130,14 +130,36 @@
         <label>Wachtwoord <input name="nntp_pass" type="password" autocomplete="new-password"></label>
         <button type="button" class="btn small" id="test-nntp">Test verbinding</button> <span id="test-nntp-res" class="muted"></span>
       </fieldset>
-      <fieldset><legend>SABnzbd</legend>
-        <label>Adres <input name="sab_url" placeholder="http://localhost:8080"></label>
-        <label>API-key <input name="sab_apikey" type="password" autocomplete="off"></label>
-        <p class="hint">Te vinden in SABnzbd onder Config → General → API Key.</p>
-        <div class="row2"><label>Categorie films <input name="sab_cat_films"></label>
-        <label>Categorie series <input name="sab_cat_series"></label></div>
-        <label>Categorie overig <input name="sab_cat_other" placeholder="(leeg = standaard)"></label>
-        <button type="button" class="btn small" id="test-sab">Test SABnzbd</button> <span id="test-sab-res" class="muted"></span>
+      <fieldset id="dl-box"><legend>Downloadprogramma</legend>
+        <label>Spots versturen naar <select name="download_client"><option value="sabnzbd">SABnzbd</option>
+          <option value="nzbget">NZBGet</option><option value="folder">NZB opslaan in een map</option></select></label>
+        <div data-dl="sabnzbd">
+          <label>Adres <input name="sab_url" placeholder="http://localhost:8080"></label>
+          <label>API-key <input name="sab_apikey" type="password" autocomplete="off"></label>
+          <p class="hint">Te vinden in SABnzbd onder Config → General → API Key.</p>
+          <div class="row2"><label>Categorie films <input name="sab_cat_films"></label>
+          <label>Categorie series <input name="sab_cat_series"></label></div>
+          <label>Categorie overig <input name="sab_cat_other" placeholder="(leeg = standaard)"></label>
+          <button type="button" class="btn small" id="test-sab">Test SABnzbd</button> <span id="test-sab-res" class="muted"></span>
+        </div>
+        <div data-dl="nzbget" class="hidden">
+          <label>Adres <input name="nzbget_url" placeholder="http://localhost:6789"></label>
+          <div class="row2"><label>Gebruikersnaam <input name="nzbget_user" autocomplete="off"></label>
+          <label>Wachtwoord <input name="nzbget_pass" type="password" autocomplete="new-password"></label></div>
+          <p class="hint">Dezelfde als waarmee je NZBGet opent. Te vinden in NZBGet onder Settings → SECURITY: ControlUsername en ControlPassword.</p>
+          <div class="row2"><label>Categorie films <input name="nzbget_cat_films"></label>
+          <label>Categorie series <input name="nzbget_cat_series"></label></div>
+          <label>Categorie overig <input name="nzbget_cat_other" placeholder="(leeg = standaard)"></label>
+          <button type="button" class="btn small" id="test-nzbget">Test NZBGet</button> <span id="test-nzbget-res" class="muted"></span>
+        </div>
+        <div data-dl="folder" class="hidden">
+          <label>Map voor de NZB-bestanden <input name="nzb_dir" autocomplete="off"></label>
+          <p class="hint">Spotvervanger zet elke NZB als bestand in deze map. Stel in je downloadprogramma dezelfde map in als de map die het in de gaten houdt (watch folder). Zo werkt het met bijvoorbeeld NewsLeecher, Newsbin Pro, GrabIt of Download Station op een Synology-NAS.</p>
+          <p class="hint hidden" id="dl-docker">In Docker moet de map als volume aan de container gekoppeld zijn (zie docs/docker.md), bijvoorbeeld op /nzb.</p>
+          <div class="row2"><label>Submap voor films <input name="nzb_dir_films" placeholder="(leeg = geen submap)"></label>
+          <label>Submap voor series <input name="nzb_dir_series" placeholder="(leeg = geen submap)"></label></div>
+          <button type="button" class="btn small" id="test-folder">Test map</button> <span id="test-folder-res" class="muted"></span>
+        </div>
       </fieldset>
       <fieldset><legend>Voorkeuren (bepaalt welke versie gekozen wordt)</legend>
         <div class="row2"><label>Gewenste resolutie
@@ -154,19 +176,21 @@
         <label>Automatisch vernieuwen (min, 0 = alleen bij opstarten) <input name="sync_interval_min" type="number" min="0"></label></div>
         <label>Thema <select name="theme"><option value="auto">Automatisch (zoals Windows of je telefoon)</option>
           <option value="light">Altijd licht</option><option value="dark">Altijd donker</option></select></label>
+        <label class="chk"><input name="new_reset_on_refresh" type="checkbox"> Nieuw-markeringen wissen bij Vernieuwen</label>
+        <p class="hint">Standaard blijft een nieuwe spot dikgedrukt tot je Spotvervanger opnieuw start. Met dit vinkje begint nieuw opnieuw bij elke klik op Vernieuwen: alleen wat dan binnenkomt, is dikgedrukt en telt mee in de +tellers.</p>
         <label>Afbeeldingen bij spots <select name="images"><option value="all">Alle afbeeldingen</option>
           <option value="usenet">Alleen afbeeldingen van Usenet</option><option value="none">Geen afbeeldingen</option></select></label>
         <p class="hint">Een plaatje op een andere website haalt je browser daar rechtstreeks op: die website ziet dan je IP-adres en welke spot je opent. Plaatjes van Usenet komen via je eigen provider.</p>
       </fieldset>
       <fieldset id="desc-box"><legend>Zoeken in omschrijvingen</legend>
         <label class="chk"><input name="desc_search" type="checkbox"> Zoeken in omschrijvingen inschakelen</label>
-        <p class="hint">Spotvervanger haalt dan op de achtergrond de omschrijvingen van spots op en zet ze in een aparte zoekdatabase. Daarna staat in de zoekbalk het vinkje Ook zoeken in omschrijvingen. Het gewone ophalen van spots en je downloads in SABnzbd gaan altijd voor.</p>
+        <p class="hint">Spotvervanger haalt dan op de achtergrond de omschrijvingen van spots op en zet ze in een aparte zoekdatabase. Daarna staat in de zoekbalk het vinkje Ook zoeken in omschrijvingen. Het gewone ophalen van spots en je downloads in SABnzbd of NZBGet gaan altijd voor.</p>
         <p class="hint hidden" id="desc-unavailable">Dit kan niet met deze versie van SQLite (nodig: 3.43 of nieuwer). In de Windows-zip zit een goede versie.</p>
         <div class="row2"><label>Hoe ver terug <select name="desc_days"><option value="30">30 dagen</option><option value="90">90 dagen</option>
           <option value="365">1 jaar</option><option value="1095">3 jaar</option><option value="1825">5 jaar</option>
           <option value="3650">10 jaar</option><option value="0">Alles</option></select></label>
         <label>Verbindingen met je Usenet-server <input name="desc_connections" type="number" min="1" max="8"></label></div>
-        <p class="hint">Elke verbinding telt mee voor het maximum van je provider, samen met SABnzbd. Een kortere periode haalt de oudere omschrijvingen uit de zoekdatabase.</p>
+        <p class="hint">Elke verbinding telt mee voor het maximum van je provider, samen met je downloadprogramma. Een kortere periode haalt de oudere omschrijvingen uit de zoekdatabase.</p>
         <div id="desc-panel" class="desc-panel hidden">
           <div class="desc-bar"><span id="desc-fill"></span></div>
           <p id="desc-state" class="desc-state"></p>
@@ -359,6 +383,6 @@
 </div>
 
 <div id="toasts" class="toasts"></div>
-<script src="/static/app.js?v=20"></script>
+<script src="/static/app.js?v=21"></script>
 </body>
 </html>

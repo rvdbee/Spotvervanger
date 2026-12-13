@@ -17,6 +17,9 @@ services:
       # (mkdir data), anders maakt Docker hem als root en kan de app er niet in schrijven. Op een lokale schijf van
       # je NAS, niet op een netwerkshare (SMB/NFS): SQLite heeft betrouwbare bestandsvergrendeling nodig.
       - ./data:/data
+      # Alleen als je bij Instellingen > Downloadprogramma 'NZB opslaan in een map' kiest (vanaf 9.5): de map die je
+      # downloadprogramma in de gaten houdt. Vul in de app dan /nzb in als map.
+      # - /pad/naar/je/nzb-map:/nzb
     environment:
       TZ: Europe/Amsterdam
       # Namen waarmee je de app opent, behalve IP-adressen (die werken altijd), bijvoorbeeld nas.local

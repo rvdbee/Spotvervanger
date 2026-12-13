@@ -57,6 +57,32 @@ try { state.desc = localStorage.getItem(DESC_KEY) === "1"; } catch { /* leeg */ 
 const descOn = () => !!(state.desc && state.status?.desc_search);
 const isNew = (s) => (s.artnum || 0) > state.newAfter;
 
+// ---------- Downloadprogramma ----------
+// Waar spots naartoe gaan, kies je bij Instellingen: SABnzbd (standaard), NZBGet of een map (sinds 9.5). De
+// knoppen en meldingen volgen die keuze; de server zegt welke het is (status.download).
+const dlClient = () => state.status?.download || "sabnzbd";
+const dlFolder = () => dlClient() === "folder";
+const dlApp = () => (dlClient() === "nzbget" ? "NZBGet" : "SABnzbd");
+const dlShort = () => (dlFolder() ? t("Opslaan") : dlClient() === "nzbget" ? "NZBGet" : "SAB");
+const dlTo = () => (dlFolder() ? t("Opslaan in map") : t("Naar {app}", { app: dlApp() }));
+let dlShown = null;
+// De vaste teksten buiten de lijst: de knop bij een selectie, de kop boven Verstuurd en de wachtrij bovenin
+function applyDownload() {
+  if (dlShown === dlClient()) return false;
+  const first = dlShown === null;
+  dlShown = dlClient();
+  const folder = dlFolder(), app = dlApp();
+  $("#bulk-send").textContent = folder ? t("Opslaan in map") : t("Verstuur naar {app}", { app });
+  $("#hist-title").textContent = folder ? t("Opgeslagen in de map") : t("Verstuurd naar {app}", { app });
+  $("#hist-hint-app").textContent = folder ? t("De NZB-bestanden in je map blijven staan.")
+    : t("De geschiedenis in {app} zelf wis je in {app}.", { app });
+  for (const box of [$("#queue"), $("#queue-m")]) {
+    box.classList.toggle("hidden", folder);
+    if (!first) { box.textContent = ""; box.title = ""; box.classList.toggle("down", false); }
+  }
+  return !first;  // de keuze is veranderd terwijl de pagina openstond: knoppen in de lijst opnieuw tekenen
+}
+
 // Elke wijziging (POST e.d.) gaat met het CSRF-token van deze pagina; een andere website kan dat niet lezen.
 // De server zet het in de pagina (meta-tag). Na inloggen, uitloggen of een herstart kan het wijzigen: dan
 // haalt api() het opnieuw op en probeert het nog één keer.
@@ -288,7 +314,7 @@ function rowHtml(s, idx, g, isVariant = false) {
     <td class="c-poster" title="${esc(s.poster)}">${s.poster ? `<button class="block-btn" data-block="${esc(s.poster)}" title="${esc(t("Afzender blokkeren: al zijn spots verbergen"))}">🚫</button>` : ""}${esc(s.poster)}</td>
     <td class="c-size">${fmtSize(s.size)}</td>
     <td class="c-age">${fmtAge(s.stamp)}</td>
-    <td class="c-act">${showLink}<button class="btn send ${s.downloaded ? "" : "primary"}" data-send="${esc(s.messageid)}" title="${esc(t("Naar SABnzbd"))}">⬇ SAB</button></td>
+    <td class="c-act">${showLink}<button class="btn send ${s.downloaded ? "" : "primary"}" data-send="${esc(s.messageid)}" title="${esc(dlTo())}">⬇ ${esc(dlShort())}</button></td>
   </tr>`;
 }
 
@@ -381,7 +407,9 @@ $("#bulk-send").onclick = () => sendSpots([...state.selected]);
 // ---------- Versturen ----------
 async function sendSpots(mids) {
   if (!mids.length) return;
-  const note = toast(esc(mids.length === 1 ? t("Versturen naar SABnzbd…") : t("{n} spots versturen naar SABnzbd…", { n: mids.length })), "", 0);
+  const one = mids.length === 1, app = dlApp(), n = mids.length;
+  const note = toast(esc(dlFolder() ? (one ? t("NZB opslaan…") : t("{n} NZB's opslaan…", { n }))
+    : one ? t("Versturen naar {app}…", { app }) : t("{n} spots versturen naar {app}…", { n, app })), "", 0);
   try {
     const res = await api("/api/send", { method: "POST", body: { messageids: mids } });
     note.remove();
@@ -396,7 +424,11 @@ async function sendSpots(mids) {
 
 function afterSend(res) {
   if (res.message) toast(esc(res.message));
-  if (res.sent) toast(esc(t(res.sent === 1 ? "✓ {n} spot naar SABnzbd gestuurd" : "✓ {n} spots naar SABnzbd gestuurd", { n: res.sent })), "ok");
+  if (res.sent) {
+    const one = res.sent === 1, p = { n: res.sent, app: dlApp() };
+    toast(esc(dlFolder() ? (one ? t("✓ {n} NZB opgeslagen in de map", p) : t("✓ {n} NZB's opgeslagen in de map", p))
+      : one ? t("✓ {n} spot naar {app} gestuurd", p) : t("✓ {n} spots naar {app} gestuurd", p)), "ok");
+  }
   const fails = res.results.filter((r) => !r.ok);
   if (fails.length) toast(`${esc(t("✗ {n} mislukt:", { n: fails.length }))}<br>${fails.slice(0, 5).map((f) => esc((f.title || f.messageid) + ": " + f.error)).join("<br>")}`, "err", 10000);
   if (res.suggestion) suggest(res.suggestion);
@@ -483,7 +515,7 @@ function detailHead(s, image, external = "") {
       <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div>${spotterRow(s)}<div>${esc(t("Genre"))}</div><div>${esc(tGenre(s.genre)) || "-"}</div>
       <div>${esc(t("Grootte"))}</div><div>${fmtSize(s.size) || "-"}</div><div>${esc(t("Geplaatst"))}</div><div>${fmtFull(s.stamp)}</div>
       ${s.tag ? `<div>${esc(t("Tag"))}</div><div>${esc(s.tag)}</div>` : ""}</div>
-      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ ${esc(t("Naar SABnzbd"))}</button>
+      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ ${esc(dlTo())}</button>
       <a class="btn ghost" href="/api/nzb/${encodeURIComponent(s.messageid)}">${esc(t("NZB downloaden"))}</a>
       ${s.kind === "serie" ? `<button class="btn ghost" data-show-d="${esc(s.messageid)}">${esc(t("Hele serie"))}</button>` : ""}</p>
       ${note}
@@ -659,6 +691,10 @@ async function openDetail(mid, { toComments = false } = {}) {
   else { state.detail.cmts = c; $("#d-cmts").innerHTML = commentsHtml(c); }
   if (toComments) $("#d-cmts").scrollIntoView({ behavior: "smooth", block: "start" });
 }
+// Telefoon (sinds 9.5): zolang het spotvenster open is, staat de lijst erachter stil (style.css, drawer-open).
+// Het venster gaat op meer plekken open en dicht; daarom hier op één plek bijgehouden.
+new MutationObserver(() => document.body.classList.toggle("drawer-open", !$("#drawer").classList.contains("hidden")))
+  .observe($("#drawer"), { attributes: true, attributeFilter: ["class"] });
 $("#drawer").addEventListener("click", (e) => {
   if (e.target.matches("[data-fetch-cmts]")) return fetchComments();
   const act = e.target.closest("[data-reply], [data-quote]");
@@ -821,7 +857,7 @@ function renderShow() {
   box.innerHTML = `<h2>${esc(s.name)}</h2>
     <div class="muted">${esc(t(s.seasons.length === 1 ? "{n} seizoen gevonden" : "{n} seizoenen gevonden", { n: s.seasons.length }))} · ${esc(t("laatste spot {when}", { when: fmtAge(s.latest) }))}</div>
     <div class="show-actions">
-      ${s.seasons.length + s.multi_packs.length > 0 ? `<button class="btn primary" data-all>⬇ ${esc(t("Alles naar SABnzbd"))}${seasonsLabel ? " (" + esc(seasonsLabel) + ")" : ""} · ${esc(t(s.all_plan.length === 1 ? "{n} NZB" : "{n} NZB's", { n: s.all_plan.length }))}</button>` : ""}
+      ${s.seasons.length + s.multi_packs.length > 0 ? `<button class="btn primary" data-all>⬇ ${esc(dlFolder() ? t("Alles opslaan") : t("Alles naar {app}", { app: dlApp() }))}${seasonsLabel ? " (" + esc(seasonsLabel) + ")" : ""} · ${esc(t(s.all_plan.length === 1 ? "{n} NZB" : "{n} NZB's", { n: s.all_plan.length }))}</button>` : ""}
       <span class="muted">${esc(t("Kiest per aflevering de versie die het best bij je voorkeuren past, of een seizoenpakket als dat er is."))}</span>
     </div>
     ${multi}
@@ -844,7 +880,7 @@ function seasonHtml(se) {
     <div class="season-head"><h3>${esc(se.label)}</h3>${se.downloaded ? `<span class="badge done">${esc(t("✓ verstuurd"))}</span>` : ""}
       <span class="plan">${plan}</span>
       <button class="btn small" data-toggle-season="${se.season}">${esc(t("Details"))}</button>
-      <button class="btn small primary" data-season-send="${se.season}">⬇ ${esc(t("Seizoen naar SAB"))}</button></div>
+      <button class="btn small primary" data-season-send="${se.season}">⬇ ${esc(dlFolder() ? t("Seizoen opslaan") : t("Seizoen naar {app}", { app: dlShort() }))}</button></div>
     <div class="eps">${chips.join("")}</div>
     <div class="season-table hidden"></div>
   </div>`;
@@ -860,7 +896,7 @@ function epRow(s, label, variant = false) {
   return `<tr class="${variant ? "variant" : ""} ${s.downloaded ? "done" : ""} ${isNew(s) ? "new" : ""}"><td class="c-ep"><b>${esc(label)}</b></td>
     <td class="t-title" title="${esc(s.title)}">${badges(s, { withEp: false })} <span class="t-raw">${esc(s.title)}</span></td>
     <td class="c-size">${fmtSize(s.size)}</td><td class="c-age">${fmtAge(s.stamp)}</td>
-    <td class="c-act"><button class="btn send ${s.downloaded ? "" : "primary"}" data-send-one="${esc(s.messageid)}">⬇ SAB</button></td></tr>`;
+    <td class="c-act"><button class="btn send ${s.downloaded ? "" : "primary"}" data-send-one="${esc(s.messageid)}">⬇ ${esc(dlShort())}</button></td></tr>`;
 }
 
 $("#show-detail").addEventListener("click", (e) => {
@@ -1509,6 +1545,11 @@ async function loadStatus(pending, background = false) {
   const st = await (pending || api("/api/status", { background }));
   state.status = st;
   state.filters = st.filters || [];
+  if (applyDownload()) {  // ander downloadprogramma gekozen (ook in een ander tabblad): knoppen opnieuw
+    if (state.view === "list") renderRows();
+    else if (state.view === "series" && state.show) renderShow();
+    loadQueue();
+  }
   if (state.filter && !curFilter()) {  // het open filter is net verwijderd (bijv. in een ander tabblad)
     leaveFilter();
     if (state.view === "list") loadList().catch(() => {});
@@ -1572,18 +1613,23 @@ $("#btn-sync").onclick = async () => {
     await api("/api/sync", { method: "POST" });
     if (filling) fetchAsk = { forwards: sy.forwards || 0, added: sy.added || 0 };
     wasRunning = true;
+    // Met 'Nieuw-markeringen wissen bij Vernieuwen' (Instellingen) is nu niets meer nieuw: loadStatus ziet de
+    // nieuwe grens (new_after) en tekent de lijst en de tellers opnieuw.
     loadStatus();
   } catch (err) { toastError(err); }
 };
 
 async function loadQueue(background = true) {
+  if (dlFolder()) return;  // een map heeft geen wachtrij
   try {
     const q = await api("/api/queue", { background });
+    if (q.none || (q.client || "sabnzbd") !== dlClient()) return;  // intussen een ander programma gekozen
+    const name = dlShort(), n = q.count ?? q.slots?.length ?? 0;
     for (const box of [$("#queue"), $("#queue-m")]) {  // bovenaan, en op een telefoon in het menu
       box.innerHTML = q.ok
-        ? (q.slots.length ? `SAB: ${t("{n} in wachtrij", { n: `<b>${q.slots.length}</b>` })} · ${esc(q.speed || "0")}B/s · ${esc(q.timeleft)}` : "SAB: " + esc(t("wachtrij leeg")))
-        : q.down ? "SAB: " + esc(t("draait niet")) : "";
-      box.title = q.ok ? t("SABnzbd-wachtrij") : q.down ? q.error : "";
+        ? (n ? `${name}: ${t("{n} in wachtrij", { n: `<b>${n}</b>` })} · ${esc(q.speed || "0")}B/s · ${esc(q.timeleft)}` : `${name}: ` + esc(t("wachtrij leeg")))
+        : q.down ? `${name}: ` + esc(t("draait niet")) : "";
+      box.title = q.ok ? t("Wachtrij van {app}", { app: dlApp() }) : q.down ? q.error : "";
       box.classList.toggle("down", !q.ok && !!q.down);
     }
   } catch { /* stil */ }
@@ -1627,6 +1673,10 @@ async function openSettings() {
   if (f.dataset.images === undefined) f.dataset.images = s.images;  // de keuze waarmee deze pagina geladen is
   syncProvider();
   syncEroticBoxes();
+  syncDownloadBoxes();
+  f.elements.nzb_dir.placeholder = state.status?.nzb_example || "";
+  $("#dl-docker").classList.toggle("hidden", !state.status?.docker);
+  for (const which of ["sab", "nzbget", "folder", "nntp"]) $(`#test-${which}-res`).textContent = "";
   $("#purge-res").textContent = "";
   $("#block-name").value = "";
   loadBlocked();
@@ -1864,6 +1914,12 @@ function syncEroticBoxes() {
   f.elements.hide_erotiek.disabled = f.elements.hide_erotiek_all.checked;
 }
 $("#settings-form").elements.hide_erotiek_all.addEventListener("change", syncEroticBoxes);
+// Downloadprogramma: alleen de velden van het gekozen programma tonen (de andere blijven bewaard)
+function syncDownloadBoxes() {
+  const kind = $("#settings-form").elements.download_client.value || "sabnzbd";
+  for (const box of $$("#dl-box [data-dl]")) box.classList.toggle("hidden", box.dataset.dl !== kind);
+}
+$("#settings-form").elements.download_client.addEventListener("change", syncDownloadBoxes);
 
 const purgeLabel = () => t("Opgeslagen reacties wissen");
 $("#purge-cmts").onclick = async (e) => {
@@ -1911,8 +1967,12 @@ $("#settings-form").addEventListener("submit", async (e) => {
   if ((f.elements.language.value || "") !== (L.choice || "") || saved.images !== f.dataset.images) return location.reload();
   applyTheme(saved.theme);
   $("#settings").classList.add("hidden");
+  welcomeToast?.remove();
   toast(esc(t("Instellingen opgeslagen")), "ok");
+  if (state.status) state.status.download = saved.download_client;  // knoppen meteen goed, vóór de volgende status
+  applyDownload();
   refreshCurrent();
+  loadQueue();
 });
 // Thema: "auto" volgt Windows of de telefoon (style.css), "light" en "dark" altijd. De server zet het ook al in de
 // pagina (data-theme), zodat die meteen in de goede kleuren verschijnt.
@@ -1936,16 +1996,27 @@ async function secretForgotten(saved) {
   $("#settings-form").elements[saved.forgotten?.[0] || "nntp_pass"]?.focus();
   return true;
 }
-for (const which of ["sab", "nntp"]) {
+// De testknoppen bewaren eerst wat er is ingevuld (ook de keuze van het downloadprogramma) en testen daarna
+for (const which of ["sab", "nzbget", "folder", "nntp"]) {
   $("#test-" + which).onclick = async () => {
     const out = $(`#test-${which}-res`);
     out.textContent = t("Testen…");
-    if (await secretForgotten(await saveSettings())) {
-      out.textContent = "";
+    let r;
+    try {
+      const saved = await saveSettings();
+      if (await secretForgotten(saved)) {
+        out.textContent = "";
+        return;
+      }
+      if (state.status) state.status.download = saved.download_client;
+      if (applyDownload()) { refreshCurrent(); loadQueue(); }
+      r = await api("/api/test/" + which);
+    } catch (err) {
+      out.textContent = "✗ " + err.message;
       return;
     }
-    const r = await api("/api/test/" + which);
-    out.textContent = r.ok ? (r.message || t("OK, SABnzbd {version}", { version: r.version }) + (r.categories ? " · " + t("categorieën: {list}", { list: r.categories.join(", ") }) : ""))
+    const app = which === "nzbget" ? "NZBGet" : "SABnzbd";
+    out.textContent = r.ok ? (r.message || t("OK, {app} {version}", { app, version: r.version }) + (r.categories?.length ? " · " + t("categorieën: {list}", { list: r.categories.join(", ") }) : ""))
       : "✗ " + r.error;
   };
 }
@@ -1993,7 +2064,7 @@ function renderDesc(st) {
     running: st.rate ? t("Omschrijvingen ophalen: {n} per seconde, nog ongeveer {eta}", { n: fmtNum(st.rate), eta: fmtDuration(st.eta) })
       : t("Omschrijvingen ophalen…"),
     wait_sync: t("Wacht tot het ophalen van spots klaar is"),
-    wait_sab: t("Wacht tot SABnzbd klaar is met downloaden"),
+    wait_sab: t("Wacht tot {app} klaar is met downloaden", { app: dlApp() }),
     done: t("Klaar. Nieuwe spots worden vanzelf meegenomen."),
     paused: t("Gepauzeerd. Ook na een herstart blijft het gepauzeerd tot je op Hervatten klikt."),
     error: t("Probleem: {err}. Het wordt later vanzelf opnieuw geprobeerd.", { err: st.error }),
@@ -2161,8 +2232,8 @@ function renderTransfer() {
   let h = "";
   if (mode === "db-export") {
     h += `<h2>${esc(t("Database exporteren"))}</h2>
-      <p class="hint">${esc(t("Een bestand met je spots, ingetrokken spots, geblokkeerde afzenders, opgehaalde reacties en voorkeuren. Zonder je Usenet- en SABnzbd-gegevens: die vul je op het andere apparaat zelf in."))}</p>
-      <label class="chk"><input type="checkbox" id="xe-history" ${xfer.exp.history ? "checked" : ""} ${running ? "disabled" : ""}> ${esc(t("Downloadgeschiedenis meenemen (wat je naar SABnzbd hebt verstuurd)"))}</label>
+      <p class="hint">${esc(t("Een bestand met je spots, ingetrokken spots, geblokkeerde afzenders, opgehaalde reacties en voorkeuren. Zonder de gegevens van je Usenet-server en je downloadprogramma: die vul je op het andere apparaat zelf in."))}</p>
+      <label class="chk"><input type="checkbox" id="xe-history" ${xfer.exp.history ? "checked" : ""} ${running ? "disabled" : ""}> ${esc(t("Downloadgeschiedenis meenemen (wat je hebt verstuurd)"))}</label>
       <label class="chk"><input type="checkbox" id="xe-key" ${xfer.exp.key && st.identity.exists ? "checked" : ""} ${st.identity.exists && !running ? "" : "disabled"}> ${esc(t("Ook mijn spotteridentiteit meenemen (versleuteld met een wachtwoord)"))}</label>
       <div id="xe-pw" class="${xfer.exp.key && st.identity.exists && !running ? "" : "hidden"}">${pwFields("xe-pw", t("Minstens 8 tekens. Dit wachtwoord heb je nodig bij het importeren; zonder kan de identiteit niet meer worden gebruikt."))}</div>
       <p class="err-text hidden" id="xfer-err"></p>
@@ -2175,7 +2246,7 @@ function renderTransfer() {
     }
   } else if (mode === "db-import") {
     h += `<h2>${esc(t("Database importeren"))}</h2>
-      <p class="sec-warn">${esc(t("Importeren vervangt de spotdatabase op dit apparaat door die uit het bestand. Je Usenet- en SABnzbd-instellingen, het wachtwoord van de app en de zoekdatabase voor omschrijvingen blijven zoals ze zijn. Je spotteridentiteit ook, tenzij je die uit het bestand kiest."))}</p>`;
+      <p class="sec-warn">${esc(t("Importeren vervangt de spotdatabase op dit apparaat door die uit het bestand. De instellingen van je Usenet-server en je downloadprogramma, het wachtwoord van de app en de zoekdatabase voor omschrijvingen blijven zoals ze zijn. Je spotteridentiteit ook, tenzij je die uit het bestand kiest."))}</p>`;
     const p = st.pending, c = st.checked;
     if (p) {
       h += `<p><b>${esc(t("Er staat een geïmporteerde database klaar ({n} spots).", { n: fmtNum(p.spots) }))}</b> `
@@ -2213,7 +2284,7 @@ function renderTransfer() {
     h += xferBar(!running);
   } else if (mode === "id-export") {
     h += `<h2>${esc(t("Spotteridentiteit exporteren"))}</h2><p>${esc(identityLine(st.identity))}</p>
-      <p class="hint">${esc(t("Het bestand bevat alleen je spotternaam, je spotter-ID en je sleutelpaar, plus je eigen spots van de afgelopen 5 dagen (zodat je die ook op het andere apparaat kunt intrekken). Geen Usenet- of SABnzbd-gegevens en geen database."))}</p>
+      <p class="hint">${esc(t("Het bestand bevat alleen je spotternaam, je spotter-ID en je sleutelpaar, plus je eigen spots van de afgelopen 5 dagen (zodat je die ook op het andere apparaat kunt intrekken). Geen gegevens van je Usenet-server of downloadprogramma en geen database."))}</p>
       <p class="sec-warn">${esc(t("Met dit bestand en het wachtwoord kan iemand onder jouw naam reageren en spots plaatsen. Bewaar het goed en geef het aan niemand."))}</p>`;
     if (st.identity.exists) {
       h += `${pwFields("ie-pw", t("Minstens 8 tekens. Zonder dit wachtwoord kan niemand het bestand gebruiken, jij ook niet."))}
@@ -2538,6 +2609,19 @@ function focusSearch() {
   if (matchMedia("(pointer: coarse)").matches && !matchMedia("(pointer: fine)").matches) return;
   if (document.activeElement === document.body && state.view === "list") $("#q").focus({ preventScroll: true });
 }
+// De melding bij het openen noemt alleen wat er echt nog ontbreekt (sinds 9.5): je Usenet-gegevens, en wat het
+// gekozen downloadprogramma nodig heeft. Wie NZBGet of een map kiest, krijgt niets over SABnzbd te lezen.
+let welcomeToast = null;  // gaat weg zodra je de instellingen opslaat (dan klopt hij niet meer)
+function welcome() {
+  const c = state.status?.configured;
+  if (!c || (c.nntp && c.download)) return;
+  const what = dlFolder() ? t("de map voor je NZB-bestanden") : dlClient() === "nzbget" ? t("het adres van NZBGet")
+    : t("de API-key van SABnzbd");
+  const msg = !c.nntp && !c.download ? t("Welkom! Vul eerst je Usenet-gegevens en {what} in.", { what })
+    : !c.nntp ? t("Welkom! Vul eerst je Usenet-gegevens in.")
+      : t("Versturen werkt nog niet: vul eerst {what} in.", { what });
+  welcomeToast = toast(esc(msg) + ` <a href="#" data-open-settings>${esc(t("Instellingen openen"))}</a>`, "", 15000);
+}
 (async function init() {
   renderSortHeads();
   focusSearch();  // in het Nederlands staat de pagina er al (de server laat i18n-wait dan weg)
@@ -2550,9 +2634,7 @@ function focusSearch() {
   }).catch(toastError);
   await loadList().catch(toastError);
   await booted;
-  if (state.status && (!state.status.configured.nntp || !state.status.configured.sab)) {
-    toast(esc(t("Welkom! Vul eerst je Usenet- en SABnzbd-gegevens in.")) + ` <a href="#" data-open-settings>${esc(t("Instellingen openen"))}</a>`, "", 15000);
-  }
+  welcome();
   loadQueue();
   setInterval(() => loadStatus(null, true)
     .then(() => { if (upd.down) location.reload(); })  // de server was even weg (opnieuw gestart)

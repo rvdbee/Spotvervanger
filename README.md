@@ -3,7 +3,7 @@
 # Spotvervanger
 
 Een snelle vervanger voor de Spotnet-client: spots bekijken in je browser en met één klik (of in bulk) naar
-SABnzbd sturen. Series worden herkend, zodat je een heel seizoen of alle seizoenen in één keer kunt versturen.
+SABnzbd sturen (vanaf 9.5 ook naar NZBGet, of als NZB-bestand in een map). Series worden herkend, zodat je een heel seizoen of alle seizoenen in één keer kunt versturen.
 De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; er is geen server of website nodig.
 
 ![Spotvervanger met voorbeeldspots](docs/schermafbeelding.png)
@@ -13,7 +13,9 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
 - Een Windows-pc, of Docker (vanaf 9.4, AMD64 en ARM64: een NAS, Raspberry Pi of server), zie
   [Spotvervanger in Docker](docs/docker.md). Linux en macOS werken ook vanaf de broncode, zie
   [Linux en macOS](#linux-en-macos).
-- Een Usenet-abonnement, bijvoorbeeld bij Eweka, en [SABnzbd](https://sabnzbd.org/).
+- Een Usenet-abonnement, bijvoorbeeld bij Eweka, en een downloadprogramma: [SABnzbd](https://sabnzbd.org/), of
+  vanaf 9.5 [NZBGet](https://nzbget.com/) of een programma dat een map met NZB-bestanden in de gaten houdt (zoals
+  NewsLeecher, Newsbin Pro, GrabIt of Download Station), zie [Downloadprogramma kiezen](#downloadprogramma-kiezen).
 - Python hoef je niet te installeren: dat zit in de zip.
 
 ## Installeren en starten (Windows)
@@ -28,9 +30,10 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
    - **Usenet-server**: kies je provider in de lijst, bijvoorbeeld Eweka, en vul je gebruikersnaam en wachtwoord in.
      Staat je provider er niet bij, kies dan *Anders…* en vul de server zelf in (meestal poort `563` met SSL aan).
      Klik op *Test verbinding*.
-   - **SABnzbd**: adres `http://localhost:8080` (of de poort die jij gebruikt) en de API-key
-     (SABnzbd → Config → General → API Key). Klik op *Test SABnzbd*; je ziet dan ook je SAB-categorieën.
-     Vul bij *Categorie films/series* de namen in zoals ze in SABnzbd heten.
+   - **SABnzbd** (vanaf 9.5 onder *Downloadprogramma*): adres `http://localhost:8080` (of de poort die jij
+     gebruikt) en de API-key (SABnzbd → Config → General → API Key). Klik op *Test SABnzbd*; je ziet dan ook je
+     SAB-categorieën. Vul bij *Categorie films/series* de namen in zoals ze in SABnzbd heten.
+     Gebruik je NZBGet of een ander programma? Zie [Downloadprogramma kiezen](#downloadprogramma-kiezen).
 5. Klik op **Vernieuwen**. Hij haalt eerst de nieuwste spots op en vult daarna op de achtergrond de hele
    geschiedenis aan (ruim 2 miljoen spots, reken op 5 tot 15 minuten). Je kunt de app intussen gewoon gebruiken;
    bovenin zie je hoe ver hij is. Stopt hij halverwege, dan gaat hij de volgende keer verder waar hij was.
@@ -44,11 +47,26 @@ broncode en installeer Python 3.10 of nieuwer van [python.org](https://www.pytho
 Eerst even rondkijken zonder iets in te stellen? Dubbelklik op **`start-demo.bat`**
 (verzonnen voorbeeldspots op poort 8766, er wordt niets echt naar SABnzbd gestuurd).
 
-Lukt iets niet, of zie je alleen een zwart venster? Kijk bij de [veelgestelde vragen](FAQ.md).
+Lukt iets niet, of zie je alleen een zwart venster? Kijk bij de [veelgestelde vragen](#veelgestelde-vragen).
+
+## Veelgestelde vragen
+
+Alle vragen en antwoorden staan in [FAQ.md](FAQ.md). De meest gestelde:
+
+- [Welke zip moet ik downloaden?](FAQ.md#welke-zip-moet-ik-downloaden)
+- [Ik zie alleen een zwart venster](FAQ.md#ik-zie-alleen-een-zwart-venster)
+- [Moet ik Python installeren?](FAQ.md#moet-ik-python-installeren)
+- [Waar vind ik de API-key van SABnzbd?](FAQ.md#waar-vind-ik-de-api-key-van-sabnzbd)
+- [Kan ik de SABnzbd van Spotnet 3 gebruiken?](FAQ.md#kan-ik-de-sabnzbd-van-spotnet-3-gebruiken)
+- [Werkt het met NZBGet of een ander downloadprogramma?](FAQ.md#werkt-het-met-nzbget-of-een-ander-downloadprogramma)
+- [Docker geeft een fout over rechten op de map data](FAQ.md#docker-geeft-een-fout-over-rechten-op-de-map-data)
+- [Hoe werk ik bij naar een nieuwe versie?](FAQ.md#hoe-werk-ik-bij-naar-een-nieuwe-versie)
 
 ## Wat kan het
 
 - **Eén klik**: de knop **⬇ SAB** op iedere regel stuurt de NZB direct naar SABnzbd. Openklikken is niet meer nodig.
+  Met NZBGet heet de knop **⬇ NZBGet**, met een map **⬇ Opslaan** (vanaf 9.5, zie
+  [Downloadprogramma kiezen](#downloadprogramma-kiezen)).
 - **Bulk**: vink regels aan (Shift-klik selecteert een reeks) en klik op *Verstuur naar SABnzbd*.
 - **Varianten samengevoegd**: alle versies van dezelfde film of aflevering staan op één regel; de versie
   die het best bij je voorkeur past (standaard 2160p, NL-ondertitels) staat bovenaan. Klik op
@@ -69,12 +87,15 @@ Lukt iets niet, of zie je alleen een zwart venster? Kijk bij de [veelgestelde vr
   en net zo snel. Accenten maken niet uit (*cafe* vindt *café*), en met een sterretje zoek je op het begin van een
   woord (`seizoen*` vindt ook *seizoenen*). Bij Instellingen zie je de voortgang, kun je pauzeren (blijft na een
   herstart gepauzeerd) en kun je de zoekdatabase wissen. Afbeeldingen en NZB's worden niet opgehaald.
-- **Wachtrij**: rechtsboven zie je hoeveel er in SABnzbd staat en hoe snel het gaat.
+- **Wachtrij**: rechtsboven zie je hoeveel er in SABnzbd (of NZBGet) staat en hoe snel het gaat.
 - **Nieuw is dikgedrukt**: spots die erbij kwamen sinds je het programma de vorige keer open had, staan
   vetgedrukt (net als in Spotnet). Laat je het programma openstaan, dan komen er elk half uur nieuwe
   vetgedrukte spots bij en blijft alles vet tot je het programma afsluit en opnieuw start.
   Links zie je per categorie hoeveel er nieuw zijn (`+12`), en met *Alleen nieuwe spots* zie je alleen die.
   Ook in *Series per seizoen* staan series en afleveringen met iets nieuws vetgedrukt.
+  Liever bij elke klik op *Vernieuwen* opnieuw beginnen? Vink dan bij Instellingen → *Ophalen en weergave*
+  *Nieuw-markeringen wissen bij Vernieuwen* aan (vanaf 9.5, standaard uit): wat al nieuw was, is dan niet meer
+  vetgedrukt, en alleen wat bij dat Vernieuwen binnenkomt, is nieuw.
 - **Afbeelding**: klik op een titel en je ziet de afbeelding en de beschrijving. Bij Instellingen → *Afbeeldingen
   bij spots* kies je alle afbeeldingen, alleen die van Usenet (standaard) of geen. Een plaatje op een andere website
   haalt je browser daar zelf op, en die website ziet dan je IP-adres en welke spot je opent. Laadt de app zo'n
@@ -143,6 +164,28 @@ Lukt iets niet, of zie je alleen een zwart venster? Kijk bij de [veelgestelde vr
   zie [Een taal toevoegen](#een-taal-toevoegen).
 - **Licht of donker** (vanaf 9.4): standaard volgt de app Windows of je telefoon. Bij Instellingen → *Ophalen en
   weergave* → *Thema* kies je ook *Altijd licht* of *Altijd donker*.
+
+## Downloadprogramma kiezen
+
+Vanaf 9.5 kies je bij Instellingen → *Downloadprogramma* → *Spots versturen naar* waar je spots heen gaan. De
+knoppen en meldingen volgen je keuze: **⬇ SAB**, **⬇ NZBGet** of **⬇ Opslaan**.
+
+- **SABnzbd** (standaard): zoals altijd, met het adres en de API-key van SABnzbd. Wie al SABnzbd gebruikt, hoeft
+  niets te veranderen.
+- **NZBGet**: vul het adres in (meestal `http://localhost:6789`) en de gebruikersnaam en het wachtwoord waarmee je
+  NZBGet opent (NZBGet → Settings → SECURITY: *ControlUsername* en *ControlPassword*). Klik op *Test NZBGet*; je
+  ziet dan ook je categorieën. Vul bij *Categorie films/series* de namen in zoals ze in NZBGet heten. De wachtrij
+  van NZBGet staat rechtsboven, net als bij SABnzbd.
+- **NZB opslaan in een map**: voor elk ander downloadprogramma dat een map in de gaten houdt, zoals NewsLeecher,
+  Newsbin Pro, GrabIt of Download Station op een Synology-NAS. Vul de volledige map in (bijvoorbeeld
+  `C:\Downloads\NZB`) en stel in je downloadprogramma dezelfde map in als de map die het in de gaten houdt (*watch
+  folder*). Spotvervanger zet elke NZB daar neer als `<titel>.nzb`, als je wilt in een aparte submap voor films en
+  voor series. Een bestand dat er al staat wordt nooit overschreven. De map moet al bestaan; met *Test map* zie je
+  of Spotvervanger erin kan schrijven. Een wachtrij is er bij deze keuze niet: die zie je in je downloadprogramma.
+
+Het wachtwoord van NZBGet wordt net zo bewaard als de API-key van SABnzbd: het staat alleen in je eigen database,
+gaat niet mee in een export en staat nooit in een foutmelding. Verander je het adres, dan vul je het opnieuw in.
+In Docker: zie [NZBGet](docs/docker.md#nzbget) en [NZB opslaan in een map](docs/docker.md#nzb-opslaan-in-een-map).
 
 ## Vanaf telefoon of laptop
 
@@ -308,7 +351,8 @@ De tests controleren of elke regel nog gebruikt wordt en of de plaatshouders klo
 
 Spots staan op Usenet in de groep `free.pt`; titel, categorie en grootte zitten in de headers.
 Pas als je iets verstuurt, haalt de app de volledige spot op, daarna de NZB uit `alt.binaries.ftd`,
-pakt die uit en stuurt hem via de SABnzbd API (`mode=addfile`) door. De afbeelding van een spot staat ook
+pakt die uit en stuurt hem via de SABnzbd API (`mode=addfile`) door (bij NZBGet via zijn JSON-RPC-API, `append`;
+bij een map als bestand). De afbeelding van een spot staat ook
 in `alt.binaries.ftd` en wordt opgehaald als je de spot opent.
 
 Reacties staan in `free.usenet` en verwijzen (References) naar hun spot. Klik je op *Reacties ophalen*, dan zoekt

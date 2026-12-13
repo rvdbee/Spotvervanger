@@ -25,15 +25,17 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
+from . import downloader as dl
 from . import i18n, runtime, spotnet, winshortcut, wintray
 from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, sort_rows
 from .descindex import DescIndexer, norm_connections, norm_days
 from . import filters as myfilters
 from .i18n import N_, tr, tr_msg
-from .nntp import NNTPError
+from .nntp import NNTPError, login_tip
+from .nzbfolder import NzbFolder, clean_subdir
+from .nzbget import clean_url as nzbget_url
 from .releases import quality_label
-from .sab import SabError, SabNotRunning
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
 from .service import SpotService, post_host
 from .spotnet import CATEGORY_LABELS, SPOT_GROUP, genre_of
@@ -161,7 +163,35 @@ def secrets_to_forget(old: dict, new: dict) -> list[str]:
         out.append("nntp_pass")
     if sab(old.get("sab_url")) != sab(new.get("sab_url")):
         out.append("sab_apikey")
+    if sab(nzbget_url(old.get("nzbget_url"))[0]) != sab(nzbget_url(new.get("nzbget_url"))[0]):
+        out.append("nzbget_pass")  # sinds 9.5: het wachtwoord van NZBGet net zo
     return out
+
+
+def nzb_example() -> str:
+    """Een voorbeeld van een map op dit soort computer, voor het veld 'Map voor de NZB-bestanden'."""
+    if runtime.windows():
+        return "C:\\Downloads\\NZB"
+    if runtime.docker():
+        return "/nzb"
+    try:
+        return str(Path.home() / "nzb")
+    except (RuntimeError, KeyError, OSError):  # een gebruiker zonder thuismap (een eigen container, een dienst)
+        return "/home/naam/nzb"
+
+
+# Tekstvelden waar bij plakken makkelijk een spatie voor of achter komt (uit een wachtwoordmanager of een mail). De
+# server weigert dan de inlog terwijl alles goed lijkt; bij het opslaan gaan die spaties eraf (sinds 9.5).
+TRIMMED = ("nntp_host", "nntp_user", "nntp_pass", "nntp_post_host", "sab_url", "sab_apikey", "nzbget_url",
+           "nzbget_user", "nzbget_pass", "nzbget_cat_films", "nzbget_cat_series", "nzbget_cat_other", "nzb_dir")
+FORGOTTEN = (  # (instelling, voor het logboek, melding in de interface)
+    ("nntp_pass", "Usenet-wachtwoord",
+     N_("Je Usenet-wachtwoord is gewist, omdat de server is gewijzigd. Vul het opnieuw in.")),
+    ("sab_apikey", "SABnzbd API-key",
+     N_("De SABnzbd API-key is gewist, omdat het adres is gewijzigd. Vul hem opnieuw in.")),
+    ("nzbget_pass", "NZBGet-wachtwoord",
+     N_("Het wachtwoord van NZBGet is gewist, omdat het adres is gewijzigd. Vul het opnieuw in.")),
+)
 
 
 # Nieuwere FastAPI-versies kunnen zelf OpenTelemetry-gegevens bijhouden (verzoeken, foutmeldingen) en, met extra
@@ -223,7 +253,7 @@ NO_PASSWORD_YET_DOCKER = N_("Op deze Spotvervanger is nog geen wachtwoord ingest
 # de app niet met enorme verzoeken kan laten vastlopen. Ruim boven wat de interface ooit stuurt.
 MAX_BODY = 1 << 20                       # 1 MB voor een gewoon verzoek
 MAX_BODY_POST_SPOT = 48 << 20            # eigen spot: NZB tot 32 MB + afbeelding tot 1 MB, in base64
-MAX_SEND = 5000                          # spots in één keer naar SABnzbd
+MAX_SEND = 5000                          # spots in één keer naar het downloadprogramma
 THEMES = ("auto", "light", "dark")       # Instellingen > Ophalen en weergave > Thema
 MAX_UPLOAD = 256 << 30                   # database importeren (zie transfer.py): vooral de vrije schijfruimte telt
 BODY_LIMITS = {"/api/own-spots": MAX_BODY_POST_SPOT, "/api/transfer/upload": MAX_UPLOAD}
@@ -779,6 +809,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         return {"lang": code, "choice": lang_choice["v"], "languages": i18n.languages(),
                 "locale": t.get("_locale", "nl-NL"), "dict": t}
 
+    # Voor Instellingen > Downloadprogramma > NZB opslaan in een map: een voorbeeld van een map op dit soort
+    # computer, en in Docker de uitleg dat de map als volume gekoppeld moet zijn.
+    platform_hints = {"nzb_example": nzb_example()}
+    if runtime.docker():
+        platform_hints["docker"] = True
+
     @app.get("/api/status")
     def status(request: Request):
         s = db.settings()
@@ -791,7 +827,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "hidden": cached("hidden", lambda _: db.hidden_counts()["total"]),
             "labels": CATEGORY_LABELS,
             "sync": svc.sync_status(),
-            "configured": {"nntp": bool(s["nntp_user"]), "sab": bool(s["sab_apikey"])},
+            # Wat er nog ontbreekt (welkomstmelding): Usenet, en wat het gekozen downloadprogramma nodig heeft
+            "configured": {"nntp": bool(s["nntp_user"]), "download": dl.configured(s)},
+            "download": dl.client_of(s),      # sabnzbd, nzbget of folder: de knoppen en meldingen volgen dit
+            **platform_hints,
             "hide_erotiek": s["hide_erotiek"],
             "hide_erotiek_all": s["hide_erotiek_all"],
             "desc_search": desc.enabled(s),  # vinkje "Ook zoeken in omschrijvingen" in de zoekbalk
@@ -976,7 +1015,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def _send(mids: list[str]) -> dict:
         try:
             res = svc.send(mids)
-        except (SabError, NNTPError) as e:
+        except (dl.DownloadError, NNTPError) as e:
             raise HTTPException(400, tr_msg(e))
         for r in res["results"]:
             if r.get("error"):
@@ -1017,10 +1056,19 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
 
     @app.post("/api/sync")
     def sync():
-        if not db.settings().get("nntp_user"):
+        """De knop Vernieuwen. Met de instelling 'nieuw-markeringen wissen bij Vernieuwen' (sinds 9.5) begint
+        'nieuw' hier opnieuw: wat er al stond is niet meer dikgedrukt en de +tellers gaan naar nul; alleen wat
+        nu binnenkomt, is nieuw. Het automatische vernieuwen doet dat niet: dan zou je na een middag weg alleen
+        het laatste half uur als nieuw zien."""
+        s = db.settings()
+        if not s.get("nntp_user"):
             raise HTTPException(400, tr("Vul eerst je Usenet-server en inloggegevens in bij Instellingen"))
+        if s.get("new_reset_on_refresh"):
+            newest = db.newest_artnum()
+            if newest:
+                seen["baseline"] = newest
         svc.start_sync()
-        return svc.sync_status()
+        return {**svc.sync_status(), "new_after": seen["baseline"]}
 
     @app.get("/api/spot/{messageid:path}")
     def spot_detail(messageid: str):
@@ -1401,6 +1449,11 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             clean["images"] = image_mode(clean)
         if "theme" in clean and clean["theme"] not in THEMES:
             clean["theme"] = "auto"
+        if "download_client" in clean:
+            clean["download_client"] = dl.client_of(clean)
+        for k in ("nzb_dir_films", "nzb_dir_series"):  # een submap is één naam, geen pad
+            if k in clean:
+                clean[k] = clean_subdir(clean[k])
         if "desc_days" in clean:
             clean["desc_days"] = norm_days(clean["desc_days"])
         if "desc_connections" in clean:
@@ -1408,7 +1461,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if clean.get("desc_search") in (True, "true", "on", "1") and not desc.available:
             clean["desc_search"] = False  # deze SQLite kan het niet (zie /api/desc)
         old = db.settings()
-        forgotten = [k for k in secrets_to_forget(old, {**old, **clean}) if old.get(k) and k not in clean]
+        provided = set(clean)  # wat de interface echt meestuurde (een gemaskeerd wachtwoord zit er niet bij)
+        for k in TRIMMED:  # spaties voor en achter weg; ook bij wat al bewaard was (een wachtwoord blijft gemaskeerd)
+            value = clean.get(k, old.get(k))
+            if isinstance(value, str) and value != value.strip():
+                clean[k] = value.strip()
+        forgotten = [k for k in secrets_to_forget(old, {**old, **clean}) if old.get(k) and k not in provided]
         for k in forgotten:  # niet opnieuw ingevuld: wissen, niet meesturen naar de nieuwe server
             clean[k] = ""
         db.save_settings(clean)
@@ -1430,13 +1488,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         out = get_settings()
         if forgotten:  # in het logboek alleen wat er gewist is, nooit een waarde
             log.info("Server gewijzigd: opgeslagen %s gewist", " en ".join(
-                what for k, what in (("nntp_pass", "Usenet-wachtwoord"), ("sab_apikey", "SABnzbd API-key"))
-                if k in forgotten))
+                what for k, what, _ in FORGOTTEN if k in forgotten))
             out["forgotten"] = forgotten
-            out["notice"] = " ".join(tr(m) for k, m in (
-                ("nntp_pass", N_("Je Usenet-wachtwoord is gewist, omdat de server is gewijzigd. Vul het opnieuw in.")),
-                ("sab_apikey", N_("De SABnzbd API-key is gewist, omdat het adres is gewijzigd. Vul hem opnieuw in.")))
-                if k in forgotten)
+            out["notice"] = " ".join(tr(m) for k, _, m in FORGOTTEN if k in forgotten)
         return out
 
     @app.get("/api/test/sab")
@@ -1447,6 +1501,22 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": tr_msg(e)}
 
+    @app.get("/api/test/nzbget")
+    def test_nzbget():
+        try:
+            nzbget = svc.nzbget()
+            return {"ok": True, "version": nzbget.version(), "categories": nzbget.categories()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": tr_msg(e)}
+
+    @app.get("/api/test/folder")
+    def test_folder():
+        try:
+            where = NzbFolder(db.settings()["nzb_dir"]).prepare()
+            return {"ok": True, "message": tr("OK, Spotvervanger kan schrijven in {path}", path=str(where))}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": tr_msg(e)}
+
     @app.get("/api/test/nntp")
     def test_nntp():
         try:
@@ -1454,14 +1524,19 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 count, first, last = n.group(SPOT_GROUP)
             return {"ok": True, "message": tr("Verbonden. {group} bevat {n} berichten", group=SPOT_GROUP, n=i18n.num(count))}
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": tr_msg(e)}
+            tip = login_tip(e)  # inloggen geweigerd: een korte tip erbij (sinds 9.5)
+            return {"ok": False, "error": tr_msg(e) + (" " + tr(tip) if tip else "")}
 
     @app.get("/api/queue")
     def queue():
+        """De wachtrij van het gekozen downloadprogramma, voor bovenin. Een map heeft er geen ('none')."""
+        kind = dl.client_of(db.settings())
+        if kind == dl.FOLDER:
+            return {"ok": True, "client": kind, "none": True}
         try:
-            return {"ok": True, **svc.sab().queue()}
+            return {"ok": True, "client": kind, **svc.downloader().queue()}
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "error": tr_msg(e), "down": isinstance(e, SabNotRunning)}
+            return {"ok": False, "client": kind, "error": tr_msg(e), "down": isinstance(e, dl.NotRunning)}
 
     @app.get("/api/history")
     def history():

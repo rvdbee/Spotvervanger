@@ -680,19 +680,20 @@ class DescIndexer:
                 self._end()
 
     def _hold_reason(self, s: dict) -> int:
-        """Het gewone ophalen van spots en downloads in SABnzbd gaan voor."""
+        """Het gewone ophalen van spots en downloads in SABnzbd of NZBGet gaan voor."""
         if self.svc is None:
             return HOLD_NONE
         if self.svc.sync_running() and self.svc.sync_phase() != "backfill":  # aanvullen (9.3b5) mag tegelijk
             return HOLD_SYNC
-        if s.get("sab_apikey"):
+        from . import downloader  # hier pas: het ophaalproces (dat deze module ook laadt) heeft httpx niet nodig
+        if downloader.configured(s) and downloader.client_of(s) != downloader.FOLDER:  # een map heeft geen wachtrij
             if time.monotonic() - self._sab_checked > 20:
                 self._sab_checked = time.monotonic()
                 try:
-                    q = self.svc.sab().queue()
+                    q = self.svc.downloader().queue()
                     self._sab_busy = (not q.get("paused") and (q.get("status") == "Downloading" or any(
                         x.get("status") == "Downloading" for x in q.get("slots") or [])))
-                except Exception:  # noqa: BLE001 - SABnzbd niet bereikbaar: dan downloadt hij ook niet
+                except Exception:  # noqa: BLE001 - downloadprogramma niet bereikbaar: dan downloadt het ook niet
                     self._sab_busy = False
             if self._sab_busy:
                 return HOLD_SAB

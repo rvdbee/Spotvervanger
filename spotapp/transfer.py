@@ -83,7 +83,11 @@ RESULT_KEEP = 3600                     # zo lang meldt de interface na een herst
 # Instellingen die bij dit apparaat horen: nooit in een export, en bij importeren blijven die van dit apparaat.
 DEVICE_SETTINGS = {"nntp_host", "nntp_port", "nntp_ssl", "nntp_user", "nntp_pass", "nntp_post_host", "sab_url",
                    "sab_apikey", "sab_cat_films", "sab_cat_series", "sab_cat_other", "update_check",
-                   "update_beta", "desc_search", "desc_days", "desc_connections"} | SECRET_KEYS
+                   "update_beta", "desc_search", "desc_days", "desc_connections",
+                   # Sinds 9.5: het downloadprogramma (SABnzbd, NZBGet of een map) hoort ook bij het apparaat
+                   "download_client", "nzbget_url", "nzbget_user", "nzbget_pass", "nzbget_cat_films",
+                   "nzbget_cat_series", "nzbget_cat_other", "nzb_dir", "nzb_dir_films",
+                   "nzb_dir_series"} | SECRET_KEYS
 IDENTITY_SETTINGS = ("spot_name", "comment_name")   # horen bij de spotteridentiteit
 DEVICE_RUNTIME = ("notice_snooze", "notice_major_seen")
 DATA_RUNTIME = ("withdraw_sweep",)                  # zegt iets over de spots zelf: gaat mee

@@ -160,9 +160,10 @@ def main():
                      scheme="https" if https["on"] else "http"))
             if not authz.has_password and authz.ask_network:
                 _print_setup_link(authz, args.port, https["on"])
+        elif wintray.is_child():  # zonder venster (systeemvak): dit komt in het logboek
+            print(tr("Spotvervanger {v} draait op {url}", v=update.app_version(), url=url))
         else:
-            print(tr("Spotvervanger {v} draait op {url}  (stoppen: Ctrl+C of dit venster sluiten)",
-                     v=update.app_version(), url=url))
+            print(running_text(update.app_version(), url))
         if not args.no_browser and not restarted and runtime.opens_browser():
             # na bijwerken laadt de open pagina zichzelf opnieuw
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
@@ -184,6 +185,22 @@ def main():
         raise
     if getattr(app.state, "exit_code", 0):
         sys.exit(app.state.exit_code)
+
+
+def running_text(version: str, url: str) -> str:
+    """Wat er in het zwarte venster staat als de app draait (sinds 9.5 uitgebreider). Wie alleen een zwart venster
+    ziet, denkt dat het niet werkt: het venster zegt daarom wat je moet doen (het adres openen als de browser niet
+    vanzelf opengaat) en dat het open moet blijven."""
+    return "\n".join([
+        "",
+        tr("Spotvervanger {v} draait.", v=version),
+        "",
+        "    " + tr("Open in je browser:  {url}", url=url),
+        "    " + tr("(Meestal gaat de browser vanzelf open. Zo niet, typ dan dit adres in de adresbalk.)"),
+        "",
+        "    " + tr("Laat dit venster open zolang je Spotvervanger gebruikt."),
+        "    " + tr("Stoppen: sluit dit venster of druk op Ctrl+C."),
+        ""])
 
 
 def listen_host(arg: str | None, authz: auth.Auth) -> str:
@@ -258,20 +275,67 @@ def _password_file(authz: auth.Auth):
 
 
 def data_problem(data: Path) -> str | None:
-    """Docker: kan de app in /data schrijven? Zo niet, dan precies wat je moet doen (de meest gestelde vraag bij
-    containers op een NAS). Geeft None als het goed is."""
+    """Docker: kan de app in /data schrijven, en bij de bestanden die er al staan? Zo niet, dan precies wat je
+    moet doen (de meest gestelde vraag bij containers op een NAS). Geeft None als het goed is."""
     try:
         data.mkdir(parents=True, exist_ok=True)
         probe = data / f".schrijftest-{os.getpid()}"
         probe.write_bytes(b"")
         probe.unlink()
-        return None
     except OSError as e:
         uid, gid = (os.getuid(), os.getgid()) if hasattr(os, "getuid") else ("?", "?")
         return tr("Spotvervanger kan niet schrijven in {path} ({err}). De app draait als gebruiker {uid}:{gid}. "
                   "Geef die gebruiker schrijfrechten op de map die je als /data koppelt, bijvoorbeeld met: "
                   "sudo chown -R {uid}:{gid} /pad/naar/die/map. Of zet bij user: in je compose-bestand het nummer "
                   "van de eigenaar van die map.", path=str(data), err=e.strerror or type(e).__name__, uid=uid, gid=gid)
+    return foreign_files(data)
+
+
+# Wat de app zelf in /data bewaart en waar hij in moet kunnen schrijven. Alleen daarnaar wordt gekeken. Een NAS zet
+# er soms eigen mappen bij (lost+found, @eaDir, .zfs, #recycle), en in data/https mag een eigen certificaat staan
+# dat alleen te lezen is: daar mag de start niet op stuklopen.
+OWN_FILES = ("spots.db", "auth.db", "descriptions.db")   # ook de -wal en -shm die SQLite ernaast zet
+OWN_FOLDERS = ("nzb-cache", "transfer")
+
+
+def foreign_files(data: Path) -> str | None:
+    """Docker (sinds 9.5): staan er in /data databases of mappen van de app waar de app niet bij kan? Dat gebeurt
+    als de container eerst als een andere gebruiker heeft gedraaid (bijvoorbeeld eerst als 1000 en daarna met
+    user: "568:568"): in de map zelf kan dan nog wel geschreven worden, maar de database is van de vorige
+    gebruiker. Zonder deze controle kwam er later een onduidelijke fout van de database. Kijkt alleen naar de
+    eigen databases (OWN_FILES) en mappen (OWN_FOLDERS) van de app: een handvol bestanden, dus de start blijft
+    even snel."""
+    if not hasattr(os, "getuid"):
+        return None
+
+    def blocked(p: Path) -> bool:
+        try:
+            need = os.R_OK | os.W_OK | (os.X_OK if p.is_dir() else 0)
+            return not os.access(p, need)
+        except OSError:
+            return True
+
+    own = [data / (name + extra) for name in OWN_FILES for extra in ("", "-wal", "-shm")]
+    own += [data / name for name in OWN_FOLDERS]
+    for q in own:
+        try:
+            if not os.path.lexists(q) or not blocked(q):
+                continue
+        except OSError:
+            continue
+        try:
+            st = q.stat()
+            owner = f"{st.st_uid}:{st.st_gid}"
+        except OSError:
+            owner = "?"
+        uid, gid = os.getuid(), os.getgid()
+        return tr("In {path} staan bestanden waar Spotvervanger niet bij kan, bijvoorbeeld {name} (van gebruiker "
+                  "{owner}). De app draait nu als gebruiker {uid}:{gid}. Heeft de container eerder als een andere "
+                  "gebruiker gedraaid? Maak de hele map van de huidige gebruiker met: sudo chown -R {uid}:{gid} "
+                  "/pad/naar/die/map (de map die je als /data koppelt). Of zet bij user: in je compose-bestand "
+                  "weer de vorige gebruiker.", path=str(data), name=str(q.relative_to(data)), owner=owner,
+                  uid=uid, gid=gid)
+    return None
 
 
 def healthcheck(port: int, data: Path) -> int:

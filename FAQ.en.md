@@ -46,8 +46,11 @@ seconds your browser opens `http://127.0.0.1:8765` by itself. If that doesn't ha
 browser yourself (and bookmark it). Leave the window open: if you close it, Spotvervanger stops.
 
 - If all is well, the window says *Spotvervanger 9.4 is running at http://127.0.0.1:8765* (with your version).
+  From 9.5 it also says what to do: *Open in your browser: http://127.0.0.1:8765* and *Keep this window open as
+  long as you use Spotvervanger*.
 - If it says something else, such as *Python was not found*, you have probably downloaded the source code instead of
-  the Windows zip: see [Which zip should I download?](#which-zip-should-i-download)
+  the Windows zip: see [Which zip should I download?](#which-zip-should-i-download) From 9.5 `start.bat` says so
+  itself, and points to the Windows zip.
 - If it shows another error, please send that text (see [get in touch](#how-do-i-get-in-touch-or-report-a-bug)).
 - Rather not have a black window? Turn on the system tray icon under Settings → *Windows integration* (from 9.4).
   Spotvervanger then runs without a window, with an icon at the bottom right next to the clock.
@@ -80,7 +83,7 @@ hour while it runs. Want less history? Set the number of days in Settings.
 
 Open SABnzbd in your browser (usually `http://127.0.0.1:8080`), click the gear at the top right (*Config*) and choose
 *General*. The *API Key* is under *Security*; copy it. In Spotvervanger, fill in the address and the API key under
-Settings → *SABnzbd* and click *Test SABnzbd*.
+Settings → *SABnzbd* (from 9.5: *Download program*) and click *Test SABnzbd*.
 
 No SABnzbd yet? Download it for free from [sabnzbd.org](https://sabnzbd.org/). Tick *Run at startup* during
 installation, and it will start with Windows from then on.
@@ -105,11 +108,17 @@ Settings. In Docker, `127.0.0.1` is the container itself: see [SABnzbd in Docker
 
 ### Does it work with NZBGet or another download program?
 
-Not directly yet: for now Spotvervanger only sends to SABnzbd. NZBGet, and saving the NZB to a folder for any other
-download program, are planned for version 9.5 (see the [roadmap](ROADMAP.md)). There is no date yet.
+Yes, from version 9.5 (first as beta 9.5b1). Under Settings → *Download program* → *Send spots to*, choose:
 
-Until then, you can do this: open the spot, click *Download NZB* and save the file in the folder your download
-program watches. For NZBGet that is the `nzb` folder (the *NzbDir* setting); NZBGet picks up the file from there by
+- **NZBGet**: fill in the address (usually `http://127.0.0.1:6789`) and the username and password you open NZBGet
+  with (NZBGet → Settings → SECURITY: *ControlUsername* and *ControlPassword*), and click *Test NZBGet*.
+- **Save NZB to a folder**: for NewsLeecher, Newsbin Pro, GrabIt, Download Station and any other program that watches
+  a folder. Fill in the folder and set the same folder in your download program as its *watch folder*.
+
+There is more in the README under [Choosing a download program](README.en.md#choosing-a-download-program).
+
+In 9.4 and older Spotvervanger only sends to SABnzbd. There you can do this: open the spot, click *Download NZB* and
+save the file in the folder your download program watches. For NZBGet that is the `nzb` folder (the *NzbDir* setting); NZBGet picks up the file from there by
 itself. You can also add the NZB through the NZBGet web interface. With other programs (such as NewsLeecher or
 GrabIt), open the NZB file with that program.
 
@@ -146,6 +155,10 @@ If the dataset has an ACL (NFSv4), give the user full permissions there too. The
 
 To check: `docker exec spotvervanger id` shows which user the app runs as, and
 `docker exec spotvervanger ls -ln /data` who owns the files. Those numbers must match.
+
+From 9.5 the app checks this itself when it starts: if the database or other files in `/data` belong to a different
+user, the container stops right away with a message in the log that names the file and gives the `chown` command
+that fixes it.
 
 More details under [Permissions on the data folder](docs/docker.en.md#permissions-on-the-data-folder).
 

@@ -22,6 +22,20 @@ MAX_BATCH = 256 << 20       # alle berichten van één reeks samen (bijv. de del
 _MID = re.compile(r"[\x21-\x3b\x3d\x3f-\x7e]+@[\x21-\x3b\x3d\x3f-\x7e]+")
 
 
+LOGIN_FAILED = N_("Inloggen mislukt")
+# Sinds 9.5: een korte tip bij een geweigerde inlog. De server zegt meestal alleen 'Authentication failed', en dan
+# zoekt iemand lang naar een fout in de app terwijl er een spatie is meegeplakt of het e-mailadres is ingevuld.
+LOGIN_TIP = N_("Controleer je gebruikersnaam (bij Eweka je gebruikersnaam, niet je e-mailadres) en je wachtwoord.")
+_LOGIN_ERROR = re.compile(r"(?:\d{1,3} )?" + re.escape(LOGIN_FAILED) + r": (.*)", re.S)
+_OTHER_CAUSE = re.compile(r"too many|connection|limit", re.I)  # te veel verbindingen: dat ligt niet aan de inlog
+
+
+def login_tip(error) -> str:
+    """LOGIN_TIP als deze fout (een NNTPError of zijn tekst) een geweigerde inlog is, anders ''."""
+    m = _LOGIN_ERROR.fullmatch(str(error or ""))
+    return LOGIN_TIP if m and not _OTHER_CAUSE.search(m.group(1)) else ""
+
+
 class NNTPError(Exception):
     def __init__(self, code: int, msg: str):
         super().__init__(f"{code} {msg}")
@@ -61,7 +75,7 @@ class NNTP:
             if code == 381:
                 code, msg = self._cmd(f"AUTHINFO PASS {self.password}")
             if code != 281:
-                raise NNTPError(code, N_("Inloggen mislukt") + ": " + msg)
+                raise NNTPError(code, LOGIN_FAILED + ": " + msg)
         return self
 
     def close(self):
