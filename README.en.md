@@ -81,7 +81,10 @@ All questions and answers are in [FAQ.en.md](FAQ.en.md). The most common ones:
 - **No double downloads**: whatever you have sent gets a tick, and is skipped when you send a season.
 - **Filters**: period, minimum quality, Dutch subtitles only, hide what you already have.
   Searching with `-word` excludes something (e.g. `-cam`). Press `/` to search.
-- **My filters** (from 9.4): your own filters with a name and icon, on category, genre, format, language, search words, poster, spotter ID and size, with the number of new spots. Sort on a column and load more at the bottom of the list.
+- **My filters** (from 9.4): your own filters with a name and icon, on category, genre, format, language, search words, poster, spotter ID and size, with the number of new spots. Sort on a column and load more at the bottom of the list. From 9.6 you put filters
+  in folders (📁 next to *My filters*), and you bring your filters over from Spotweb (*Download your filters*) or
+  Spotnet (`filters.xml` in `C:\ProgramData\Spotnet`) with *Import* under Settings → *My filters*. You first see
+  what comes over and choose which filters to add.
 - **Search in descriptions** (from 9.4, off by default): turn it on under Settings → *Search in descriptions*
   and choose how far back (30 days up to everything, 90 days by default). The app then fetches the descriptions in
   the background, newest first, over separate connections to your Usenet server (2 by default), and stores them in
@@ -189,6 +192,21 @@ export and never appears in an error message. If you change the address, you fil
 In Docker: see [NZBGet](docs/docker.en.md#nzbget) and
 [Saving NZBs to a folder](docs/docker.en.md#saving-nzbs-to-a-folder).
 
+## Sonarr, Radarr and Prowlarr (Newznab)
+
+From 9.6 Spotvervanger can act as a Newznab indexer. Programs such as Sonarr, Radarr, Lidarr, Prowlarr and
+NZBHydra2 then search your spots and fetch the NZB through Spotvervanger. Tick *Turn on the Newznab API* under
+Settings → *Newznab API*; you then see the URL, the API path (`/api`) and an API key. In Sonarr or Radarr, add a
+*Newznab* (Custom) indexer and fill in those three. If Sonarr runs on another computer, use the IP address of this PC and turn
+on *Also reachable from phones and laptops on your network* (see below).
+
+- The API key is the only access: without a (valid) key the API returns nothing. With *Create new API key* the old
+  one stops working at once. The key is not included in a database export.
+- Withdrawn spots, blocked posters and spotters, and erotica if you hide it completely, never show up in the results.
+- *Also search by ID* (off by default): Sonarr and Radarr often search by an ID (TVDB, TVMaze, IMDb). Spotnet has
+  no IDs, so Spotvervanger then looks up the title at TVMaze (series) or IMDb (movies) and searches for that. Only
+  the ID goes out, and the answer is remembered for a day. With this off, Sonarr and Radarr simply search by title.
+
 ## From your phone or laptop
 
 By default the app can only be reached from your own PC. In Settings → *Security*, switch on *Also reachable from
@@ -227,7 +245,9 @@ on this PC*. If something goes wrong with HTTPS, start once with `start.bat --no
 The app only accepts requests via an IP address, `localhost` or the name of your PC, and refuses commands
 that come from another website (also with a CSRF token). That way, a website you visit cannot secretly control the
 app or read your settings. If you open it under a different name (for example behind a reverse proxy), start it with
-`--allow-host that-name`. Installing updates and creating the desktop shortcut only work on the PC itself.
+`--allow-host that-name`. Creating the desktop shortcut only works on the PC itself. From 9.6 you can also update
+from your phone or another PC, but only when you are logged in there with a password; going back to the previous
+version only works on the PC itself.
 
 ## Speed
 
@@ -252,8 +272,10 @@ about 95 MB per 100,000 spots, so around 2 GB for everything.
 From version 9.0 on, Spotvervanger updates itself. When a new version is available, the top right of the app says
 so, where it normally shows the version number. Click it and then **Update now**: the app downloads the new
 version from GitHub, checks the signature and the file (SHA-256), tries it out and restarts itself. The page then
-reloads by itself. Your settings and spots stay as they are. Updating only works on the PC itself, not from a
-phone or laptop.
+reloads by itself. Your settings and spots stay as they are. Updating works on the PC
+itself, and from 9.6 also from your phone or another PC when you are logged in there with a password (see
+[From your phone or laptop](#from-your-phone-or-laptop)). After updating, the page there reloads by itself too; you
+stay logged in.
 
 - From 9.0b4 on, every version is signed. The app installs nothing when the signature is missing or invalid;
   that way, someone who manages to replace a file on GitHub cannot make you install a different app. See

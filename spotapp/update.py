@@ -594,14 +594,20 @@ class Updater:
             return N_("Automatisch bijwerken kan alleen met de Windows-zip van versie 9.0 of nieuwer. "
                       "Download de nieuwe versie via GitHub."), {}
         if not local:
-            return N_("Bijwerken kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1)"), {}
+            # Sinds 9.6 ook vanaf je telefoon of een andere pc, maar alleen na inloggen met een wachtwoord (app.py)
+            return N_("Bijwerken kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1), of vanaf je "
+                      "telefoon of een andere pc als je met een wachtwoord bent ingelogd (Instellingen > "
+                      "Beveiliging)."), {}
         return None
 
-    def info(self, local: bool) -> dict:
+    def info(self, local: bool, back: bool | None = None) -> dict:
+        """local: mag dit verzoek installeren (pc zelf, of sinds 9.6 ingelogd met een wachtwoord). back: mag het
+        terugzetten naar de vorige versie (alleen op de pc zelf; standaard gelijk aan local)."""
         with self.lock:
             latest = dict(self.latest) if self.latest else None
             error, phase, progress, checked = self.error, self.phase, self.progress, self.checked
         blocked = self._blocked(local)
+        back = local if back is None else back
         return {
             "version": self.version,
             "latest": latest and {k: latest[k] for k in ("version", "beta", "url", "published", "size")},
@@ -611,7 +617,7 @@ class Updater:
             "progress": progress,
             "can_install": blocked is None,
             "reason": fmt(*blocked) if blocked else "",
-            "previous": self.previous() if blocked is None else "",
+            "previous": self.previous() if blocked is None and back else "",
             "failed": self.failed and {"version": str(self.failed.get("version", "")),
                                        "error": str(self.failed.get("error", ""))},
             "updated_from": self.updated_from,

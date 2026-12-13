@@ -105,6 +105,23 @@ a.btn { display: inline-block; text-decoration: none; }
 .cats a:hover .f-edit, .cats a.on .f-edit, .cats .f-edit:focus { opacity: .8; }
 .cats .f-edit:hover { opacity: 1; }
 @media (hover: none) { .cats .f-edit { opacity: .6; } }
+/* Mappen (sinds 9.6): de filters erin iets ingesprongen */
+.cats .fo-arrow { display: inline-block; width: 1em; color: var(--muted); }
+.cats .fo-kids a { padding-left: 26px; }
+.cats .fo-kids .f-empty { display: block; padding: 2px 0 4px 30px; font-size: 12px; }
+.cats-head .fo-new { font-size: 14px; }
+.im-list { max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+.im-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.im-item:last-child { border-bottom: 0; }
+.im-item.skip { opacity: .7; cursor: default; }
+.im-item input { margin-top: 3px; }
+.im-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.im-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.im-notes { margin: 0; padding-left: 18px; }
+.im-item .small { font-size: 12px; }
+/* Newznab (sinds 9.6): wat je in Sonarr invult */
+.nz-grid { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; align-items: baseline; }
+.nz-grid code { user-select: all; word-break: break-all; background: var(--chip); padding: 1px 6px; border-radius: 4px; }
 .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 10px; }
 .chip { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 12px; background: var(--chip);
   border: 1px solid transparent; color: var(--text); }

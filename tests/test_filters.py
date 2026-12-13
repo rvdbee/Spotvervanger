@@ -211,7 +211,7 @@ def test_export_and_import_filters(app, tmp_path):
     r = c.get("/api/filters/export")
     assert r.status_code == 200 and "spotvervanger-filters.json" in r.headers["content-disposition"]
     doc = r.json()
-    assert doc["format"] == "spotvervanger-filters" and doc["version"] == 1
+    assert doc["format"] == "spotvervanger-filters" and doc["version"] == 2 and doc["folders"] == []  # 2: sinds 9.6
     assert [f["name"] for f in doc["filters"]] == ["Actie", "Spotter"] and "id" not in doc["filters"][0]
     other = create_app(db_path=str(tmp_path / "b.db"), data_dir=str(tmp_path / "b"), start_scheduler=False)
     o = TestClient(other)
@@ -220,7 +220,7 @@ def test_export_and_import_filters(app, tmp_path):
     assert [(f["name"], f["icon"], f["spec"]) for f in r.json()["filters"]] == \
         [(f["name"], f["icon"], f["spec"]) for f in doc["filters"]]
     # een bestand dat niet klopt: niets toegevoegd
-    bad = [b"geen json", json.dumps({"format": "iets"}).encode(), json.dumps({**doc, "version": 2}).encode(),
+    bad = [b"geen json", json.dumps({"format": "iets"}).encode(), json.dumps({**doc, "version": 3}).encode(),
            json.dumps({**doc, "filters": [doc["filters"][0], {"name": "x", "spec": {"days": 2}}]}).encode(),
            b"{" + b" " * (1 << 20) + b"}"]
     for body in bad:

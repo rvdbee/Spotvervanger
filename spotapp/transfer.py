@@ -61,8 +61,9 @@ from .i18n import N_
 
 log = logging.getLogger("spotapp")
 
-# 2 (9.3b5): spotteridentiteit per spot + spot_keys; 3 (9.3b6): Mijn filters (tabel filters, mag ontbreken)
-DB_FORMAT, DB_FORMAT_VERSION = "spotvervanger-database", 3
+# 2 (9.3b5): spotteridentiteit per spot + spot_keys; 3 (9.3b6): Mijn filters (tabel filters, mag ontbreken);
+# 4 (9.6): mappen voor Mijn filters (filters.folder + tabel filter_folders, mogen ontbreken)
+DB_FORMAT, DB_FORMAT_VERSION = "spotvervanger-database", 4
 ID_FORMAT, ID_FORMAT_VERSION = "spotvervanger-identity", 1
 CIPHER = "argon2id-hmac-sha256-ctr-etm"
 KEY_TYPE = "rsa"                       # Spotnet: RSA van 384 bits (signing.KEY_BITS)
@@ -87,7 +88,9 @@ DEVICE_SETTINGS = {"nntp_host", "nntp_port", "nntp_ssl", "nntp_user", "nntp_pass
                    # Sinds 9.5: het downloadprogramma (SABnzbd, NZBGet of een map) hoort ook bij het apparaat
                    "download_client", "nzbget_url", "nzbget_user", "nzbget_pass", "nzbget_cat_films",
                    "nzbget_cat_series", "nzbget_cat_other", "nzb_dir", "nzb_dir_films",
-                   "nzb_dir_series"} | SECRET_KEYS
+                   "nzb_dir_series",
+                   # Sinds 9.6: de Newznab-API (met zijn eigen API-key) zet je per apparaat aan
+                   "newznab_enabled", "newznab_ids"} | SECRET_KEYS
 IDENTITY_SETTINGS = ("spot_name", "comment_name")   # horen bij de spotteridentiteit
 DEVICE_RUNTIME = ("notice_snooze", "notice_major_seen")
 DATA_RUNTIME = ("withdraw_sweep",)                  # zegt iets over de spots zelf: gaat mee
@@ -120,12 +123,16 @@ TABLES: dict[str, list[tuple[str, str]]] = {
     "state": [("key", "TEXT"), ("value", "TEXT?")],   # runtime-waarden over de spots zelf (DATA_RUNTIME)
     # Sinds 9.3b6: Mijn filters (spec = JSON, bij importeren opnieuw nagekeken)
     "filters": [("id", "INTEGER"), ("name", "TEXT"), ("icon", "TEXT"), ("pos", "INTEGER"), ("spec", "TEXT"),
-                ("show_new", "INTEGER")],
+                ("show_new", "INTEGER"), ("folder", "INTEGER?")],
+    # Sinds 9.6: mappen voor Mijn filters (naam en pictogram worden bij importeren opnieuw nagekeken)
+    "filter_folders": [("id", "INTEGER"), ("name", "TEXT"), ("icon", "TEXT"), ("pos", "INTEGER")],
 }
 REQUIRED = ("spots", "withdrawn", "blocked", "settings", "state")
 # Een export van 9.3b3/9.3b4 (formaat 1): spots zonder spotteridentiteit, geen spot_keys. Die blijft te importeren;
 # de spots krijgen dan hun spotter-ID bij het aanvullen (service.SpotService._backfill).
 V1_SPOT_COLUMNS = [c for c in TABLES["spots"] if c[0] not in ("key_id", "sig")]
+# Een export van 9.3b6 t/m 9.5 (formaat 3): filters zonder map
+V3_FILTER_COLUMNS = [c for c in TABLES["filters"] if c[0] != "folder"]
 
 
 class TransferError(Exception):
@@ -401,7 +408,9 @@ def create_sql(table: str, schema: str = "", columns: list[tuple[str, str]] | No
 
 
 def _known_table(name: str, sql: str) -> bool:
-    return name in TABLES and (sql == create_sql(name) or (name == "spots" and sql == create_sql(name, columns=V1_SPOT_COLUMNS)))
+    return name in TABLES and (sql == create_sql(name)
+                               or (name == "spots" and sql == create_sql(name, columns=V1_SPOT_COLUMNS))
+                               or (name == "filters" and sql == create_sql(name, columns=V3_FILTER_COLUMNS)))
 
 
 def _import_keys(c: sqlite3.Connection) -> int:
@@ -801,7 +810,7 @@ class Transfer:
             src.executemany("INSERT INTO x.settings(key, value) VALUES (?, ?)",
                             [(k, v) for k, v in settings_rows if k in keep])
             for t in ("spot_keys", "withdrawn", "blocked", "comments", "comment_scans", "downloads", "sync_state",
-                      "own_spots", "filters"):
+                      "own_spots", "filters", "filter_folders"):
                 if t not in tables:
                     continue
                 where = f" WHERE grp IN ({','.join('?' * len(SYNC_KEYS))})" if t == "sync_state" else ""
@@ -1118,15 +1127,24 @@ class Transfer:
                     own = [{**r, "spotter": r["spotter"] or sid} for r in self._own_rows()]
                     c.executemany(f"INSERT OR IGNORE INTO main.own_spots({_columns('own_spots')}) VALUES "
                                   f"({','.join('?' * len(_OWN_FIELDS))})", [[r[f] for f in _OWN_FIELDS] for r in own])
-                # Mijn filters: die uit het bestand (elk opnieuw nagekeken), of anders die van dit apparaat
-                rows = []
+                # Mijn filters (en sinds 9.6 hun mappen): die uit het bestand (elk opnieuw nagekeken), of anders
+                # die van dit apparaat
+                rows, folders = [], []
                 if "filters" in have:
-                    rows = c.execute("SELECT CAST(name AS TEXT), CAST(icon AS TEXT), CAST(spec AS TEXT), "
-                                     "IFNULL(CAST(show_new AS INTEGER), 1) FROM imp.filters "
+                    folder = ("CAST(folder AS INTEGER)" if "folder" in
+                              {r[1] for r in c.execute("PRAGMA imp.table_info(filters)")} else "NULL")
+                    rows = c.execute(f"SELECT CAST(name AS TEXT), CAST(icon AS TEXT), CAST(spec AS TEXT), "
+                                     f"IFNULL(CAST(show_new AS INTEGER), 1), {folder} FROM imp.filters "
                                      "ORDER BY CAST(pos AS INTEGER), CAST(id AS INTEGER)").fetchall()
+                    if "filter_folders" in have:
+                        folders = c.execute("SELECT CAST(id AS INTEGER), CAST(name AS TEXT), CAST(icon AS TEXT) "
+                                            "FROM imp.filter_folders ORDER BY CAST(pos AS INTEGER), "
+                                            "CAST(id AS INTEGER)").fetchall()
                 if not rows:
-                    rows = live.execute("SELECT name, icon, spec, show_new FROM filters ORDER BY pos, id").fetchall()
-                self._import_filters(new, rows)
+                    rows = live.execute("SELECT name, icon, spec, show_new, folder FROM filters "
+                                        "ORDER BY pos, id").fetchall()
+                    folders = live.execute("SELECT id, name, icon FROM filter_folders ORDER BY pos, id").fetchall()
+                self._import_filters(new, rows, folders)
             spots = c.execute("SELECT COUNT(*) FROM main.spots").fetchone()[0]
             c.execute("DETACH DATABASE imp")
             c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -1150,17 +1168,25 @@ class Transfer:
         return {**info, "restart": bool(self.restart)}
 
     @staticmethod
-    def _import_filters(new: DB, rows: list) -> int:
-        """Filters in de nieuwe database: alleen wat clean_filter goedkeurt (een kapot filter valt weg)."""
+    def _import_filters(new: DB, rows: list, folders: list = ()) -> int:
+        """Filters (en hun mappen) in de nieuwe database: alleen wat clean_filter en clean_folder goedkeuren (een
+        kapot filter valt weg; een filter in een kapotte of onbekende map komt zonder map)."""
+        ids: dict[int, int] = {}
+        for fid, name, icon in list(folders)[:myfilters.MAX_FOLDERS]:
+            try:
+                ids[fid] = new.add_folder(myfilters.clean_folder({"name": name or "", "icon": icon or ""}),
+                                          commit=False)
+            except (ValueError, TypeError):
+                log.warning("Map %r niet geïmporteerd: klopt niet", str(name)[:40])
         n = 0
-        for name, icon, spec, show_new in rows[:myfilters.MAX_FILTERS]:
+        for name, icon, spec, show_new, folder in rows[:myfilters.MAX_FILTERS]:
             try:
                 f = myfilters.clean_filter({"name": name or "", "icon": icon or "", "show_new": bool(show_new),
                                             "spec": json.loads(spec or "{}")})
             except (ValueError, TypeError):  # ook FilterError
                 log.warning("Filter %r niet geïmporteerd: klopt niet", str(name)[:40])
                 continue
-            new.add_filter(f, commit=False)
+            new.add_filter(f, commit=False, folder=ids.get(folder))
             n += 1
         return n
 

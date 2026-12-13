@@ -47,6 +47,7 @@ const state = {
   desc: false,         // vinkje "Ook zoeken in omschrijvingen" (bewaard in de browser)
   filter: 0,           // open eigen filter (Mijn filters), 0 = geen
   filters: [],         // Mijn filters, met het aantal nieuwe spots (komt met de status)
+  folders: [],         // ...en hun mappen (sinds 9.6)
   sort: "new",         // volgorde van de lijst (klik op een kolomkop); "new" = nieuwste eerst
   next: null,          // verder laden: {before} of {offset} voor de volgende bladzijde, of null
   loaded: 0,           // aantal spots in de lijst (alle bladzijden samen)
@@ -1147,21 +1148,34 @@ function renderCats() {
   // Mijn filters: alleen het aantal nieuwe spots (een totaal per filter zou bij elke keer verversen te lang duren)
   const fitem = (f) => `<a href="#" data-filter="${f.id}" class="f-item ${state.view === "list" && state.filter === f.id ? "on" : ""} ${f.new ? "has-new" : ""}">
     <span class="lbl"><span class="f-ico">${esc(f.icon || "▸")}</span>${esc(f.name)}</span><span class="n">${nnHtml(f.new, 1000)}<span class="f-edit" data-edit-filter="${f.id}" title="${esc(t("Filter bewerken"))}">✎</span></span></a>`;
+  // Mappen (sinds 9.6): in- en uitklappen onthoudt deze browser. Dichtgeklapt staat het aantal nieuwe ernaast.
+  const closed = foldersClosed();
+  const inFolder = (id) => state.filters.filter((f) => (f.folder || 0) === id);
+  const folderItem = (d) => {
+    const fs = inFolder(d.id), open = !closed.has(d.id), nn = fs.reduce((a, f) => a + (f.new || 0), 0);
+    return `<a href="#" data-folder="${d.id}" class="fo-item ${!open && nn ? "has-new" : ""}" aria-expanded="${open}">
+      <span class="lbl"><span class="fo-arrow">${open ? "▾" : "▸"}</span><span class="f-ico">${esc(d.icon || "📁")}</span>${esc(d.name)}</span><span class="n">${open ? "" : nnHtml(nn, 1000)}<span class="f-edit" data-edit-folder="${d.id}" title="${esc(t("Map bewerken"))}">✎</span></span></a>`
+      + (open ? `<div class="fo-kids">${fs.map(fitem).join("") || `<span class="f-empty muted">${esc(t("Lege map"))}</span>`}</div>` : "");
+  };
   $("#cats").innerHTML = item("", t("Alles"), sum(st.counts), sum(nc))
     + Object.entries(st.labels).filter(([k]) => !hiddenCat(k)).map(([k, l]) => item(k, t(l), st.counts[k], nc[k])).join("")
-    + `<div class="cats-head"><span>${esc(t("Mijn filters"))}</span><button type="button" class="icon-btn" data-new-filter title="${esc(t("Nieuw filter"))}">+</button></div>`
-    + (state.filters.length ? state.filters.map(fitem).join("")
+    + `<div class="cats-head"><span>${esc(t("Mijn filters"))}</span><span><button type="button" class="icon-btn fo-new" data-new-folder title="${esc(t("Nieuwe map"))}">📁</button><button type="button" class="icon-btn" data-new-filter title="${esc(t("Nieuw filter"))}">+</button></span></div>`
+    + (state.filters.length || state.folders.length ? state.folders.map(folderItem).join("") + inFolder(0).map(fitem).join("")
       : `<a href="#" class="f-empty muted" data-new-filter>${esc(t("Nog geen filters. Maak er een met +"))}</a>`)
     + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history")
     + item("", t("Mijn spots"), "", 0, "own");
 }
 $("#cats").addEventListener("click", (e) => {
   if (e.target.closest("[data-new-filter]")) { e.preventDefault(); return openFilterDialog(0); }
+  if (e.target.closest("[data-new-folder]")) { e.preventDefault(); return openFolderDialog(0); }
   const edit = e.target.closest("[data-edit-filter]");
   if (edit) { e.preventDefault(); return openFilterDialog(+edit.dataset.editFilter); }
+  const editFolder = e.target.closest("[data-edit-folder]");
+  if (editFolder) { e.preventDefault(); return openFolderDialog(+editFolder.dataset.editFolder); }
   const a = e.target.closest("a");
   if (!a) return;
   e.preventDefault();
+  if (a.dataset.folder) return toggleFolder(+a.dataset.folder);
   if (a.dataset.filter) return openFilter(+a.dataset.filter);
   leaveFilter();
   state.category = a.dataset.cat;
@@ -1170,6 +1184,104 @@ $("#cats").addEventListener("click", (e) => {
   refreshCurrent();
   setMenu(false);
 });
+
+// ---------- Mappen voor Mijn filters (sinds 9.6) ----------
+const FOLDERS_CLOSED = "spotapp-folders-closed";
+function foldersClosed() {
+  try { return new Set(JSON.parse(localStorage.getItem(FOLDERS_CLOSED) || "[]")); } catch { return new Set(); }
+}
+function toggleFolder(id) {
+  const closed = foldersClosed();
+  if (closed.has(id)) closed.delete(id); else closed.add(id);
+  try { localStorage.setItem(FOLDERS_CLOSED, JSON.stringify([...closed])); } catch { /* dan alleen nu */ }
+  renderCats();
+}
+function setFilters(r) {
+  state.filters = r.filters;
+  state.folders = r.folders || state.folders;
+}
+const fo = { id: 0, icon: "", del: false };
+const foForm = $("#fo-form");
+async function openFolderDialog(id) {
+  let opt;
+  try { opt = await ensureOptions(); } catch (err) { return toastError(err); }
+  const d = id ? state.folders.find((x) => x.id === id) : null;
+  if (id && !d) return toast(esc(t("Deze map bestaat niet meer")), "err");
+  Object.assign(fo, { id: d ? d.id : 0, icon: d ? d.icon : "", del: false });
+  $("#fo-title").textContent = d ? t("Map bewerken") : t("Nieuwe map");
+  foForm.elements.name.value = d ? d.name : "";
+  $("#fo-icons").innerHTML = opt.icons.map((ic) => `<button type="button" data-icon="${esc(ic)}" title="${esc(ic ? "" : t("Geen"))}">${ic ? esc(ic) : "∅"}</button>`).join("");
+  renderFoIcons();
+  $("#fo-delete").classList.toggle("hidden", !d);
+  $("#fo-delete").textContent = t("Verwijderen");
+  $("#fo-del-box").classList.add("hidden");
+  $("#fo-move").classList.toggle("hidden", !d || state.folders.length < 2);
+  foError("");
+  $("#folder-dlg").classList.remove("hidden");
+  foForm.elements.name.focus();
+}
+function renderFoIcons() {
+  for (const b of $$("#fo-icons button")) b.classList.toggle("on", b.dataset.icon === fo.icon);
+}
+function foError(text) {
+  $("#fo-err").textContent = text || "";
+  $("#fo-err").classList.toggle("hidden", !text);
+}
+$("#fo-icons").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-icon]");
+  if (!b) return;
+  fo.icon = b.dataset.icon;
+  renderFoIcons();
+});
+foForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("#fo-save");
+  btn.disabled = true;
+  try {
+    const r = await api(fo.id ? `/api/folders/${fo.id}` : "/api/folders",
+      { method: fo.id ? "PUT" : "POST", body: { name: foForm.elements.name.value, icon: fo.icon } });
+    setFilters(r);
+    if (!fo.id) {  // een nieuwe map staat open
+      const closed = foldersClosed();
+      closed.delete(r.id);
+      try { localStorage.setItem(FOLDERS_CLOSED, JSON.stringify([...closed])); } catch { /* leeg */ }
+    }
+    $("#folder-dlg").classList.add("hidden");
+    renderCats();
+    toast(esc(t("Map opgeslagen")), "ok");
+  } catch (err) { foError(err.message); } finally { btn.disabled = false; }
+});
+$("#fo-delete").onclick = async () => {
+  const b = $("#fo-delete"), n = state.filters.filter((f) => f.folder === fo.id).length;
+  if (!fo.del) {  // eerst vragen wat er met de filters erin moet gebeuren, en bevestigen
+    fo.del = true;
+    if (n) {
+      $("#fo-del-hint").textContent = t(n === 1 ? "In deze map staat {n} filter. Wat moet daarmee gebeuren?"
+        : "In deze map staan {n} filters. Wat moet daarmee gebeuren?", { n: fmtNum(n) });
+      foForm.elements.del.value = "keep";
+      $("#fo-del-box").classList.remove("hidden");
+    }
+    b.textContent = t("Zeker weten? Klik nog een keer");
+    return;
+  }
+  try {
+    const what = n ? foForm.elements.del.value : "keep";
+    const r = await api(`/api/folders/${fo.id}?filters=${what}`, { method: "DELETE" });
+    setFilters(r);
+    $("#folder-dlg").classList.add("hidden");
+    if (state.filter && !curFilter()) { leaveFilter(); loadList().catch(toastError); }
+    renderCats();
+    toast(esc(t("Map verwijderd")), "ok");
+  } catch (err) { foError(err.message); }
+};
+for (const [id, step] of [["#fo-up", -1], ["#fo-down", 1]]) {
+  $(id).onclick = async () => {
+    try {
+      setFilters(await api(`/api/folders/${fo.id}/move`, { method: "POST", body: { step } }));
+      renderCats();
+    } catch (err) { foError(err.message); }
+  };
+}
 
 // ---------- Mijn filters ----------
 // Een filter openen zet periode, kwaliteit, NL-ondertitels en "verberg verstuurd" in de zijbalk op de waarden van
@@ -1289,6 +1401,10 @@ async function openFilterDialog(id, preset = null) {
   el.nlsub.checked = spec.nlsub;
   el.hide_dl.checked = spec.hide_dl;
   el.show_new.checked = f ? f.show_new : true;
+  el.folder.innerHTML = `<option value="">${esc(t("Geen map"))}</option>`
+    + state.folders.map((d) => `<option value="${d.id}">${esc((d.icon ? d.icon + " " : "") + d.name)}</option>`).join("");
+  el.folder.value = String(f ? f.folder || "" : preset?.folder || "");
+  $("#fd-folder-box").classList.toggle("hidden", !state.folders.length);
   $("#fd-desc-box").classList.toggle("hidden", !state.status?.desc_search && !spec.desc);
   $("#fd-icons").innerHTML = opt.icons.map((ic) => `<button type="button" data-icon="${esc(ic)}" title="${esc(ic ? "" : t("Geen"))}">${ic ? esc(ic) : "∅"}</button>`).join("");
   $("#fd-delete").classList.toggle("hidden", !f);
@@ -1400,14 +1516,15 @@ fdForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const spec = fdSpec(), problem = sizeProblem(spec);
   if (problem) return fdError(problem);
-  const body = { name: fdForm.elements.name.value, icon: fd.icon, show_new: fdForm.elements.show_new.checked, spec };
+  const body = { name: fdForm.elements.name.value, icon: fd.icon, show_new: fdForm.elements.show_new.checked, spec,
+    folder: +fdForm.elements.folder.value || null };
   const btn = $("#fd-save");
   btn.disabled = true;
   try {
     const r = await api(fd.id ? `/api/filters/${fd.id}` : "/api/filters", { method: fd.id ? "PUT" : "POST", body });
     clearTimeout(fd.timer);
     fd.seq++;
-    state.filters = r.filters;
+    setFilters(r);
     $("#filter-dlg").classList.add("hidden");
     if (fd.id && state.filter === fd.id) {  // het open filter is aangepast: zijbalk en lijst opnieuw
       state.filter = 0;
@@ -1427,7 +1544,7 @@ $("#fd-delete").onclick = async () => {
   }
   try {
     const r = await api(`/api/filters/${fd.id}`, { method: "DELETE" });
-    state.filters = r.filters;
+    setFilters(r);
     $("#filter-dlg").classList.add("hidden");
     if (state.filter === fd.id) { leaveFilter(); loadList().catch(toastError); }
     renderCats();
@@ -1437,8 +1554,7 @@ $("#fd-delete").onclick = async () => {
 for (const [id, step] of [["#fd-up", -1], ["#fd-down", 1]]) {
   $(id).onclick = async () => {
     try {
-      const r = await api(`/api/filters/${fd.id}/move`, { method: "POST", body: { step } });
-      state.filters = r.filters;
+      setFilters(await api(`/api/filters/${fd.id}/move`, { method: "POST", body: { step } }));
       renderCats();
     } catch (err) { fdError(err.message); }
   };
@@ -1450,9 +1566,10 @@ $("#btn-save-filter").onclick = () => {
   setMenu(false);
   openFilterDialog(0, { ...base, category: state.filter ? base.category : state.category, q: words,
     desc: base.desc || (descOn() && !!state.q), days: state.days, min_res: state.minRes, nlsub: state.nlsub,
-    hide_dl: state.hideDl, name: state.q || "" });
+    hide_dl: state.hideDl, name: state.q || "", folder: curFilter()?.folder || "" });
 };
-// Instellingen > Mijn filters > Filters importeren
+// Instellingen > Mijn filters > Filters importeren: een bestand van Spotvervanger (JSON) komt meteen binnen; een
+// XML-bestand van Spotweb of Spotnet eerst in een venster, waarin je per filter ziet wat er overkomt (sinds 9.6)
 $("#filters-import").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   e.target.value = "";
@@ -1461,14 +1578,55 @@ $("#filters-import").addEventListener("change", async (e) => {
   res.textContent = "";
   try {
     if (file.size > 1 << 20) throw new Error(t("Dit is geen filterbestand van Spotvervanger"));
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const head = new TextDecoder().decode(buf.slice(0, 200)).replace(/[\ufeff\ufffd\0]/g, "").trimStart();
+    if (head.startsWith("<") || /\.xml$/i.test(file.name)) return await previewImport(buf);
+    const text = new TextDecoder().decode(buf);
     let doc;
-    try { doc = JSON.parse(await file.text()); } catch { throw new Error(t("Dit is geen filterbestand van Spotvervanger")); }
+    try { doc = JSON.parse(text); } catch { throw new Error(t("Dit is geen filterbestand van Spotvervanger")); }
     const r = await api("/api/filters/import", { method: "POST", body: doc });
-    state.filters = r.filters;
+    setFilters(r);
     renderCats();
     res.textContent = t(r.added === 1 ? "{n} filter toegevoegd" : "{n} filters toegevoegd", { n: fmtNum(r.added) });
   } catch (err) { res.textContent = err.message; }
 });
+const im = { items: [] };
+async function previewImport(buf) {
+  await ensureOptions();
+  let bin = "";  // als base64: zo komt het bestand byte voor byte aan (Spotnet kan UTF-16 gebruiken)
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  const data = await api("/api/filters/import/preview", { method: "POST", body: { b64: btoa(bin) } });
+  im.items = data.items;
+  $("#im-title").textContent = data.source === "spotweb" ? t("Filters overnemen uit Spotweb") : t("Filters overnemen uit Spotnet");
+  $("#im-hint").textContent = t("Kies welke filters je wilt toevoegen. Bij elk filter staat wat er niet overkwam.")
+    + (data.more ? " " + t("Het bestand heeft meer dan {n} filters; alleen de eerste {n} staan hier.", { n: fmtNum(im.items.length) }) : "");
+  $("#im-list").innerHTML = im.items.map((it, i) => {
+    const notes = it.notes.map((n) => `<li>${esc(n)}</li>`).join("");
+    return `<label class="im-item ${it.skip ? "skip" : ""}"><input type="checkbox" data-i="${i}" ${it.on ? "checked" : ""} ${it.skip ? "disabled" : ""}>
+      <span class="im-body"><b>${esc(it.icon || "▸")} ${esc(it.name)}</b>${it.folder ? ` <span class="muted small">📁 ${esc(it.folder.name)}</span>` : ""}
+      <span class="im-chips">${it.skip ? "" : filterChips(it.spec) || `<span class="chip">${esc(t("Alles"))}</span>`}</span>
+      ${it.skip ? `<span class="err-text small">${esc(it.skip)}</span>` : ""}${notes ? `<ul class="im-notes muted small">${notes}</ul>` : ""}</span></label>`;
+  }).join("") || `<p class="muted">${esc(t("Geen filters gevonden in dit bestand."))}</p>`;
+  $("#im-err").classList.add("hidden");
+  $("#import-dlg").classList.remove("hidden");
+}
+$("#im-all").onclick = () => $$("#im-list input:not(:disabled)").forEach((x) => { x.checked = true; });
+$("#im-none").onclick = () => $$("#im-list input").forEach((x) => { x.checked = false; });
+$("#im-add").onclick = async () => {
+  const items = $$("#im-list input:checked").map((x) => im.items[+x.dataset.i])
+    .map((it) => ({ name: it.name, icon: it.icon, show_new: it.show_new, spec: it.spec, folder: it.folder }));
+  const err = $("#im-err");
+  if (!items.length) { err.textContent = t("Vink eerst een of meer filters aan."); return err.classList.remove("hidden"); }
+  try {
+    const r = await api("/api/filters/import/apply", { method: "POST", body: { items } });
+    setFilters(r);
+    renderCats();
+    $("#import-dlg").classList.add("hidden");
+    const msg = t(r.added === 1 ? "{n} filter toegevoegd" : "{n} filters toegevoegd", { n: fmtNum(r.added) });
+    $("#filters-res").textContent = msg;
+    toast(esc(msg), "ok");
+  } catch (e) { err.textContent = e.message; err.classList.remove("hidden"); }
+};
 
 for (const [id, key] of [["#f-days", "days"], ["#f-res", "minRes"]]) {
   $(id).addEventListener("click", (e) => {
@@ -1519,7 +1677,9 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     // Het bovenste venster eerst: Overzetten ligt boven Instellingen
     if (!$("#transfer").classList.contains("hidden")) return closeTransfer();
-    if (!$("#filter-dlg").classList.contains("hidden")) return $("#filter-dlg").classList.add("hidden");
+    for (const id of ["#folder-dlg", "#import-dlg", "#filter-dlg"]) {
+      if (!$(id).classList.contains("hidden")) return $(id).classList.add("hidden");
+    }
     for (const id of ["#drawer", "#settings", "#update", "#post-spot"]) $(id).classList.add("hidden");
     closeNotice();
     setMenu(false);
@@ -1545,6 +1705,7 @@ async function loadStatus(pending, background = false) {
   const st = await (pending || api("/api/status", { background }));
   state.status = st;
   state.filters = st.filters || [];
+  state.folders = st.folders || [];
   if (applyDownload()) {  // ander downloadprogramma gekozen (ook in een ander tabblad): knoppen opnieuw
     if (state.view === "list") renderRows();
     else if (state.view === "series" && state.show) renderShow();
@@ -1684,8 +1845,46 @@ async function openSettings() {
   loadSecurity();
   loadDesc(true);
   loadXferState();
+  loadNewznab();
   $("#settings").classList.remove("hidden");
 }
+
+// ---------- Newznab-API (sinds 9.6): wat je in Sonarr, Radarr of Prowlarr invult ----------
+const nz = { info: null };
+async function loadNewznab(info) {
+  try { nz.info = info || await api("/api/newznab"); } catch { nz.info = null; }
+  renderNewznab();
+}
+function renderNewznab() {
+  const on = $("#nz-on").checked, i = nz.info;
+  $("#nz-info").classList.toggle("hidden", !on || !i || !i.key);
+  if (!i) return;
+  $("#nz-url").textContent = location.origin + i.path;
+  $("#nz-path").textContent = i.api_path;
+  $("#nz-key").textContent = i.key;
+}
+$("#nz-on").addEventListener("change", async () => {
+  if ($("#nz-on").checked && nz.info && !nz.info.key) {  // meteen een key, dan kun je hem alvast overnemen
+    try { nz.info = await api("/api/newznab/key", { method: "POST" }); } catch (err) { toastError(err); }
+  }
+  renderNewznab();
+});
+$("#nz-new").onclick = async (e) => {
+  const b = e.target;
+  if (!b.dataset.sure) {  // eerst bevestigen: de oude key werkt daarna niet meer
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Sonarr en dergelijke hebben dan de nieuwe nodig");
+    return;
+  }
+  delete b.dataset.sure;
+  b.textContent = t("Nieuwe API-key maken");
+  try { loadNewznab(await api("/api/newznab/key", { method: "POST" })); toast(esc(t("Nieuwe API-key gemaakt")), "ok"); }
+  catch (err) { toastError(err); }
+};
+$("#nz-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(nz.info?.key || ""); toast(esc(t("API-key gekopieerd")), "ok"); }
+  catch { toast(esc(t("Kopiëren lukt hier niet; selecteer de key en kopieer hem zelf.")), "err"); }
+};
 
 // ---------- Windows-integratie: snelkoppeling op het bureaublad (alleen onder Windows) ----------
 async function loadWindows(info) {

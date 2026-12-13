@@ -254,7 +254,15 @@ CREATE TABLE IF NOT EXISTS filters (
     spec        TEXT NOT NULL DEFAULT '{}',
     show_new    INTEGER NOT NULL DEFAULT 1,   -- aantal nieuwe spots (+) in de zijbalk tonen
     created     INTEGER NOT NULL DEFAULT 0,
-    updated     INTEGER NOT NULL DEFAULT 0
+    updated     INTEGER NOT NULL DEFAULT 0,
+    folder      INTEGER                       -- sinds 9.6: map (filter_folders.id), NULL = geen map
+);
+-- Sinds 9.6: mappen voor Mijn filters (één niveau)
+CREATE TABLE IF NOT EXISTS filter_folders (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    icon        TEXT NOT NULL DEFAULT '',
+    pos         INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -321,9 +329,12 @@ DEFAULT_SETTINGS = {
     "desc_days": 90,            # ...zoveel dagen terug (30, 90, 365, 1095, 1825, 3650; 0 = alles)
     "desc_connections": 2,      # ...met zoveel eigen verbindingen met de Usenet-server
     "id_backfill": True,        # spotteridentiteit van oudere spots aanvullen (service.SpotService._backfill)
+    "newznab_enabled": False,   # Newznab-API voor Sonarr, Radarr enz. (sinds 9.6, zie newznab.py)
+    "newznab_key": "",          # ...met deze API-key (maakt de app zelf)
+    "newznab_ids": False,       # ...en zoeken op ID: titel opzoeken bij TVMaze of IMDb (alleen het ID gaat naar buiten)
 }
 
-SECRET_KEYS = {"nntp_pass", "sab_apikey", "nzbget_pass"}
+SECRET_KEYS = {"nntp_pass", "sab_apikey", "nzbget_pass", "newznab_key"}
 
 
 _FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
@@ -463,6 +474,9 @@ class DB:
                 c.execute("ALTER TABLE spots ADD COLUMN sig INTEGER NOT NULL DEFAULT 0")
             for stmt in _split_sql(KEY_SCHEMA):
                 c.execute(stmt)
+            if "folder" not in {r[1] for r in c.execute("PRAGMA table_info(filters)")}:
+                # 9.6: filters in mappen (alleen een kolom erbij: 9.5 kan de database nog gewoon gebruiken)
+                c.execute("ALTER TABLE filters ADD COLUMN folder INTEGER")
             if "spotter" not in {r[1] for r in c.execute("PRAGMA table_info(own_spots)")}:
                 # 9.3b3: met welke sleutel een eigen spot geplaatst is. Na het overzetten van een andere
                 # spotteridentiteit kan een spot van de vorige sleutel niet meer worden ingetrokken. Leeg = de
@@ -1217,10 +1231,11 @@ class DB:
             "AND hidden = 0",
             (floor, int(after)))}
 
-    # --- Mijn filters (sinds 9.3b6, zie filters.py) ---
+    # --- Mijn filters (sinds 9.3b6, zie filters.py); mappen sinds 9.6 ---
     def list_filters(self) -> list[dict]:
         out = []
-        for r in self.conn().execute("SELECT id, name, icon, pos, spec, show_new FROM filters ORDER BY pos, id"):
+        for r in self.conn().execute("SELECT id, name, icon, pos, spec, show_new, folder FROM filters "
+                                     "ORDER BY pos, id"):
             d = dict(r)
             try:
                 d["spec"] = json.loads(d["spec"])
@@ -1233,25 +1248,40 @@ class DB:
     def get_filter(self, fid: int) -> dict | None:
         return next((f for f in self.list_filters() if f["id"] == fid), None)
 
-    def add_filter(self, f: dict, commit: bool = True) -> int:
-        """f = filters.clean_filter(...). Achteraan in de zijbalk. commit=False: binnen een lopende transactie."""
+    def _folder_or_none(self, c: sqlite3.Connection, folder) -> int | None:
+        """Een bestaande map, of None (geen map). Een map die niet (meer) bestaat: geen map."""
+        if folder in (None, 0, ""):
+            return None
+        row = c.execute("SELECT id FROM filter_folders WHERE id = ?", (int(folder),)).fetchone()
+        return row[0] if row else None
+
+    def add_filter(self, f: dict, commit: bool = True, folder: int | None = None) -> int:
+        """f = filters.clean_filter(...). Achteraan in de zijbalk (in zijn map). commit=False: binnen een lopende
+        transactie."""
         c = self.conn()
         now = int(time.time())
         pos = (c.execute("SELECT MAX(pos) FROM filters").fetchone()[0] or 0) + 1
-        cur = c.execute("INSERT INTO filters(name, icon, pos, spec, show_new, created, updated) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        cur = c.execute("INSERT INTO filters(name, icon, pos, spec, show_new, created, updated, folder) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                         (f["name"], f["icon"], pos, json.dumps(f["spec"], ensure_ascii=False),
-                         int(f["show_new"]), now, now))
+                         int(f["show_new"]), now, now, self._folder_or_none(c, folder)))
         if commit:
             c.commit()
         return cur.lastrowid
 
-    def update_filter(self, fid: int, f: dict) -> bool:
+    def update_filter(self, fid: int, f: dict, folder=...) -> bool:
+        """folder: weglaten = map blijft; None = geen map; anders het id van een map (komt dan achteraan)."""
         c = self.conn()
         with c:
             n = c.execute("UPDATE filters SET name = ?, icon = ?, spec = ?, show_new = ?, updated = ? WHERE id = ?",
                           (f["name"], f["icon"], json.dumps(f["spec"], ensure_ascii=False), int(f["show_new"]),
                            int(time.time()), int(fid))).rowcount
+            if n and folder is not ...:
+                new = self._folder_or_none(c, folder)
+                old = c.execute("SELECT folder FROM filters WHERE id = ?", (int(fid),)).fetchone()[0]
+                if new != old:
+                    pos = (c.execute("SELECT MAX(pos) FROM filters").fetchone()[0] or 0) + 1
+                    c.execute("UPDATE filters SET folder = ?, pos = ? WHERE id = ?", (new, pos, int(fid)))
         return n > 0
 
     def delete_filter(self, fid: int) -> bool:
@@ -1260,16 +1290,78 @@ class DB:
             return c.execute("DELETE FROM filters WHERE id = ?", (int(fid),)).rowcount > 0
 
     def move_filter(self, fid: int, step: int) -> bool:
-        """Een plek omhoog (step -1) of omlaag (+1) in de zijbalk."""
+        """Een plek omhoog (step -1) of omlaag (+1) in de zijbalk, binnen zijn eigen map (of zonder map)."""
         c = self.conn()
         with c:
-            ids = [r[0] for r in c.execute("SELECT id FROM filters ORDER BY pos, id")]
+            row = c.execute("SELECT folder FROM filters WHERE id = ?", (int(fid),)).fetchone()
+            if not row:
+                return False
+            ids = [r[0] for r in c.execute("SELECT id FROM filters WHERE folder IS ? ORDER BY pos, id", (row[0],))]
+            i = ids.index(int(fid))
+            j = max(0, min(len(ids) - 1, i + (1 if step > 0 else -1)))
+            ids[i], ids[j] = ids[j], ids[i]
+            # Alleen de plekken van deze groep onderling wisselen; de andere filters houden hun nummer
+            slots = sorted(r[0] for r in c.execute(
+                f"SELECT pos FROM filters WHERE id IN ({','.join('?' * len(ids))})", ids))
+            if len(set(slots)) != len(slots):  # dubbele nummers (oud): eerst alles opnieuw nummeren
+                order = [r[0] for r in c.execute("SELECT id FROM filters ORDER BY pos, id")]
+                c.executemany("UPDATE filters SET pos = ? WHERE id = ?", [(p + 1, x) for p, x in enumerate(order)])
+                slots = sorted(r[0] for r in c.execute(
+                    f"SELECT pos FROM filters WHERE id IN ({','.join('?' * len(ids))})", ids))
+            c.executemany("UPDATE filters SET pos = ? WHERE id = ?", list(zip(slots, ids)))
+        return True
+
+    def list_folders(self) -> list[dict]:
+        return [dict(r) for r in self.conn().execute(
+            "SELECT id, name, icon, pos FROM filter_folders ORDER BY pos, id")]
+
+    def add_folder(self, f: dict, commit: bool = True) -> int:
+        """f = filters.clean_folder(...). Onderaan de mappen."""
+        c = self.conn()
+        pos = (c.execute("SELECT MAX(pos) FROM filter_folders").fetchone()[0] or 0) + 1
+        cur = c.execute("INSERT INTO filter_folders(name, icon, pos) VALUES (?, ?, ?)", (f["name"], f["icon"], pos))
+        if commit:
+            c.commit()
+        return cur.lastrowid
+
+    def folder_named(self, name: str) -> int | None:
+        row = self.conn().execute("SELECT id FROM filter_folders WHERE name = ? COLLATE NOCASE ORDER BY pos, id",
+                                  (name,)).fetchone()
+        return row[0] if row else None
+
+    def update_folder(self, fid: int, f: dict) -> bool:
+        c = self.conn()
+        with c:
+            return c.execute("UPDATE filter_folders SET name = ?, icon = ? WHERE id = ?",
+                             (f["name"], f["icon"], int(fid))).rowcount > 0
+
+    def delete_folder(self, fid: int, with_filters: bool = False) -> int | None:
+        """Map weg. De filters erin gaan naar 'geen map' (achteraan), of met with_filters ook weg. Geeft het
+        aantal filters dat erin stond, of None als de map niet bestaat."""
+        c = self.conn()
+        with c:
+            if not c.execute("SELECT 1 FROM filter_folders WHERE id = ?", (int(fid),)).fetchone():
+                return None
+            ids = [r[0] for r in c.execute("SELECT id FROM filters WHERE folder = ? ORDER BY pos, id", (int(fid),))]
+            if with_filters:
+                c.execute("DELETE FROM filters WHERE folder = ?", (int(fid),))
+            else:
+                top = c.execute("SELECT MAX(pos) FROM filters").fetchone()[0] or 0
+                c.executemany("UPDATE filters SET folder = NULL, pos = ? WHERE id = ?",
+                              [(top + 1 + i, x) for i, x in enumerate(ids)])
+            c.execute("DELETE FROM filter_folders WHERE id = ?", (int(fid),))
+        return len(ids)
+
+    def move_folder(self, fid: int, step: int) -> bool:
+        c = self.conn()
+        with c:
+            ids = [r[0] for r in c.execute("SELECT id FROM filter_folders ORDER BY pos, id")]
             if int(fid) not in ids:
                 return False
             i = ids.index(int(fid))
             j = max(0, min(len(ids) - 1, i + (1 if step > 0 else -1)))
             ids[i], ids[j] = ids[j], ids[i]
-            c.executemany("UPDATE filters SET pos = ? WHERE id = ?", [(p + 1, x) for p, x in enumerate(ids)])
+            c.executemany("UPDATE filter_folders SET pos = ? WHERE id = ?", [(p + 1, x) for p, x in enumerate(ids)])
         return True
 
     # --- reacties ---
