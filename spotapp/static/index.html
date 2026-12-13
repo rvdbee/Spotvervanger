@@ -354,10 +354,12 @@
     <button class="close" data-close="folder-dlg">×</button>
     <h2 id="fo-title">Nieuwe map</h2>
     <form id="fo-form" novalidate autocomplete="off">
-      <label>Naam <input name="name" maxlength="40" required></label>
-      <div class="fd-lbl">Pictogram (optioneel)</div>
-      <div id="fo-icons" class="icon-pick"></div>
-      <p class="hint">Een filter zet je in een map via Filter bewerken.</p>
+      <fieldset><legend>Map</legend>
+        <label>Naam <input name="name" maxlength="40" required></label>
+        <div class="fd-lbl">Pictogram (optioneel)</div>
+        <div id="fo-icons" class="icon-pick"></div>
+        <p class="hint">Een filter zet je in een map via Filter bewerken.</p>
+      </fieldset>
       <div id="fo-del-box" class="hidden">
         <p class="hint" id="fo-del-hint"></p>
         <label class="chk"><input type="radio" name="del" value="keep" checked> Filters bewaren (ze komen zonder map te staan)</label>
