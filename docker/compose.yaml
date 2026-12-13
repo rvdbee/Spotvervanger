@@ -7,7 +7,7 @@
 # De app is daarna te openen op http://<adres-van-je-NAS>:8765.
 services:
   spotvervanger:
-    image: ghcr.io/rvdbee/spotvervanger:latest   # of :beta voor bètaversies, of een vaste versie zoals :9.4
+    image: ghcr.io/rvdbee/spotvervanger:latest   # of :beta voor bètaversies, of een vaste versie zoals :9.5
     container_name: spotvervanger
     restart: unless-stopped
     ports:
