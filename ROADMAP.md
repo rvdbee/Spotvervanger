@@ -165,8 +165,8 @@ Uitgebracht: eerst als bèta [9.5b1](https://github.com/rvdbee/Spotvervanger/rel
 - [x] De API-key van SABnzbd komt niet meer in het logboek. Nu schrijft de app elke aanvraag aan SABnzbd met het volledige adres in het log (met het systeemvakpictogram in `data\logs\spotvervanger.log`, in Docker in `docker logs`), dus ook de API-key; wie zijn log deelt om hulp te vragen, geeft die key mee.
 - [x] Spaties aan het begin of eind van de Usenet-gebruikersnaam en het wachtwoord worden bij het opslaan weggehaald. Die komen er makkelijk in bij plakken uit een wachtwoordmanager of mail, en dan weigert de server de inlog terwijl het wachtwoord goed lijkt. Mislukt het inloggen toch, dan geeft de app een korte tip: controleer je gebruikersnaam (bij Eweka je gebruikersnaam, niet je e-mailadres) en je wachtwoord.
 
-## Versie 9.6 – Filters in mappen en filters overnemen uit Spotweb en Spotnet
-Gepland, eerst als bèta. Bouwt voort op Mijn filters uit 9.4.
+## Versie 9.6 – Filters in mappen, filters overnemen uit Spotweb en Spotnet, en Newznab
+Gepland, eerst als bèta. Bouwt voort op Mijn filters uit 9.4. De Newznab-API komt in dezelfde versie, zodat alles in één keer uitkomt.
 
 **Filters in mappen**
 - [ ] Je filters groeperen in mappen onder Mijn filters, bijvoorbeeld een map "Series" met "NL-series" en "4K-series". Mappen kun je in- en uitklappen, een naam en een pictogram geven en van volgorde veranderen.
@@ -178,6 +178,15 @@ Gepland, eerst als bèta. Bouwt voort op Mijn filters uit 9.4.
 - [ ] Importeren uit Spotnet: het bestand `filters.xml` uit de instellingenmap van Spotnet. De gewone filters (categorie, subcategorie, titel, afzender, tag) worden omgezet.
 - [ ] Wat niet past, zoals sortering, meldingen of een ingewikkelde combinatie, wordt overgeslagen. Je ziet vooraf per filter wat er overkomt en wat niet, en kiest zelf welke je importeert.
 - [ ] Het bestand wordt veilig ingelezen: alleen gegevens, nooit uitvoerbare code of verwijzingen naar buiten.
+
+**Newznab-API voor Sonarr, Radarr, Prowlarr en vergelijkbare programma's**
+Op verzoek van een gebruiker: Spotvervanger (bijvoorbeeld in Docker) kan werken als Newznab-indexer, zoals Spotweb dat kan. Programma's als Sonarr, Radarr, Lidarr, Prowlarr en NZBHydra2 kunnen dan automatisch in je spots zoeken en de NZB ophalen.
+- [ ] Een Newznab-compatibele API, aan te zetten in Instellingen en standaard uit.
+- [ ] Altijd met een eigen API-key, ook als de wachtwoordbeveiliging van de webinterface uit staat. Sluit aan op de beveiliging van de webinterface uit 9.4.
+- [ ] Zoeken op tekst, en voor series op titel met seizoen en aflevering. De app herkent series nu al gedeeltelijk.
+- [ ] Spotnet-categorieën vertaald naar de standaardcategorieën van Newznab (films, series, muziek, boeken), en de NZB op te halen via de API.
+- [ ] Ingetrokken spots en afzenders die je hebt geblokkeerd komen niet in de resultaten.
+- [ ] Optioneel zoeken op ID (IMDb, TVDB), zoals Spotweb: de app zoekt dan bij TVMaze of IMDb de titel bij dat ID op. Dit is een aparte optie die standaard uit staat, omdat Spotvervanger verder alleen verbinding maakt met je Usenet-server, SABnzbd of NZBGet, GitHub en (als je dat kiest) externe afbeeldingen. Er gaat alleen het ID naar buiten. Zonder deze optie zoeken Sonarr en Radarr gewoon op titel.
 
 **Ook in 9.6: bijwerken vanaf je telefoon**
 Nu kan bijwerken alleen op de pc waar Spotvervanger draait (via 127.0.0.1). Die regel stamt uit 9.0, toen de webinterface nog geen wachtwoord had.
@@ -226,15 +235,6 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op
 ## Ideeën
 Nog niet ingepland en nog zonder versienummer. Een idee kan later in een nieuwe release terechtkomen.
 
-**Newznab-API voor Sonarr, Radarr, Prowlarr en vergelijkbare programma's**
-Op verzoek van een gebruiker: Spotvervanger (bijvoorbeeld in Docker) laten werken als Newznab-indexer, zoals Spotweb dat kan. Programma's als Sonarr, Radarr, Lidarr, Prowlarr en NZBHydra2 kunnen dan automatisch in je spots zoeken en de NZB ophalen.
-- [ ] Een Newznab-compatibele API, aan te zetten in Instellingen en standaard uit.
-- [ ] Altijd met een eigen API-key, ook als de wachtwoordbeveiliging van de webinterface uit staat. Sluit aan op de beveiliging van de webinterface uit 9.4.
-- [ ] Zoeken op tekst, en voor series op titel met seizoen en aflevering. De app herkent series nu al gedeeltelijk.
-- [ ] Spotnet-categorieën vertaald naar de standaardcategorieën van Newznab (films, series, muziek, boeken), en de NZB op te halen via de API.
-- [ ] Ingetrokken spots en afzenders die je hebt geblokkeerd komen niet in de resultaten.
-- [ ] Optioneel zoeken op ID (IMDb, TVDB), zoals Spotweb: de app zoekt dan bij TVMaze of IMDb de titel bij dat ID op. Dit is een aparte optie die standaard uit staat, omdat Spotvervanger verder alleen verbinding maakt met je Usenet-server, SABnzbd of NZBGet, GitHub en (als je dat kiest) externe afbeeldingen. Er gaat alleen het ID naar buiten. Zonder deze optie zoeken Sonarr en Radarr gewoon op titel.
-
 **Reacties op de achtergrond ophalen**
 Nu haalt de app de reacties pas op als je bij een spot op de knop drukt; bij oudere spots kan dat tien seconden of langer duren. Het idee: de reacties vooraf op de achtergrond verzamelen. Of dit er komt, hangt af van de vraag van gebruikers.
 - [ ] Een instelling, standaard uit, met een periode die je zelf kiest (bijvoorbeeld 90 dagen, 1 jaar of alles).
@@ -261,7 +261,7 @@ Releasevolgorde:
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
-5. 9.6: filters in mappen en filters overnemen uit Spotweb en Spotnet.
+5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API en bijwerken vanaf je telefoon.
 6. 10.0: native Linux-ondersteuning.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
@@ -457,8 +457,8 @@ Released: first as beta [9.5b1](https://github.com/rvdbee/Spotvervanger/releases
 - [x] The SABnzbd API key no longer ends up in the log. Right now the app writes every request to SABnzbd with its full address to the log (with the tray icon in `data\logs\spotvervanger.log`, in Docker in `docker logs`), including the API key; anyone who shares their log to ask for help shares that key too.
 - [x] Spaces at the start or end of the Usenet username and password are removed when saving. They easily slip in when pasting from a password manager or e-mail, and then the server refuses the login while the password looks right. If logging in still fails, the app gives a short tip: check your username (for Eweka your username, not your e-mail address) and your password.
 
-### Version 9.6 – Filters in folders and taking over filters from Spotweb and Spotnet
-Planned, first as a beta. Builds on My filters from 9.4.
+### Version 9.6 – Filters in folders, taking over filters from Spotweb and Spotnet, and Newznab
+Planned, first as a beta. Builds on My filters from 9.4. The Newznab API comes in the same version, so everything is released in one go.
 
 **Filters in folders**
 - [ ] Group your filters in folders under My filters, for example a folder "Series" with "Dutch series" and "4K series". Folders can be collapsed and expanded, given a name and an icon, and reordered.
@@ -470,6 +470,15 @@ Planned, first as a beta. Builds on My filters from 9.4.
 - [ ] Import from Spotnet: the `filters.xml` file from Spotnet's settings folder. The regular filters (category, subcategory, title, poster, tag) are converted.
 - [ ] Anything that does not fit, such as sorting, notifications or a complicated combination, is skipped. You see beforehand, per filter, what comes along and what does not, and choose which ones to import.
 - [ ] The file is read safely: data only, never executable code or references to outside sources.
+
+**Newznab API for Sonarr, Radarr, Prowlarr and similar programs**
+At a user's request: Spotvervanger (for example in Docker) can act as a Newznab indexer, like Spotweb can. Programs such as Sonarr, Radarr, Lidarr, Prowlarr and NZBHydra2 could then search your spots automatically and fetch the NZB.
+- [ ] A Newznab-compatible API, enabled in Settings and off by default.
+- [ ] Always with its own API key, even when password protection of the web interface is off. Builds on the web interface security from 9.4.
+- [ ] Search by text, and for series by title with season and episode. The app already partly recognises series.
+- [ ] Spotnet categories mapped to the standard Newznab categories (movies, TV, music, books), and the NZB available through the API.
+- [ ] Withdrawn spots and posters you have blocked are left out of the results.
+- [ ] Optional search by ID (IMDb, TVDB), like Spotweb: the app then looks up the title for that ID at TVMaze or IMDb. This is a separate option that is off by default, because Spotvervanger otherwise only connects to your Usenet server, SABnzbd or NZBGet, GitHub and (if you choose so) external images. Only the ID is sent out. Without this option Sonarr and Radarr simply search by title.
 
 **Also in 9.6: updating from your phone**
 Right now updating only works on the PC where Spotvervanger runs (via 127.0.0.1). That rule dates from 9.0, when the web interface did not have a password yet.
@@ -518,15 +527,6 @@ Planned; the work follows when version 10.0 is developed. Builds on the platform
 ### Ideas
 Not scheduled yet and without a version number. An idea may end up in a new release later.
 
-**Newznab API for Sonarr, Radarr, Prowlarr and similar programs**
-At a user's request: let Spotvervanger (for example in Docker) act as a Newznab indexer, like Spotweb can. Programs such as Sonarr, Radarr, Lidarr, Prowlarr and NZBHydra2 could then search your spots automatically and fetch the NZB.
-- [ ] A Newznab-compatible API, enabled in Settings and off by default.
-- [ ] Always with its own API key, even when password protection of the web interface is off. Builds on the web interface security from 9.4.
-- [ ] Search by text, and for series by title with season and episode. The app already partly recognises series.
-- [ ] Spotnet categories mapped to the standard Newznab categories (movies, TV, music, books), and the NZB available through the API.
-- [ ] Withdrawn spots and posters you have blocked are left out of the results.
-- [ ] Optional search by ID (IMDb, TVDB), like Spotweb: the app then looks up the title for that ID at TVMaze or IMDb. This is a separate option that is off by default, because Spotvervanger otherwise only connects to your Usenet server, SABnzbd or NZBGet, GitHub and (if you choose so) external images. Only the ID is sent out. Without this option Sonarr and Radarr simply search by title.
-
 **Fetching comments in the background**
 Right now the app only fetches comments when you press the button on a spot; for older spots that can take ten seconds or more. The idea: collect comments in advance, in the background. Whether this happens depends on demand from users.
 - [ ] A setting, off by default, with a period you choose yourself (for example 90 days, 1 year or everything).
@@ -553,7 +553,7 @@ Release order:
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
-5. 9.6: filters in folders and taking over filters from Spotweb and Spotnet.
+5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API and updating from your phone.
 6. 10.0: native Linux support.
 
 Further development stays dependent on user feedback and interest.
