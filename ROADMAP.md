@@ -179,6 +179,14 @@ Gepland, eerst als bèta. Bouwt voort op Mijn filters uit 9.4.
 - [ ] Wat niet past, zoals sortering, meldingen of een ingewikkelde combinatie, wordt overgeslagen. Je ziet vooraf per filter wat er overkomt en wat niet, en kiest zelf welke je importeert.
 - [ ] Het bestand wordt veilig ingelezen: alleen gegevens, nooit uitvoerbare code of verwijzingen naar buiten.
 
+**Ook in 9.6: bijwerken vanaf je telefoon**
+Nu kan bijwerken alleen op de pc waar Spotvervanger draait (via 127.0.0.1). Die regel stamt uit 9.0, toen de webinterface nog geen wachtwoord had.
+- [ ] Bijwerken naar een nieuwe versie kan ook vanaf je telefoon of een andere pc, maar alleen als je met een wachtwoord bent ingelogd (Instellingen > Beveiliging). Staat het netwerk open zonder wachtwoord, dan blijft bijwerken alleen op de pc zelf mogelijk.
+- [ ] Er wordt nog steeds alleen een officiële, ondertekende versie van GitHub geïnstalleerd, met eerst een proefstart en automatisch terugvallen op de vorige versie als de nieuwe niet goed start.
+- [ ] Op de telefoon zie je dat Spotvervanger opnieuw start, waarna de pagina vanzelf verdergaat. Je blijft ingelogd.
+- [ ] Teruggaan naar de vorige versie, *Nu herstarten* en de bureaubladsnelkoppeling blijven alleen op de pc zelf. Met terugzetten zou je anders vanaf het netwerk een oudere versie met een bekend lek kunnen terugzetten.
+- [ ] Docker verandert niet: daar werk je bij met een nieuwe image.
+
 ## Versie 10.0 – Native Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
 
@@ -462,6 +470,14 @@ Planned, first as a beta. Builds on My filters from 9.4.
 - [ ] Import from Spotnet: the `filters.xml` file from Spotnet's settings folder. The regular filters (category, subcategory, title, poster, tag) are converted.
 - [ ] Anything that does not fit, such as sorting, notifications or a complicated combination, is skipped. You see beforehand, per filter, what comes along and what does not, and choose which ones to import.
 - [ ] The file is read safely: data only, never executable code or references to outside sources.
+
+**Also in 9.6: updating from your phone**
+Right now updating only works on the PC where Spotvervanger runs (via 127.0.0.1). That rule dates from 9.0, when the web interface did not have a password yet.
+- [ ] Updating to a new version also works from your phone or another PC, but only when you are logged in with a password (Settings > Security). If the network is open without a password, updating stays possible on the PC itself only.
+- [ ] Only an official, signed version from GitHub is installed, as before, with a test start first and an automatic fallback to the previous version if the new one does not start properly.
+- [ ] On the phone you see that Spotvervanger is restarting, after which the page carries on by itself. You stay logged in.
+- [ ] Going back to the previous version, *Restart now* and the desktop shortcut stay on the PC itself only. Otherwise rolling back would let someone on the network restore an older version with a known vulnerability.
+- [ ] Docker does not change: there you update with a new image.
 
 ### Version 10.0 – Native Linux support
 Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.
