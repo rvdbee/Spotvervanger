@@ -108,7 +108,7 @@ Settings. In Docker, `127.0.0.1` is the container itself: see [SABnzbd in Docker
 
 ### Does it work with NZBGet or another download program?
 
-Yes, from version 9.5 (first as beta 9.5b1). Under Settings → *Download program* → *Send spots to*, choose:
+Yes, from version 9.5. Under Settings → *Download program* → *Send spots to*, choose:
 
 - **NZBGet**: fill in the address (usually `http://127.0.0.1:6789`) and the username and password you open NZBGet
   with (NZBGet → Settings → SECURITY: *ControlUsername* and *ControlPassword*), and click *Test NZBGet*.

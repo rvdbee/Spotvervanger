@@ -108,7 +108,7 @@ Instellingen op *Test SABnzbd*. In Docker is `127.0.0.1` de container zelf: zie 
 
 ### Werkt het met NZBGet of een ander downloadprogramma?
 
-Ja, vanaf versie 9.5 (eerst als bèta 9.5b1). Kies bij Instellingen → *Downloadprogramma* → *Spots versturen naar*:
+Ja, vanaf versie 9.5. Kies bij Instellingen → *Downloadprogramma* → *Spots versturen naar*:
 
 - **NZBGet**: vul het adres in (meestal `http://127.0.0.1:6789`) en de gebruikersnaam en het wachtwoord waarmee je
   NZBGet opent (NZBGet → Settings → SECURITY: *ControlUsername* en *ControlPassword*), en klik op *Test NZBGet*.

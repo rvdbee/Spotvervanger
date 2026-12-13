@@ -141,8 +141,8 @@ Alleen voor Windows, niet in Docker. Optioneel en standaard uit; zonder deze ins
 **Documentatie**
 - [x] Installatie en gebruik met Docker, in het Nederlands en Engels.
 
-## Versie 9.5 – NZBGet en NZB opslaan in een map (bèta)
-In bèta: [9.5b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5b1). Op verzoek van gebruikers: naast SABnzbd ook andere downloadprogramma's. De stabiele 9.5 volgt als de bèta goed bevalt.
+## Versie 9.5 – NZBGet en NZB opslaan in een map
+Uitgebracht: eerst als bèta [9.5b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5b1), daarna als [stabiele 9.5](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5). Op verzoek van gebruikers: naast SABnzbd ook andere downloadprogramma's.
 
 - [x] Bij Instellingen een keuze *Downloadprogramma*: SABnzbd (standaard, zoals nu), NZBGet of NZB opslaan in een map. Bestaande SABnzbd-instellingen blijven gewoon werken.
 - [x] NZBGet via zijn eigen API: verbinding testen, categorieën ophalen, spots versturen en de wachtrij bovenin tonen, net als bij SABnzbd.
@@ -252,7 +252,7 @@ Releasevolgorde:
 1. Interne testversies, niet gepubliceerd: 9.3b1 (zoeken in omschrijvingen), 9.3b2 (beveiliging van de webinterface), 9.3b3 (database en spotteridentiteit exporteren en importeren, en een weergave voor telefoon en tablet), 9.3b4 (thema kiezen, geschiedenis-instelling geldt meteen), 9.3b5 (spotteridentiteit), 9.3b6 (Mijn filters, sorteren en verder laden), 9.3b7 (pictogram in het systeemvak onder Windows), 9.3b8 (reactie-compatibiliteit met Spotnet), 9.3b9 (netwerk als instelling, venster van het systeemvak) 9.3b10 (Opslaan bewaart ook Beveiliging, knop Nu herstarten) en 9.4a1/9.4a2 (Docker).
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
-4. 9.5: NZBGet en NZB opslaan in een map. Bèta 9.5b1 is uit; daarna 9.5 stabiel.
+4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
 5. 9.6: filters in mappen en filters overnemen uit Spotweb en Spotnet.
 6. 10.0: native Linux-ondersteuning.
 
@@ -425,8 +425,8 @@ Windows only, not in Docker. Optional and off by default; without it everything 
 **Documentation**
 - [x] Installing and using with Docker, in Dutch and English.
 
-### Version 9.5 – NZBGet and saving NZBs to a folder (beta)
-In beta: [9.5b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5b1). At users' request: other download programs besides SABnzbd. The stable 9.5 follows once the beta holds up.
+### Version 9.5 – NZBGet and saving NZBs to a folder
+Released: first as beta [9.5b1](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5b1), then as [stable 9.5](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5). At users' request: other download programs besides SABnzbd.
 
 - [x] A *Download program* choice in Settings: SABnzbd (default, as now), NZBGet or save the NZB to a folder. Existing SABnzbd settings keep working.
 - [x] NZBGet through its own API: test the connection, fetch categories, send spots and show the queue at the top, just like with SABnzbd.
@@ -536,7 +536,7 @@ Release order:
 1. Internal test builds, not published: 9.3b1 (search in descriptions), 9.3b2 (web interface security), 9.3b3 (database and spotter identity export and import, and a view for phone and tablet), 9.3b4 (choose a theme, history setting applies right away), 9.3b5 (spotter identity), 9.3b6 (My filters, sorting and loading more), 9.3b7 (system tray icon on Windows), 9.3b8 (comment compatibility with Spotnet), 9.3b9 (network as a setting, system tray window) 9.3b10 (Save also stores Security, Restart now button) and 9.4a1/9.4a2 (Docker).
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
-4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 is out; 9.5 stable follows.
+4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
 5. 9.6: filters in folders and taking over filters from Spotweb and Spotnet.
 6. 10.0: native Linux support.
 
