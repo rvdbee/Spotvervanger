@@ -27,7 +27,9 @@ from pydantic import BaseModel, Field
 from . import auth as authmod
 from . import downloader as dl
 from . import i18n, runtime, spotnet, winshortcut, wintray
+from .assets import Assets
 from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
+from .compress import Compress
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, sort_rows
 from .descindex import DescIndexer, norm_connections, norm_days
 from . import filterimport
@@ -685,6 +687,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             return HTTPException(503, tr("Database is even bezet, probeer het zo nog eens ({err})", err=e))
         return e
 
+    assets = Assets(STATIC)
+
     def page(name: str, request: Request) -> Response:
         """Een pagina uit static, met het CSRF-token erin (een meta-tag, geen inline script).
         De pagina is in het Nederlands geschreven. Alleen in een andere taal blijft hij onzichtbaar
@@ -692,6 +696,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         html = (STATIC / name).read_text(encoding="utf-8")
         html = html.replace('<meta name="csrf-token" content="">',
                             f'<meta name="csrf-token" content="{authz.csrf(request.state.sid)}">', 1)
+        # Script en opmaak met een kenmerk van hun inhoud in het adres: na een update haalt de browser ze
+        # opnieuw op in plaats van de bewaarde oude te gebruiken (zie assets.py)
+        html = assets.stamp(html).replace('<meta name="app-build" content="">',
+                                          f'<meta name="app-build" content="{assets.build()}">', 1)
         if i18n.current() == i18n.BASE:
             html = html.replace('<body class="i18n-wait">', "<body>", 1)
         theme = db.settings().get("theme")
@@ -861,6 +869,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "hide_erotiek_all": s["hide_erotiek_all"],
             "desc_search": desc.enabled(s),  # vinkje "Ook zoeken in omschrijvingen" in de zoekbalk
             "update": upd.brief(),
+            "build": assets.build(),  # kenmerk van pagina, script en opmaak: anders dan in de pagina = herladen
             "login": bool(request.state.sid),  # knop Uitloggen
             "imported": xfer.last_result(),   # na een herstart: de database is geïmporteerd (of niet)
             "filters": filter_list(),         # Mijn filters (zijbalk), met het aantal nieuwe spots
@@ -1953,4 +1962,6 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         return out
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    # Als buitenste laag: JSON, script en opmaak verkleinen voor apparaten via het netwerk (zie compress.py)
+    app.add_middleware(Compress, skip_paths=(newznab.PATH,))
     return app
