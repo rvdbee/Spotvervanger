@@ -41,7 +41,7 @@ async function loadLanguage() {
 
 const state = {
   view: "list", category: "", q: "", days: 0, minRes: 0, nlsub: false, hideDl: false, group: true, onlyNew: false,
-  groups: [], selected: new Set(), open: new Set(), lastIdx: null, show: null, shows: [], status: null,
+  groups: [], selected: new Set(), open: new Set(), lastMid: null, show: null, shows: [], status: null,
   newAfter: Infinity,  // spots met een hoger artikelnummer zijn nieuw (dikgedrukt); komt van de server
   detail: null,        // de geopende spot: { mid, seq, cmts }
   desc: false,         // vinkje "Ook zoeken in omschrijvingen" (bewaard in de browser)
@@ -214,6 +214,7 @@ async function loadList(append = false) {
     await booted;
     if (seq !== loadSeq) return;
   }
+  const changed = new Set();  // titels die er al stonden en nu versies bijkregen
   if (append) {
     moreBusy = false;
     // Dezelfde titel kan op twee bladzijden staan: de versies komen dan bij de titel die er al staat. Een spot die
@@ -230,6 +231,7 @@ async function loadList(append = false) {
         old.variants.push(...fresh);
         old.count += fresh.length;
         old.downloaded = old.downloaded || g.downloaded;
+        changed.add(old);
       } else {
         g.variants = fresh;
         g.count = fresh.length;
@@ -257,7 +259,8 @@ async function loadList(append = false) {
   if (state.next) $("#list-count").textContent += " · " + t("scroll naar beneden voor meer");
   if (data.desc) $("#list-count").textContent += " · " + descNote(data.desc);
   renderFilterBar();
-  renderRows();
+  if (append) appendRows(changed);
+  else renderRows();
   renderMore();
 }
 
@@ -298,7 +301,7 @@ $("#list-head-row").addEventListener("click", (e) => {
   loadList().catch(toastError);
 });
 
-function rowHtml(s, idx, g, isVariant = false) {
+function rowHtml(s, g, isVariant = false) {
   const sel = state.selected.has(s.messageid);
   const newOthers = isVariant ? 0 : g.variants.slice(1).filter(isNew).length;
   const more = !isVariant && g.count > 1
@@ -307,7 +310,7 @@ function rowHtml(s, idx, g, isVariant = false) {
   const showLink = s.kind === "serie" ? `<button class="icon-btn" title="${esc(t("Hele serie bekijken"))}" data-show="${esc(s.messageid)}">▤ ${esc(t("serie"))}</button>` : "";
   const fresh = isVariant ? isNew(s) : g.variants.some(isNew);
   const cmts = s.comments ? `<span class="cmt-n" data-cmts title="${esc(t(s.comments === 1 ? "{n} reactie" : "{n} reacties", { n: s.comments }))}">💬 ${s.comments}</span>` : "";
-  return `<tr data-mid="${esc(s.messageid)}" data-idx="${idx}" class="${sel ? "sel" : ""} ${s.downloaded ? "done" : ""} ${isVariant ? "variant" : ""} ${fresh ? "new" : ""}">
+  return `<tr data-mid="${esc(s.messageid)}" class="${sel ? "sel" : ""} ${s.downloaded ? "done" : ""} ${isVariant ? "variant" : ""} ${fresh ? "new" : ""}">
     <td class="c-chk"><input type="checkbox" ${sel ? "checked" : ""} data-chk></td>
     <td class="t-title" title="${esc(s.title)}">${isVariant ? "" : `<span class="t-name">${esc(name)}</span> `}${badges(s)}${cmts}${more}
       <span class="t-raw">${isVariant ? esc(s.title) : (name !== s.title ? esc(s.title) : "")}</span></td>
@@ -321,9 +324,13 @@ function rowHtml(s, idx, g, isVariant = false) {
 
 // Een lange lijst in stukjes tekenen: eerst de rijen tot even onder het beeld (ook als je al naar beneden
 // gescrold was, zodat de lijst niet verspringt), daarna de rest per beeldje. Zo reageert de pagina meteen.
+// Sinds 9.6b2 gaat dat per titel (een titel met zijn opengeklapte versies is één blok rijen), en verandert een
+// vinkje, het openklappen van versies of een bladzijde erbij alleen de rijen die het aangaat. Eerder werd dan
+// de hele lijst opnieuw getekend: bij 5.000 rijen meer dan een seconde per vinkje.
 const ROW_MIN_PX = 24;   // een rij is minstens zo hoog: liever iets te veel rijen in het eerste stuk
 const ROW_CHUNK = 300;
-let rowsJob = 0;
+let drawn = 0;       // zoveel titels uit state.groups staan in de tabel; de rest volgt per beeldje
+let drawTimer = 0;   // de aanvraag voor het volgende stuk (0 = er staat niets klaar)
 function rowList() {
   const out = [];
   for (const g of state.groups) {
@@ -332,17 +339,34 @@ function rowList() {
   }
   return out;
 }
+function groupHtml(g) {
+  let html = rowHtml(g.best, g, false);
+  if (state.open.has(g.key)) for (const v of g.variants.slice(1)) html += rowHtml(v, g, true);
+  return html;
+}
+// De rijen van de volgende titels, tot het er minstens `min` zijn
+function nextRows(min) {
+  let html = "";
+  for (let n = 0; drawn < state.groups.length && n < min;) {
+    const g = state.groups[drawn++];
+    html += groupHtml(g);
+    n += state.open.has(g.key) ? g.variants.length : 1;
+  }
+  return html;
+}
+function drawRest() {
+  if (drawTimer || drawn >= state.groups.length) return;
+  drawTimer = requestAnimationFrame(() => {
+    drawTimer = 0;
+    $("#rows").insertAdjacentHTML("beforeend", nextRows(ROW_CHUNK));
+    drawRest();
+  });
+}
+// De hele lijst opnieuw: na het laden van een lijst, en bij de zeldzame wijziging die elke rij raakt
 function renderRows() {
-  const job = ++rowsJob, rows = rowList(), tbody = $("#rows");
-  const html = (a, b) => rows.slice(a, b).map(([s, g, isVariant], i) => rowHtml(s, a + i, g, isVariant)).join("");
-  let at = Math.max(100, Math.ceil((window.scrollY + 2 * window.innerHeight) / ROW_MIN_PX));
-  tbody.innerHTML = html(0, at);
-  const more = () => {
-    if (job !== rowsJob) return;  // intussen opnieuw getekend
-    tbody.insertAdjacentHTML("beforeend", html(at, at += ROW_CHUNK));
-    if (at < rows.length) requestAnimationFrame(more);
-  };
-  if (at < rows.length) requestAnimationFrame(more);
+  drawn = 0;
+  $("#rows").innerHTML = nextRows(Math.max(100, Math.ceil((window.scrollY + 2 * window.innerHeight) / ROW_MIN_PX)));
+  drawRest();
   const empty = $("#empty");
   if (!state.groups.length) {
     empty.classList.remove("hidden");
@@ -360,8 +384,33 @@ function renderRows() {
   } else empty.classList.add("hidden");
   updateBulk();
 }
+// Een bladzijde erbij (verder laden): de titels die er al stonden en versies bijkregen opnieuw, de nieuwe titels
+// onderaan erbij. Het eerste stuk meteen: dan schuift "Meer laden" uit beeld en komt niet direct de volgende bladzijde.
+function appendRows(changed) {
+  for (const g of changed) redrawGroup(g);
+  $("#rows").insertAdjacentHTML("beforeend", nextRows(ROW_CHUNK));
+  drawRest();
+  updateBulk();
+}
+// De rijen van één titel opnieuw: versies open of dicht, er kwamen versies bij, of de teller van de reacties
+function redrawGroup(g) {
+  const i = state.groups.indexOf(g);
+  if (i < 0 || i >= drawn) return;  // staat nog niet in de tabel: wordt straks meteen goed getekend
+  const head = $(`#rows tr[data-mid="${CSS.escape(g.best.messageid)}"]`);
+  if (!head) return;
+  while (head.nextElementSibling?.classList.contains("variant")) head.nextElementSibling.remove();
+  head.insertAdjacentHTML("beforebegin", groupHtml(g));
+  head.remove();
+}
+// Een vinkje aan of uit in een rij die er al staat
+function markRow(tr, on) {
+  tr.classList.toggle("sel", on);
+  const box = $("[data-chk]", tr);
+  if (box) box.checked = on;
+}
 
-// Alle rijen van de lijst, in volgorde (ook die nog getekend worden): data-idx wijst hierin
+// Alle rijen van de lijst, in volgorde (ook die nog getekend worden). De rijen in de tabel staan in dezelfde
+// volgorde: rij i van de tabel is spot i van deze lijst.
 function visibleMids() { return rowList().map(([s]) => s.messageid); }
 
 function updateBulk() {
@@ -382,27 +431,39 @@ $("#rows").addEventListener("click", (e) => {
   if (tog) {
     const k = tog.dataset.toggle;
     state.open.has(k) ? state.open.delete(k) : state.open.add(k);
-    return renderRows();
+    const g = state.groups.find((x) => x.key === k);
+    if (g) redrawGroup(g);
+    return updateBulk();
   }
   if (e.target.matches("[data-cmts]")) return openDetail(mid, { toComments: true });
   if (e.target.matches("[data-chk]")) {
-    const idx = +tr.dataset.idx;
     const mids = visibleMids();
-    if (e.shiftKey && state.lastIdx !== null) {
-      const [a, b] = [Math.min(idx, state.lastIdx), Math.max(idx, state.lastIdx)];
-      for (let i = a; i <= b; i++) state.selected.add(mids[i]);
-    } else e.target.checked ? state.selected.add(mid) : state.selected.delete(mid);
-    state.lastIdx = idx;
-    return renderRows();
+    const idx = mids.indexOf(mid), last = state.lastMid === null ? -1 : mids.indexOf(state.lastMid);
+    if (e.shiftKey && idx >= 0 && last >= 0) {  // Shift: alles vanaf het vorige vinkje tot en met dit
+      const [a, b] = [Math.min(idx, last), Math.max(idx, last)], trs = $("#rows").rows;
+      for (let i = a; i <= b; i++) {
+        state.selected.add(mids[i]);
+        if (trs[i]) markRow(trs[i], true);
+      }
+    } else {
+      e.target.checked ? state.selected.add(mid) : state.selected.delete(mid);
+      markRow(tr, e.target.checked);
+    }
+    state.lastMid = mid;
+    return updateBulk();
   }
   if (e.target.closest(".t-title")) return openDetail(mid);
 });
 
+function markAll(on) {
+  for (const tr of $("#rows").rows) markRow(tr, on);
+  updateBulk();
+}
 $("#chk-all").addEventListener("change", (e) => {
   for (const m of visibleMids()) e.target.checked ? state.selected.add(m) : state.selected.delete(m);
-  renderRows();
+  markAll(e.target.checked);
 });
-$("#bulk-clear").onclick = () => { state.selected.clear(); renderRows(); };
+$("#bulk-clear").onclick = () => { state.selected.clear(); markAll(false); };
 $("#bulk-send").onclick = () => sendSpots([...state.selected]);
 
 // ---------- Versturen ----------
@@ -564,7 +625,11 @@ function commentsHtml(info, { busy = false, error = "" } = {}) {
 
 function setCommentCount(mid, n) {
   const s = findSpot(mid);
-  if (s && (s.comments || 0) !== n) { s.comments = n; if (state.view === "list") renderRows(); }
+  if (s && (s.comments || 0) !== n) {
+    s.comments = n;
+    const g = state.groups.find((x) => x.variants.includes(s));
+    if (g) redrawGroup(g);
+  }
 }
 
 async function fetchComments() {
@@ -1701,8 +1766,22 @@ let wasRunning = false;
 // het proces haalt eerst de nieuwe spots op (fase "fetch") en gaat daarna verder met aanvullen.
 let fetchAsk = null;     // {forwards, added} op het moment van klikken, tot die ronde klaar is
 let addedSeen = null;    // aantal opgehaalde spots bij de vorige status tijdens het aanvullen
+// Het kenmerk van pagina, script en opmaak waarmee dit tabblad geladen is (de server zet het in de pagina). Geeft
+// de status een ander kenmerk, dan draait er inmiddels andere code (bijgewerkt terwijl dit tabblad op de
+// achtergrond stond) en laadt de pagina zichzelf opnieuw. Eén keer per kenmerk, zodat het nooit blijft herladen.
+const BUILD = $('meta[name="app-build"]')?.content || "";
+function buildChanged(now) {
+  if (!BUILD || !now || now === BUILD) return false;
+  try {
+    if (sessionStorage.getItem("spotapp-build-reload") === now) return false;
+    sessionStorage.setItem("spotapp-build-reload", now);
+  } catch { /* geen opslag: dan zonder deze rem */ }
+  return true;
+}
+let lastRun = null;      // wanneer het ophalen voor het laatst klaar was, volgens de vorige status
 async function loadStatus(pending, background = false) {
   const st = await (pending || api("/api/status", { background }));
+  if (buildChanged(st.build)) return location.reload();
   state.status = st;
   state.filters = st.filters || [];
   state.folders = st.folders || [];
@@ -1764,8 +1843,13 @@ async function loadStatus(pending, background = false) {
   if (wasRunning && !sy.running) {
     toast(esc(sy.message), sy.error ? "err" : "ok");
     if (state.view === "list") loadList().catch(() => {});
+  } else if (!sy.running && lastRun !== null && sy.last_run !== lastRun && sy.added && state.view === "list") {
+    // Er zijn spots opgehaald terwijl dit tabblad niet keek (op de achtergrond vraagt het de status niet op):
+    // de lijst bijwerken, zonder melding.
+    loadList().catch(() => {});
   }
   wasRunning = sy.running;
+  if (!sy.running) lastRun = sy.last_run ?? 0;
 }
 $("#btn-sync").onclick = async () => {
   const sy = state.status && state.status.sync;
@@ -2835,9 +2919,17 @@ function welcome() {
   await booted;
   welcome();
   loadQueue();
-  setInterval(() => loadStatus(null, true)
+  // De status elke 3 seconden en de wachtrij elke 10, maar alleen zolang het tabblad te zien is (sinds 9.6b2):
+  // een tabblad op de achtergrond of een telefoon in je zak vraagt niets op. Kom je terug, dan meteen weer.
+  const poll = () => loadStatus(null, true)
     .then(() => { if (upd.down) location.reload(); })  // de server was even weg (opnieuw gestart)
-    .catch((err) => { if (err instanceof TypeError) upd.down = true; }), 3000);
+    .catch((err) => { if (err instanceof TypeError) upd.down = true; });
+  setInterval(() => { if (!document.hidden) poll(); }, 3000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    poll();
+    loadQueue();
+  });
   api("/api/update", { background: true }).then((i) => {  // net bijgewerkt, of is het mislukt? (één keer per sessie melden)
     const once = (key) => {
       try { if (sessionStorage.getItem(key)) return false; sessionStorage.setItem(key, "1"); } catch { /* leeg */ }
@@ -2850,5 +2942,5 @@ function welcome() {
       toast(esc(t("Bijgewerkt naar {v}.", { v: i.version })), "ok", 8000);
     }
   }).catch(() => {});
-  setInterval(loadQueue, 10000);
+  setInterval(() => { if (!document.hidden) loadQueue(); }, 10000);
 })();
