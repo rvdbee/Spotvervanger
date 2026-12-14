@@ -47,9 +47,11 @@ env:
   # app) hem. Bij een bèta blijft "Set as a pre-release" aangevinkt. "false": meteen publiceren, zoals tot 9.2,
   # en daarna start deze workflow zelf docker-publish.yml (een release die de workflow zelf publiceert, start
   # geen andere workflows). Sinds 9.4b2 "false": samenvoegen is publiceren.
-  # 9.6b1 en 9.6b2: weer "true" (alleen een concept, zoals de 9.3-testversies). Pas terug naar "false" in de pull request
-  # van de eerste 9.6-versie die wél publiek moet; dat staat dan in de beschrijving van die pull request.
-  RELEASE_AS_DRAFT: "true"
+  # 9.6b1 en 9.6b2 waren eerst "true" (alleen een concept, zoals de 9.3-testversies). Voor het uitbrengen van 9.6b2
+  # weer "false". Bestaat het concept van deze versie al, dan maakt de workflow dát publiek (zie 'Onder Releases
+  # zetten'): hij vervangt de bestanden, zet de tekst en de commit goed en publiceert. Omdat VERSION dan niet
+  # verandert, start de workflow niet vanzelf: Actions > Release > Run workflow (op main).
+  RELEASE_AS_DRAFT: "false"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}
@@ -469,8 +471,14 @@ jobs:
           COMPONENTS: ${{ needs.zip.outputs.components }}
         run: |
           MAN="$OUT-update.json"
-          if gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          # Bestaat de release van deze versie al? "true": als concept, "false": gepubliceerd, leeg: nog niet.
+          ISDRAFT=$(gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2> /dev/null || true)
+          if [ -n "$ISDRAFT" ]; then
             gh release upload "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* --clobber -R "$GITHUB_REPOSITORY"
+          fi
+          if [ "$ISDRAFT" = "false" ] || { [ "$ISDRAFT" = "true" ] && [ "$RELEASE_AS_DRAFT" = "true" ]; }; then
+            # Een reparatie onder hetzelfde nummer: alleen de bestanden zijn vervangen, verder verandert er niets
+            echo "Bestanden vervangen in de bestaande release $APPVER (concept: $ISDRAFT)." >> "$GITHUB_STEP_SUMMARY"
           else
             PRE=""
             : > "$RUNNER_TEMP/notes.md"
@@ -505,9 +513,16 @@ jobs:
           EOF
             DRAFT=""
             if [ "$RELEASE_AS_DRAFT" = "true" ]; then DRAFT="--draft"; fi
-            # Bij een concept bestaat de tag nog niet: GitHub maakt hem bij publiceren op deze commit (--target)
-            URL=$(gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE $DRAFT)
+            if [ "$ISDRAFT" = "true" ]; then
+              # Het concept van deze versie wordt nu publiek (RELEASE_AS_DRAFT "false"): de tekst van nu, de tag op
+              # deze commit (waar de bestanden hierboven van gebouwd zijn), en publiceren.
+              URL=$(gh release edit "v$APPVER" -R "$GITHUB_REPOSITORY" --draft=false --target "$GITHUB_SHA" \
+                --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE)
+            else
+              # Bij een concept bestaat de tag nog niet: GitHub maakt hem bij publiceren op deze commit (--target)
+              URL=$(gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE $DRAFT)
+            fi
             echo "$URL"
             if [ -n "$DRAFT" ]; then
               echo "Concept-release (draft) $APPVER: $URL. Nog niet zichtbaar voor gebruikers en de updater; publiceren via Edit > Publish release." >> "$GITHUB_STEP_SUMMARY"
