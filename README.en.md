@@ -439,8 +439,11 @@ screen, also after later versions, until you clear it again. Under `major` you p
 `"10.0"`) for the one-time notice about what's new. Only regular version numbers, not newer than `VERSION`; the
 workflow puts them in the signed manifest and refuses anything else.
 
-Signing uses the secret key in the secret `UPDATE_SIGNING_KEY` (Settings → Secrets and variables → Actions);
-without that secret there is no release. The matching public key is in `UPDATE_KEYS` in `spotapp/update.py`.
+Signing uses the secret key in the secret `UPDATE_SIGNING_KEY`; without that secret there is no release. The
+secret lives in the `release` environment (Settings → Environments → release → Environment secrets), not at
+repository level, and that environment only applies to the `main` branch (Deployment branches). So only signing
+on `main` gets the key; a pull request tests the same path with a throwaway key and cannot read the real one.
+The matching public key is in `UPDATE_KEYS` in `spotapp/update.py`.
 Switching to a new key: put the new public key next to the old one in `UPDATE_KEYS` and release a version; only
 then replace the secret.
 
