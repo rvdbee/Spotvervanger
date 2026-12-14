@@ -16,6 +16,12 @@
     --shadow: 0 6px 24px rgba(0, 0, 0, .5);
   }
 }
+/* Onderrand. iOS geeft een app op het beginscherm soms een hoger scherm dan je ziet (gezien bij iOS 26: bijna
+   80 punten). Alles wat onderaan vastzit valt dan buiten beeld, en van een venster kom je niet bij de onderste knoppen.
+   --vgap: hoeveel er wegvalt (app.js meet dat, fitBottom). --vb: de ruimte die vensters onderaan vrijhouden. Op een
+   iPhone is dat altijd minstens 96 px (zie onderaan), want niet elke iOS-versie laat het verschil meten. */
+:root { --vgap: 0px; --vb: var(--vgap); }
+.vprobe { position: fixed; inset: 0; z-index: -1; visibility: hidden; pointer-events: none; }
 :root[data-theme="dark"] {
   --bg: #12151b; --panel: #1a1e26; --line: #2a303b; --text: #e3e7ee; --muted: #8d96a8;
   --accent: #5b8ff0; --accent-soft: #1f2b44; --ok: #3cc47c; --ok-soft: #173326; --warn: #e0a84a;
@@ -192,12 +198,12 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .icon-btn:hover { color: var(--link); }
 .empty { padding: 40px; text-align: center; color: var(--muted); }
 
-.bulkbar { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 10px;
+.bulkbar { position: fixed; bottom: calc(16px + var(--vb)); left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 10px;
   align-items: center; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); padding: 10px 14px; border-radius: 12px; }
 
 /* overscroll-behavior: een veeg in het spotvenster scrolt nooit de lijst erachter (sinds 9.5, zie ook onderaan) */
 .drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(560px, 100vw); background: var(--panel); z-index: 40;
-  box-shadow: var(--shadow); padding: 20px; overflow-y: auto; border-left: 1px solid var(--line);
+  box-shadow: var(--shadow); padding: 20px 20px calc(20px + var(--vb)); overflow-y: auto; border-left: 1px solid var(--line);
   overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .drawer h3 { margin-top: 0; padding-right: 30px; word-break: break-word; }
 .drawer pre { white-space: pre-wrap; font: inherit; background: var(--bg); padding: 12px; border-radius: 8px; }
@@ -241,7 +247,7 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .kv div:nth-child(odd) { color: var(--muted); }
 
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 50; display: flex; align-items: flex-start; justify-content: center;
-  padding: 40px 16px; overflow-y: auto; overscroll-behavior: contain; }
+  padding: 40px 16px calc(40px + var(--vb)); overflow-y: auto; overscroll-behavior: contain; }
 .modal-card { position: relative; background: var(--panel); border-radius: 12px; padding: 20px 24px; width: min(640px, 100%); box-shadow: var(--shadow); }
 .modal-card h2 { margin-top: 0; }
 .modal-card.narrow { width: min(480px, 100%); }
@@ -274,7 +280,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   color: var(--text); border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 #own-rows .muted { font-size: 12px; }
 
-.toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+.toasts { position: fixed; right: 16px; bottom: calc(16px + var(--vb)); z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
 .toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); box-shadow: var(--shadow);
   padding: 10px 14px; border-radius: 8px; }
 .toast.ok { border-left-color: var(--ok); } .toast.err { border-left-color: var(--bad); }
@@ -318,7 +324,8 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
 .ico-menu::before { top: -6px; }
 .ico-menu::after { top: 6px; }
 .menu-dot { position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-.ico-gear { display: none; }
+.ico-gear, .ico-x { display: none; }
+.ico-x::before { content: "\00D7"; font-size: 22px; line-height: 1; }
 .ico-gear::before { content: "\2699\FE0E"; font-size: 18px; line-height: 1; }
 .side-head, .side-top, .menu-backdrop { display: none; }
 .xfer-done { margin-top: 10px; }
@@ -330,7 +337,8 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .search { flex: 1 1 260px; }
   .side { position: fixed; top: 0; left: 0; bottom: 0; z-index: 46; width: min(320px, 88vw); height: auto;
     border-right: 1px solid var(--line); box-shadow: var(--shadow); transform: translateX(-105%); visibility: hidden;
-    transition: transform .2s ease, visibility .2s; padding-top: 8px; overscroll-behavior: contain; }
+    transition: transform .2s ease, visibility .2s; padding-top: 8px; padding-bottom: calc(12px + var(--vb));
+    overscroll-behavior: contain; }
   body.menu-open .side { transform: none; visibility: visible; }
   body.menu-open .menu-backdrop { display: block; position: fixed; inset: 0; z-index: 45; background: rgba(0, 0, 0, .4); }
   .side-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px 6px; }
@@ -358,7 +366,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .cats a { padding: 10px; }
   .seg button { padding: 9px 0; font-size: 13px; }
   .chk { margin: 12px 0; }
-  .main { padding: 10px 8px 90px; }
+  .main { padding: 10px 8px calc(24px + var(--vb)); }
   .list-head { flex-wrap: wrap; gap: 4px 10px; }
   #view-list table.spots, #view-list .spots thead, #view-list .spots tbody { display: block; }
   #view-list .spots thead tr { display: flex; align-items: center; gap: 8px; }
@@ -390,11 +398,27 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .c-ep { width: 46px; }
   .head-tools { margin-left: 0; }
   .modal { padding: 0; }
-  .modal:not(.center) .modal-card { border-radius: 0; min-height: 100%; padding: 16px 14px 24px; }
+  .modal:not(.center) .modal-card { border-radius: 0; min-height: 100%; padding: 16px 14px calc(24px + var(--vb)); }
   .row2, .post-subs { grid-template-columns: 1fr; gap: 0; }
-  .bulkbar { left: 8px; right: 8px; bottom: 8px; transform: none; flex-wrap: wrap; justify-content: center; }
-  .toasts { left: 8px; right: 8px; bottom: 8px; max-width: none; }
-  .drawer { padding: 16px 14px; }
+  /* De balk bij aangevinkte spots en de meldingen zitten op de telefoon bovenaan: de balk tegen de bovenrand (over de
+     knoppen van de kop, zolang er iets aangevinkt is), de meldingen eronder. Onderaan vielen ze bij een app op het
+     beginscherm van de iPhone buiten beeld (zie --vgap bovenaan); de bovenrand klopt daar wel.
+     In de balk: kruisje (selectie wissen), het aantal, en rechts de knop om te versturen. */
+  .bulkbar { top: 0; left: 0; right: 0; bottom: auto; transform: none; flex-wrap: wrap; gap: 6px 8px; min-height: 53px;
+    padding: 8px 10px; border-width: 0 0 1px; border-radius: 0; }
+  #bulk-clear { order: -1; width: 40px; height: 36px; padding: 0; flex: none; }
+  #bulk-clear .lbl { display: none; }
+  #bulk-clear .ico-x { display: inline; }
+  #bulk-count { flex: 1; min-width: 0; }
+  #bulk-send { padding: 8px 12px; }
+  .toasts { left: 8px; right: 8px; top: 60px; bottom: auto; max-width: none; }
+  .drawer { padding: 16px 14px calc(16px + var(--vb)); }
+}
+/* iPhone: onderaan in een venster altijd ruimte, zodat de onderste knoppen boven de rand uitkomen (zie --vgap) */
+@supports (-webkit-touch-callout: none) {
+  @media (max-width: 600px) {
+    :root { --vb: max(96px, calc(var(--vgap) + 24px)); }
+  }
 }
 @media (max-width: 560px) {
   .d-top { grid-template-columns: 120px 1fr; }
