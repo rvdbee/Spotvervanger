@@ -525,6 +525,37 @@ def test_workflows_publish_nothing_before_a_release():
             assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", use), f"{flow.name}: {use} niet op commit-hash"
 
 
+def test_signing_key_never_reaches_a_pull_request():
+    """De geheime sleutel voor updates (UPDATE_SIGNING_KEY) mag alleen bij een job komen die uitsluitend op main
+    draait, in de afgeschermde omgeving 'release'. Een pull request draait zijn eigen code, nog voor iemand die
+    heeft beoordeeld: daar loopt 'sign-test' hetzelfde pad na met een wegwerpsleutel, zonder secret."""
+    import re
+    flows = ROOT / ".github" / "workflows"
+    main_only = "if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+    seen = []
+    for flow in sorted(flows.glob("*.yml")):
+        text = flow.read_text(encoding="utf-8")
+        code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        body = code[code.index("\njobs:"):]
+        assert "secrets." not in code[:code.index("\njobs:")], f"{flow.name}: secret buiten een job"
+        parts = re.split(r"^  ([\w-]+):\n", body, flags=re.M)[1:]
+        for name, job in zip(parts[::2], parts[1::2]):
+            if "secrets." not in job:
+                continue
+            seen.append((flow.name, name))
+            assert "    environment: release\n" in job, f"{flow.name}: job {name} gebruikt een secret zonder omgeving"
+            assert f"    {main_only}\n" in job, f"{flow.name}: job {name} met een secret kan buiten main draaien"
+            assert "pull_request_target" not in text
+    assert seen == [("release.yml", "sign")]  # het enige secret; een nieuw secret hoort hier bewust bij te komen
+    release = (flows / "release.yml").read_text(encoding="utf-8")
+    test = release[release.index("\n  sign-test:\n"):release.index("\n  sign:\n")]
+    assert "if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'" in test
+    assert "signing.generate_key(" in test and "UPDATE_SIGNING_KEY" not in test and "environment:" not in test
+    real = release[release.index("\n  sign:\n"):release.index("\n  release:\n")]
+    assert "signing.generate_key(" not in real  # op main nooit een wegwerpsleutel
+    assert "needs: [zip, sign, docker]" in release  # zonder echte handtekening geen release
+
+
 def test_release_workflow_publishes_an_existing_draft_only_when_told():
     """Een versie die eerst een concept was (9.6b2), wordt publiek onder hetzelfde nummer: de workflow vervangt de
     bestanden, zet de tekst en de commit goed en publiceert het bestaande concept. Staat RELEASE_AS_DRAFT op "true",

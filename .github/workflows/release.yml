@@ -13,8 +13,11 @@
 # (zie spotapp/update.py: zo kan de app zichzelf bijwerken).
 # Elke release krijgt Spotvervanger-<versie>-update.json: een manifest (versie, grootte, SHA-256 van de zip)
 # ondertekend met de geheime sleutel uit het secret UPDATE_SIGNING_KEY. De app installeert alleen versies
-# waarvan die handtekening klopt. Alleen de job 'sign' krijgt dat secret (bij een pull request alleen om te
-# controleren of het bij de sleutel in de app past), en alleen de job 'release' mag schrijven.
+# waarvan die handtekening klopt. Alleen de job 'sign' krijgt dat secret, en die draait alleen op main, in de
+# afgeschermde omgeving 'release' (Settings > Environments: alleen de branch main, het secret staat daar en niet
+# meer bij de repository). Een pull request krijgt de sleutel nooit: de job 'sign-test' loopt daar hetzelfde pad
+# na met een wegwerpsleutel, zonder secret. Zo kan code (of een gewijzigde workflow) in een pull request de sleutel
+# niet lezen voordat die code is beoordeeld en samengevoegd. Alleen de job 'release' mag schrijven.
 # Pakketten (sinds 9.4): precies de versies uit requirements.lock, gecontroleerd op hash en alleen als kant-en-klaar
 # wheel. Zo bevat elke build van dezelfde commit dezelfde pakketten. Bijwerken: uv pip compile met --upgrade (het
 # commando staat bovenin requirements.lock) en VERSION ophogen.
@@ -382,8 +385,11 @@ jobs:
             ${{ env.SBOM }}
           compression-level: 0
 
-  sign:
+  # Pull request (of een andere branch dan main): het ondertekenen nalopen met een wegwerpsleutel. Deze job krijgt
+  # geen secret, want hij draait code uit de pull request zelf, nog voordat iemand die heeft beoordeeld.
+  sign-test:
     needs: zip
+    if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -391,7 +397,49 @@ jobs:
     env:
       APPVER: ${{ needs.zip.outputs.appver }}
       OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
-      REAL: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Broncode en zip ophalen
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
+          python -m zipfile -e src.zip src
+          echo "SRC=$(ls -d "$PWD"/src/*/ | head -1)" >> "$GITHUB_ENV"
+          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -R "$GITHUB_REPOSITORY"
+          ls -la "$OUT-windows.zip"
+      - name: Ondertekenen nalopen met een wegwerpsleutel
+        run: |
+          python - "$SRC" "$APPVER" "$OUT-windows.zip" <<'PY'
+          import base64, json, os, sys
+          from pathlib import Path
+          sys.path.insert(0, sys.argv[1])
+          from spotapp import signing, update
+          version, zpath = sys.argv[2], Path(sys.argv[3])
+          key = signing.generate_key(2048)  # alleen voor deze controle; de echte sleutel komt hier nooit
+          update.UPDATE_KEYS = (base64.b64encode(key["n"].to_bytes(256, "big")).decode(),)
+          try:  # meldingen (beveiligingsupdate, grote versie) uit update-notice.json, mee ondertekend
+              notice = update.notice_fields(json.loads((Path(sys.argv[1]) / update.NOTICE_FILE).read_text("utf-8")), version)
+          except (OSError, ValueError) as e:
+              sys.exit(f"::error::{e}")
+          data = update.signed_manifest(key, version, zpath, commit=os.environ["GITHUB_SHA"], **notice)
+          update.check_manifest(data, version)
+          print(json.loads(data)["manifest"])
+          PY
+
+  # Alleen op main: het manifest ondertekenen met de echte sleutel. Het secret staat in de omgeving 'release', die
+  # GitHub alleen aan een job op de branch main geeft (Settings > Environments > release > Deployment branches).
+  sign:
+    needs: zip
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      actions: read  # de zip uit de job 'zip' ophalen
+    env:
+      APPVER: ${{ needs.zip.outputs.appver }}
+      OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
     steps:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
@@ -407,32 +455,26 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          python - "$SRC" "$APPVER" "$OUT-windows.zip" "$REAL" <<'PY'
+          python - "$SRC" "$APPVER" "$OUT-windows.zip" <<'PY'
           import base64, json, os, sys
           from pathlib import Path
           sys.path.insert(0, sys.argv[1])
           from spotapp import signing, update
-          version, zpath, real = sys.argv[2], Path(sys.argv[3]), sys.argv[4] == "true"
+          version, zpath = sys.argv[2], Path(sys.argv[3])
           raw, key = os.environ.get("UPDATE_SIGNING_KEY", "").strip(), None
-          if raw:
-              try:
-                  key = signing.key_from_json(json.loads(raw))
-              except ValueError:
-                  pass
-              if key is None:
-                  sys.exit("::error::UPDATE_SIGNING_KEY is geen geldige sleutel")
-              size = (key["n"].bit_length() + 7) // 8
-              if base64.b64encode(key["n"].to_bytes(size, "big")).decode() not in update.UPDATE_KEYS:
-                  sys.exit("::error::UPDATE_SIGNING_KEY past niet bij UPDATE_KEYS in spotapp/update.py")
-              print("UPDATE_SIGNING_KEY past bij de publieke sleutel in de app")
-          elif real:
-              sys.exit("::error::Het secret UPDATE_SIGNING_KEY ontbreekt (Settings > Secrets and variables > "
-                       "Actions). Zonder handtekening geen release.")
-          else:
-              print("::warning::Het secret UPDATE_SIGNING_KEY ontbreekt nog: een release zou nu mislukken")
-          if not real:  # pull request: de rest nalopen met een wegwerpsleutel, niets met de echte ondertekenen
-              key = signing.generate_key(2048)
-              update.UPDATE_KEYS = (base64.b64encode(key["n"].to_bytes(256, "big")).decode(),)
+          if not raw:
+              sys.exit("::error::Het secret UPDATE_SIGNING_KEY ontbreekt (Settings > Environments > release > "
+                       "Environment secrets). Zonder handtekening geen release.")
+          try:
+              key = signing.key_from_json(json.loads(raw))
+          except ValueError:
+              pass
+          if key is None:
+              sys.exit("::error::UPDATE_SIGNING_KEY is geen geldige sleutel")
+          size = (key["n"].bit_length() + 7) // 8
+          if base64.b64encode(key["n"].to_bytes(size, "big")).decode() not in update.UPDATE_KEYS:
+              sys.exit("::error::UPDATE_SIGNING_KEY past niet bij UPDATE_KEYS in spotapp/update.py")
+          print("UPDATE_SIGNING_KEY past bij de publieke sleutel in de app")
           try:  # meldingen (beveiligingsupdate, grote versie) uit update-notice.json, mee ondertekend
               notice = update.notice_fields(json.loads((Path(sys.argv[1]) / update.NOTICE_FILE).read_text("utf-8")), version)
           except (OSError, ValueError) as e:
@@ -443,7 +485,6 @@ jobs:
           print(json.loads(data)["manifest"])
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        if: env.REAL == 'true'
         with:
           name: ${{ env.OUT }}-update
           path: ${{ env.OUT }}-update.json

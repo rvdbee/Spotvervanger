@@ -440,9 +440,11 @@ latere versies, tot je het weer leegmaakt. Bij `major` zet je een grote versie (
 melding over wat er nieuw is. Alleen gewone versienummers, niet nieuwer dan `VERSION`; de workflow zet ze in het
 ondertekende manifest en weigert iets anders.
 
-Ondertekenen gebeurt met de geheime sleutel in het secret `UPDATE_SIGNING_KEY` (Settings → Secrets and variables →
-Actions); zonder dat secret komt er geen release. De bijbehorende publieke sleutel staat in `UPDATE_KEYS` in
-`spotapp/update.py`. Een nieuwe sleutel nemen: zet de nieuwe publieke sleutel naast de oude in `UPDATE_KEYS` en
+Ondertekenen gebeurt met de geheime sleutel in het secret `UPDATE_SIGNING_KEY`; zonder dat secret komt er geen
+release. Het secret staat in de omgeving `release` (Settings → Environments → release → Environment secrets), niet
+bij de repository, en die omgeving geldt alleen voor de branch `main` (Deployment branches). Zo krijgt alleen het
+ondertekenen op `main` de sleutel; een pull request test hetzelfde pad met een wegwerpsleutel en kan de echte
+sleutel niet lezen. De bijbehorende publieke sleutel staat in `UPDATE_KEYS` in `spotapp/update.py`. Een nieuwe sleutel nemen: zet de nieuwe publieke sleutel naast de oude in `UPDATE_KEYS` en
 breng een versie uit; vervang daarna pas het secret.
 
 ## Plannen
