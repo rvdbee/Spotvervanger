@@ -523,3 +523,19 @@ def test_workflows_publish_nothing_before_a_release():
     for flow in flows.glob("*.yml"):
         for use in re.findall(r"^\s*(?:-\s*)?uses:\s*(\S+)", flow.read_text(), re.M):
             assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", use), f"{flow.name}: {use} niet op commit-hash"
+
+
+def test_release_workflow_publishes_an_existing_draft_only_when_told():
+    """Een versie die eerst een concept was (9.6b2), wordt publiek onder hetzelfde nummer: de workflow vervangt de
+    bestanden, zet de tekst en de commit goed en publiceert het bestaande concept. Staat RELEASE_AS_DRAFT op "true",
+    of is de release al publiek, dan vervangt hij alleen de bestanden (een reparatie onder hetzelfde nummer)."""
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    step = release[release.index("- name: Onder Releases zetten"):]
+    view, upload = step.index("--json isDraft -q .isDraft"), step.index("gh release upload")
+    only_files = step.index('if [ "$ISDRAFT" = "false" ] || { [ "$ISDRAFT" = "true" ] && [ "$RELEASE_AS_DRAFT" = "true" ]; }; then')
+    edit, create = step.index("gh release edit"), step.index("gh release create")
+    publish = step.index("gh workflow run docker-publish.yml")
+    assert view < upload < only_files < edit < create < publish
+    assert step.rindex('if [ "$ISDRAFT" = "true" ]; then', 0, edit) > only_files
+    line = step[edit:step.index("\n", step.index("\n", edit) + 1)]
+    assert '--draft=false --target "$GITHUB_SHA"' in line and '--notes-file "$RUNNER_TEMP/notes.md" $PRE' in line
