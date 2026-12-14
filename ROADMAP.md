@@ -165,36 +165,47 @@ Uitgebracht: eerst als bèta [9.5b1](https://github.com/rvdbee/Spotvervanger/rel
 - [x] De API-key van SABnzbd komt niet meer in het logboek. Nu schrijft de app elke aanvraag aan SABnzbd met het volledige adres in het log (met het systeemvakpictogram in `data\logs\spotvervanger.log`, in Docker in `docker logs`), dus ook de API-key; wie zijn log deelt om hulp te vragen, geeft die key mee.
 - [x] Spaties aan het begin of eind van de Usenet-gebruikersnaam en het wachtwoord worden bij het opslaan weggehaald. Die komen er makkelijk in bij plakken uit een wachtwoordmanager of mail, en dan weigert de server de inlog terwijl het wachtwoord goed lijkt. Mislukt het inloggen toch, dan geeft de app een korte tip: controleer je gebruikersnaam (bij Eweka je gebruikersnaam, niet je e-mailadres) en je wachtwoord.
 
-## Versie 9.6 – Filters in mappen, filters overnemen uit Spotweb en Spotnet, en Newznab
-Gepland, eerst als bèta. Bouwt voort op Mijn filters uit 9.4. De Newznab-API komt in dezelfde versie, zodat alles in één keer uitkomt.
+## Versie 9.6 – Filters in mappen, filters overnemen uit Spotweb en Spotnet, en Newznab (bèta)
+In bèta: [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2) (9.6b1 was een interne testversie). Bouwt voort op Mijn filters uit 9.4. De Newznab-API zit in dezelfde versie, en de app is sneller bij lange lijsten. De stabiele 9.6 volgt als de bèta goed bevalt.
 
 **Filters in mappen**
-- [ ] Je filters groeperen in mappen onder Mijn filters, bijvoorbeeld een map "Series" met "NL-series" en "4K-series". Mappen kun je in- en uitklappen, een naam en een pictogram geven en van volgorde veranderen.
-- [ ] Een filter naar een andere map verplaatsen; een map verwijderen vraagt eerst wat er met de filters erin moet gebeuren.
-- [ ] Mappen gaan mee met het exporteren en importeren van filters en met het overzetten van de database. Filters uit een export van 9.4 of 9.5 komen gewoon zonder map binnen.
+- [x] Je filters groeperen in mappen onder Mijn filters, bijvoorbeeld een map "Series" met "NL-series" en "4K-series". Mappen kun je in- en uitklappen, een naam en een pictogram geven en van volgorde veranderen.
+- [x] Een filter naar een andere map verplaatsen; een map verwijderen vraagt eerst wat er met de filters erin moet gebeuren.
+- [x] Mappen gaan mee met het exporteren en importeren van filters en met het overzetten van de database. Filters uit een export van 9.4 of 9.5 komen gewoon zonder map binnen.
 
 **Filters overnemen uit Spotweb en Spotnet**
-- [ ] Importeren uit Spotweb: het XML-bestand van *Download your filters*. Categorieën, subcategorieën, titel, afzender, tag, spotter-ID, grootte en leeftijd komen over. Spotweb berekent het spotter-ID op dezelfde manier als Spotvervanger, dus filters op spotter-ID werken meteen. De indeling in mappen uit Spotweb wordt zoveel mogelijk overgenomen.
-- [ ] Importeren uit Spotnet: het bestand `filters.xml` uit de instellingenmap van Spotnet. De gewone filters (categorie, subcategorie, titel, afzender, tag) worden omgezet.
-- [ ] Wat niet past, zoals sortering, meldingen of een ingewikkelde combinatie, wordt overgeslagen. Je ziet vooraf per filter wat er overkomt en wat niet, en kiest zelf welke je importeert.
-- [ ] Het bestand wordt veilig ingelezen: alleen gegevens, nooit uitvoerbare code of verwijzingen naar buiten.
+- [x] Importeren uit Spotweb: het XML-bestand van *Download your filters*. Categorieën, subcategorieën, titel, afzender, tag, spotter-ID, grootte en leeftijd komen over. Spotweb berekent het spotter-ID op dezelfde manier als Spotvervanger, dus filters op spotter-ID werken meteen. De indeling in mappen uit Spotweb wordt zoveel mogelijk overgenomen.
+- [x] Importeren uit Spotnet: het bestand `filters.xml` uit de instellingenmap van Spotnet. De gewone filters (categorie, subcategorie, titel, afzender, tag) worden omgezet.
+- [x] Wat niet past, zoals sortering, meldingen of een ingewikkelde combinatie, wordt overgeslagen. Je ziet vooraf per filter wat er overkomt en wat niet, en kiest zelf welke je importeert.
+- [x] Het bestand wordt veilig ingelezen: alleen gegevens, nooit uitvoerbare code of verwijzingen naar buiten.
 
 **Newznab-API voor Sonarr, Radarr, Prowlarr en vergelijkbare programma's**
 Op verzoek van een gebruiker: Spotvervanger (bijvoorbeeld in Docker) kan werken als Newznab-indexer, zoals Spotweb dat kan. Programma's als Sonarr, Radarr, Lidarr, Prowlarr en NZBHydra2 kunnen dan automatisch in je spots zoeken en de NZB ophalen.
-- [ ] Een Newznab-compatibele API, aan te zetten in Instellingen en standaard uit.
-- [ ] Altijd met een eigen API-key, ook als de wachtwoordbeveiliging van de webinterface uit staat. Sluit aan op de beveiliging van de webinterface uit 9.4.
-- [ ] Zoeken op tekst, en voor series op titel met seizoen en aflevering. De app herkent series nu al gedeeltelijk.
-- [ ] Spotnet-categorieën vertaald naar de standaardcategorieën van Newznab (films, series, muziek, boeken), en de NZB op te halen via de API.
-- [ ] Ingetrokken spots en afzenders die je hebt geblokkeerd komen niet in de resultaten.
-- [ ] Optioneel zoeken op ID (IMDb, TVDB), zoals Spotweb: de app zoekt dan bij TVMaze of IMDb de titel bij dat ID op. Dit is een aparte optie die standaard uit staat, omdat Spotvervanger verder alleen verbinding maakt met je Usenet-server, SABnzbd of NZBGet, GitHub en (als je dat kiest) externe afbeeldingen. Er gaat alleen het ID naar buiten. Zonder deze optie zoeken Sonarr en Radarr gewoon op titel.
+- [x] Een Newznab-compatibele API, aan te zetten in Instellingen en standaard uit.
+- [x] Altijd met een eigen API-key, ook als de wachtwoordbeveiliging van de webinterface uit staat. Sluit aan op de beveiliging van de webinterface uit 9.4.
+- [x] Zoeken op tekst, en voor series op titel met seizoen en aflevering. De app herkent series nu al gedeeltelijk.
+- [x] Spotnet-categorieën vertaald naar de standaardcategorieën van Newznab (films, series, muziek, boeken), en de NZB op te halen via de API.
+- [x] Ingetrokken spots en afzenders die je hebt geblokkeerd komen niet in de resultaten.
+- [x] Optioneel zoeken op ID (IMDb, TVDB), zoals Spotweb: de app zoekt dan bij TVMaze of IMDb de titel bij dat ID op. Dit is een aparte optie die standaard uit staat, omdat Spotvervanger verder alleen verbinding maakt met je Usenet-server, SABnzbd of NZBGet, GitHub en (als je dat kiest) externe afbeeldingen. Er gaat alleen het ID naar buiten. Zonder deze optie zoeken Sonarr en Radarr gewoon op titel.
 
 **Ook in 9.6: bijwerken vanaf je telefoon**
-Nu kan bijwerken alleen op de pc waar Spotvervanger draait (via 127.0.0.1). Die regel stamt uit 9.0, toen de webinterface nog geen wachtwoord had.
-- [ ] Bijwerken naar een nieuwe versie kan ook vanaf je telefoon of een andere pc, maar alleen als je met een wachtwoord bent ingelogd (Instellingen > Beveiliging). Staat het netwerk open zonder wachtwoord, dan blijft bijwerken alleen op de pc zelf mogelijk.
-- [ ] Er wordt nog steeds alleen een officiële, ondertekende versie van GitHub geïnstalleerd, met eerst een proefstart en automatisch terugvallen op de vorige versie als de nieuwe niet goed start.
-- [ ] Op de telefoon zie je dat Spotvervanger opnieuw start, waarna de pagina vanzelf verdergaat. Je blijft ingelogd.
-- [ ] Teruggaan naar de vorige versie, *Nu herstarten* en de bureaubladsnelkoppeling blijven alleen op de pc zelf. Met terugzetten zou je anders vanaf het netwerk een oudere versie met een bekend lek kunnen terugzetten.
-- [ ] Docker verandert niet: daar werk je bij met een nieuwe image.
+Tot en met 9.5 kon bijwerken alleen op de pc waar Spotvervanger draait (via 127.0.0.1). Die regel stamde uit 9.0, toen de webinterface nog geen wachtwoord had.
+- [x] Bijwerken naar een nieuwe versie kan ook vanaf je telefoon of een andere pc, maar alleen als je met een wachtwoord bent ingelogd (Instellingen > Beveiliging). Staat het netwerk open zonder wachtwoord, dan blijft bijwerken alleen op de pc zelf mogelijk.
+- [x] Er wordt nog steeds alleen een officiële, ondertekende versie van GitHub geïnstalleerd, met eerst een proefstart en automatisch terugvallen op de vorige versie als de nieuwe niet goed start.
+- [x] Op de telefoon zie je dat Spotvervanger opnieuw start, waarna de pagina vanzelf verdergaat. Je blijft ingelogd.
+- [x] Teruggaan naar de vorige versie, *Nu herstarten* en de bureaubladsnelkoppeling blijven alleen op de pc zelf. Met terugzetten zou je anders vanaf het netwerk een oudere versie met een bekend lek kunnen terugzetten.
+- [x] Docker verandert niet: daar werk je bij met een nieuwe image.
+
+**Ook in 9.6: sneller bij lange lijsten en minder verkeer**
+Uit een doorlichting van de code op snelheid. De app was niet traag, maar bij lange lijsten en op een telefoon viel er winst te halen.
+- [x] Een vinkje zetten, alles selecteren, andere versies openklappen en verder laden onderaan tekenen niet meer de hele lijst opnieuw, maar alleen wat verandert. Bij 5.000 rijen duurde één vinkje 1,6 seconde op een pc; nu 0,06 seconde. Op een trage telefoon scheelt het seconden.
+- [x] Apparaten die via het netwerk meekijken, zoals je telefoon, krijgen de lijst, het script en de opmaak verkleind (gzip). Een lijst van 1.000 spots gaat van 333 KB naar 67 KB. Op de pc zelf verandert er niets, en er is geen nieuw pakket voor nodig.
+- [x] Een tabblad dat niet in beeld is (op de achtergrond, of een telefoon in je zak) vraagt de status en de wachtrij niet meer op. Dat waren 26 verzoeken per minuut. Kom je terug, dan is alles meteen weer bij.
+
+**Opgelost**
+- [x] Na het bijwerken kon de browser nog een tijd het script en de opmaak van de vorige versie gebruiken, tot Ctrl+F5. Nieuwe onderdelen ontbraken dan of deden niets. Het adres van het script en de opmaak volgt nu de inhoud van het bestand, en een tabblad dat nog openstond laadt zichzelf opnieuw.
+- [x] Shift-klikken om een reeks te selecteren werkt ook goed nadat je andere versies hebt open- of dichtgeklapt.
+- [x] iPhone met Spotvervanger als app op het beginscherm: de onderrand van het scherm kon buiten beeld vallen (in Safari zelf niet). Bij een filter kwam je dan niet bij *Opslaan*, en de balk om aangevinkte spots in één keer te versturen was niet te zien. Op de telefoon staan die balk en de meldingen nu bovenaan, en elk venster houdt onderaan ruimte vrij.
 
 ## Versie 10.0 – Native Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
@@ -261,7 +272,7 @@ Releasevolgorde:
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
-5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API en bijwerken vanaf je telefoon.
+5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Bèta 9.6b2 is uit (9.6b1 was een interne testversie); daarna 9.6 stabiel.
 6. 10.0: native Linux-ondersteuning.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
@@ -457,36 +468,47 @@ Released: first as beta [9.5b1](https://github.com/rvdbee/Spotvervanger/releases
 - [x] The SABnzbd API key no longer ends up in the log. Right now the app writes every request to SABnzbd with its full address to the log (with the tray icon in `data\logs\spotvervanger.log`, in Docker in `docker logs`), including the API key; anyone who shares their log to ask for help shares that key too.
 - [x] Spaces at the start or end of the Usenet username and password are removed when saving. They easily slip in when pasting from a password manager or e-mail, and then the server refuses the login while the password looks right. If logging in still fails, the app gives a short tip: check your username (for Eweka your username, not your e-mail address) and your password.
 
-### Version 9.6 – Filters in folders, taking over filters from Spotweb and Spotnet, and Newznab
-Planned, first as a beta. Builds on My filters from 9.4. The Newznab API comes in the same version, so everything is released in one go.
+### Version 9.6 – Filters in folders, taking over filters from Spotweb and Spotnet, and Newznab (beta)
+In beta: [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2) (9.6b1 was an internal test version). Builds on My filters from 9.4. The Newznab API is in the same version, and the app is faster with long lists. The stable 9.6 follows once the beta holds up.
 
 **Filters in folders**
-- [ ] Group your filters in folders under My filters, for example a folder "Series" with "Dutch series" and "4K series". Folders can be collapsed and expanded, given a name and an icon, and reordered.
-- [ ] Move a filter to another folder; deleting a folder first asks what should happen to the filters in it.
-- [ ] Folders come along when exporting and importing filters and when transferring the database. Filters from a 9.4 or 9.5 export simply arrive without a folder.
+- [x] Group your filters in folders under My filters, for example a folder "Series" with "Dutch series" and "4K series". Folders can be collapsed and expanded, given a name and an icon, and reordered.
+- [x] Move a filter to another folder; deleting a folder first asks what should happen to the filters in it.
+- [x] Folders come along when exporting and importing filters and when transferring the database. Filters from a 9.4 or 9.5 export simply arrive without a folder.
 
 **Taking over filters from Spotweb and Spotnet**
-- [ ] Import from Spotweb: the XML file from *Download your filters*. Categories, subcategories, title, poster, tag, spotter ID, size and age come along. Spotweb calculates the spotter ID the same way Spotvervanger does, so filters on spotter ID work right away. Spotweb's folder layout is taken over as far as possible.
-- [ ] Import from Spotnet: the `filters.xml` file from Spotnet's settings folder. The regular filters (category, subcategory, title, poster, tag) are converted.
-- [ ] Anything that does not fit, such as sorting, notifications or a complicated combination, is skipped. You see beforehand, per filter, what comes along and what does not, and choose which ones to import.
-- [ ] The file is read safely: data only, never executable code or references to outside sources.
+- [x] Import from Spotweb: the XML file from *Download your filters*. Categories, subcategories, title, poster, tag, spotter ID, size and age come along. Spotweb calculates the spotter ID the same way Spotvervanger does, so filters on spotter ID work right away. Spotweb's folder layout is taken over as far as possible.
+- [x] Import from Spotnet: the `filters.xml` file from Spotnet's settings folder. The regular filters (category, subcategory, title, poster, tag) are converted.
+- [x] Anything that does not fit, such as sorting, notifications or a complicated combination, is skipped. You see beforehand, per filter, what comes along and what does not, and choose which ones to import.
+- [x] The file is read safely: data only, never executable code or references to outside sources.
 
 **Newznab API for Sonarr, Radarr, Prowlarr and similar programs**
-At a user's request: Spotvervanger (for example in Docker) can act as a Newznab indexer, like Spotweb can. Programs such as Sonarr, Radarr, Lidarr, Prowlarr and NZBHydra2 could then search your spots automatically and fetch the NZB.
-- [ ] A Newznab-compatible API, enabled in Settings and off by default.
-- [ ] Always with its own API key, even when password protection of the web interface is off. Builds on the web interface security from 9.4.
-- [ ] Search by text, and for series by title with season and episode. The app already partly recognises series.
-- [ ] Spotnet categories mapped to the standard Newznab categories (movies, TV, music, books), and the NZB available through the API.
-- [ ] Withdrawn spots and posters you have blocked are left out of the results.
-- [ ] Optional search by ID (IMDb, TVDB), like Spotweb: the app then looks up the title for that ID at TVMaze or IMDb. This is a separate option that is off by default, because Spotvervanger otherwise only connects to your Usenet server, SABnzbd or NZBGet, GitHub and (if you choose so) external images. Only the ID is sent out. Without this option Sonarr and Radarr simply search by title.
+At a user's request: Spotvervanger (for example in Docker) can act as a Newznab indexer, like Spotweb can. Programs such as Sonarr, Radarr, Lidarr, Prowlarr and NZBHydra2 can then search your spots automatically and fetch the NZB.
+- [x] A Newznab-compatible API, enabled in Settings and off by default.
+- [x] Always with its own API key, even when password protection of the web interface is off. Builds on the web interface security from 9.4.
+- [x] Search by text, and for series by title with season and episode. The app already partly recognises series.
+- [x] Spotnet categories mapped to the standard Newznab categories (movies, TV, music, books), and the NZB available through the API.
+- [x] Withdrawn spots and posters you have blocked are left out of the results.
+- [x] Optional search by ID (IMDb, TVDB), like Spotweb: the app then looks up the title for that ID at TVMaze or IMDb. This is a separate option that is off by default, because Spotvervanger otherwise only connects to your Usenet server, SABnzbd or NZBGet, GitHub and (if you choose so) external images. Only the ID is sent out. Without this option Sonarr and Radarr simply search by title.
 
 **Also in 9.6: updating from your phone**
-Right now updating only works on the PC where Spotvervanger runs (via 127.0.0.1). That rule dates from 9.0, when the web interface did not have a password yet.
-- [ ] Updating to a new version also works from your phone or another PC, but only when you are logged in with a password (Settings > Security). If the network is open without a password, updating stays possible on the PC itself only.
-- [ ] Only an official, signed version from GitHub is installed, as before, with a test start first and an automatic fallback to the previous version if the new one does not start properly.
-- [ ] On the phone you see that Spotvervanger is restarting, after which the page carries on by itself. You stay logged in.
-- [ ] Going back to the previous version, *Restart now* and the desktop shortcut stay on the PC itself only. Otherwise rolling back would let someone on the network restore an older version with a known vulnerability.
-- [ ] Docker does not change: there you update with a new image.
+Up to and including 9.5, updating only worked on the PC where Spotvervanger runs (via 127.0.0.1). That rule dated from 9.0, when the web interface did not have a password yet.
+- [x] Updating to a new version also works from your phone or another PC, but only when you are logged in with a password (Settings > Security). If the network is open without a password, updating stays possible on the PC itself only.
+- [x] Only an official, signed version from GitHub is installed, as before, with a test start first and an automatic fallback to the previous version if the new one does not start properly.
+- [x] On the phone you see that Spotvervanger is restarting, after which the page carries on by itself. You stay logged in.
+- [x] Going back to the previous version, *Restart now* and the desktop shortcut stay on the PC itself only. Otherwise rolling back would let someone on the network restore an older version with a known vulnerability.
+- [x] Docker does not change: there you update with a new image.
+
+**Also in 9.6: faster with long lists and less traffic**
+From a review of the code for speed. The app was not slow, but there was something to gain with long lists and on a phone.
+- [x] Ticking a box, selecting everything, opening other versions and loading more at the bottom no longer redraw the whole list, only what changes. With 5,000 rows a single tick took 1.6 seconds on a PC; now 0.06 seconds. On a slow phone it saves seconds.
+- [x] Devices that connect over the network, such as your phone, get the list, the script and the styles compressed (gzip). A list of 1,000 spots goes from 333 KB to 67 KB. Nothing changes on the PC itself, and no new package is needed.
+- [x] A tab that is not visible (in the background, or a phone in your pocket) no longer asks for the status and the queue. That was 26 requests a minute. When you come back, everything is up to date at once.
+
+**Fixed**
+- [x] After an update the browser could keep using the script and styles of the previous version for a while, until Ctrl+F5. New parts were then missing or did nothing. The address of the script and the styles now follows the content of the file, and a tab that was still open reloads itself.
+- [x] Shift-clicking to select a range also works properly after you have opened or closed other versions.
+- [x] iPhone with Spotvervanger as an app on the home screen: the bottom edge of the screen could fall out of view (not in Safari itself). In a filter you could then not reach *Save*, and the bar for sending all ticked spots at once was not visible. On a phone that bar and the messages are now at the top, and every window keeps room at the bottom.
 
 ### Version 10.0 – Native Linux support
 Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.
@@ -553,7 +575,7 @@ Release order:
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
-5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API and updating from your phone.
+5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Beta 9.6b2 is out (9.6b1 was an internal test version); then 9.6 stable.
 6. 10.0: native Linux support.
 
 Further development stays dependent on user feedback and interest.
