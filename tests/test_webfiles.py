@@ -51,6 +51,46 @@ def phone(app):
     return c
 
 
+# ---------- telefoon: niets hangt af van de onderrand ----------
+def phone_css() -> str:
+    """De regels voor een telefoonscherm (tot en met 600 px breed)."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    start = css.index("@media (max-width: 600px) {")
+    return css[start:css.index("@media (max-width: 560px)", start)]
+
+
+def rule(css: str, selector: str) -> str:
+    m = re.search(r"(?m)^\s*" + re.escape(selector) + r" \{([^}]*)\}", css)
+    assert m, selector
+    return m.group(1)
+
+
+def test_phone_keeps_the_selection_bar_and_messages_at_the_top():
+    """Als app op het beginscherm van een iPhone (iOS 26) valt de onderrand van het scherm soms buiten beeld: de balk
+    bij aangevinkte spots en de meldingen zaten daar en waren dan weg. Op de telefoon zitten ze daarom bovenaan."""
+    css = phone_css()
+    for selector in (".bulkbar", ".toasts"):
+        body = rule(css, selector)
+        assert re.search(r"\btop: \d+", body) and "bottom: auto" in body, selector
+
+
+def test_windows_keep_room_at_the_bottom():
+    """Van een venster kwam je op die iPhone niet bij de onderste knoppen (Opslaan bij een filter). Elk venster dat
+    zelf scrolt, houdt onderaan ruimte vrij: wat de pagina meet (--vgap, app.js) en op een iPhone altijd minstens 96 px."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    phone = phone_css()
+    assert "var(--vb)" in rule(phone, ".modal:not(.center) .modal-card")
+    assert "var(--vb)" in rule(phone, ".drawer")
+    assert "var(--vb)" in rule(phone, ".main")
+    assert "var(--vb)" in rule(css, ".modal") and "var(--vb)" in rule(css, ".drawer")
+    assert "padding-bottom: calc(12px + var(--vb))" in css          # het uitklapmenu
+    ios = css[css.index("@supports (-webkit-touch-callout: none)"):]
+    assert "--vb: max(96px, calc(var(--vgap) + 24px))" in ios[:300]
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert 'setProperty("--vgap"' in js and "visualViewport" in js
+    assert 'id="vprobe"' in (STATIC / "index.html").read_text(encoding="utf-8")
+
+
 # ---------- het adres van script en opmaak volgt de inhoud ----------
 def test_pages_carry_no_hand_numbered_addresses():
     """Het nummer achter app.js en style.css werd met de hand opgehoogd en is een paar keer vergeten (9.6b1).

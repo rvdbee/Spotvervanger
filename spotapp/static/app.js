@@ -1709,6 +1709,32 @@ function setMenu(open) {
   document.body.classList.toggle("menu-open", !!open && narrow.matches);
   $("#btn-menu").setAttribute("aria-expanded", String(!!open && narrow.matches));
 }
+// iPhone en iPad als app op het beginscherm: iOS rekent daar soms met een hoger scherm dan je ziet (gezien bij iOS 26,
+// in Safari zelf niet). Wat onderaan vastzit valt dan buiten beeld. Meet hoeveel dat scheelt: het vlak #vprobe vult het
+// scherm waar de opmaak mee rekent, visualViewport is wat je ziet. style.css houdt die ruimte vrij (--vgap). Alleen op
+// iOS (te herkennen aan -webkit-touch-callout, net als in style.css); op een pc en op Android verandert er niets.
+// Meer dan 160 is het schermtoetsenbord: dat telt niet mee.
+const IOS = !!window.CSS && CSS.supports("-webkit-touch-callout", "none");
+let vgap = 0;
+function fitBottom() {
+  const vv = window.visualViewport;
+  if (!IOS || !vv || Math.abs(vv.scale - 1) > 0.01) return;
+  const gap = Math.round($("#vprobe").getBoundingClientRect().bottom - vv.offsetTop - vv.height);
+  if (gap > 160) return;
+  const now = gap >= 4 ? gap : 0;
+  if (now === vgap) return;
+  vgap = now;
+  document.documentElement.style.setProperty("--vgap", now + "px");
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", fitBottom);
+  window.visualViewport.addEventListener("scroll", fitBottom);
+}
+window.addEventListener("resize", fitBottom);
+window.addEventListener("pageshow", fitBottom);
+document.addEventListener("focusout", () => setTimeout(fitBottom, 400));  // na het schermtoetsenbord
+fitBottom();
+
 function menuDot() {
   const on = state.days || state.minRes || state.nlsub || state.hideDl || !state.group || state.onlyNew || state.filter;
   $("#menu-dot").classList.toggle("hidden", !on);
