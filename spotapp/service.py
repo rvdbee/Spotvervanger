@@ -691,6 +691,7 @@ class SpotService:
         if not xml:
             raise NNTPError(0, N_("Spot bevat geen Spotnet-XML"))
         full = spotnet.parse_spot_xml(xml)
+        full.key, full.signed = spotnet.check_message(headers, messageid)
         size = _full_size(full)
         with self._full_lock:
             if messageid in self._full_cache:

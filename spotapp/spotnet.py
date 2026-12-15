@@ -556,7 +556,9 @@ def parse_withdrawal(subject: str, from_: str, date: str, messageid: str) -> Wit
 # laatste veld en de afzender, zoals Spotweb controleert. Veel programma's ondertekenen niet alleen de titel
 # maar het hele onderwerp (titel + " | tag"): eerst de titel proberen, dan het hele onderwerp. Nagerekend op
 # 100.000 echte koppen: zo klopt 99,9% van de spots met een eigen sleutel. Daarnaast het rekenwerk (hashcash)
-# in het message-id, net als bij intrekberichten. Oudere spots zijn ondertekend met een sleutel van Spotnet
+# in het message-id, net als bij intrekberichten. Staat er achter de sleutel nog een handtekening
+# (SLEUTEL.HANDTEKENING), dan gaat die over het message-id en moet die ook kloppen, zoals bij Spotweb en Spotnet
+# (sinds 9.6b3). Oudere spots zijn ondertekend met een sleutel van Spotnet
 # zelf (sleutelnummer 2, 3 of 4); die controleren we met de bekende publieke sleutel, maar ze hebben geen
 # spotter-ID. Wat we niet kunnen nakijken (onbekend sleutelnummer, geen handtekening), is SIG_UNKNOWN.
 SIG_TODO, SIG_VALID, SIG_INVALID, SIG_UNKNOWN = 0, 1, 2, 3
@@ -574,6 +576,25 @@ def key_fingerprint(modulus: bytes) -> str:
     return hashlib.sha256(n.to_bytes((n.bit_length() + 7) // 8, "big")).hexdigest()
 
 
+def _signed_by(n: int, signature: str, data: str) -> bool:
+    """Is `signature` (base64 zoals in headers) de handtekening van sleutel n over `data`?"""
+    try:
+        return signing.verify(n, 65537, data.encode("latin-1"), signing.unspecial_b64(signature))
+    except ValueError:  # ook UnicodeEncodeError en ongeldige base64
+        return False
+
+
+def _own_key(local: str) -> tuple[bytes, int, str] | None:
+    """(modulus, sleutel als getal, handtekening over het message-id of "") uit het deel voor de @ van een
+    From-header met een eigen sleutel: SLEUTEL of SLEUTEL.HANDTEKENING. None als de sleutel niet bruikbaar is."""
+    key, _, rest = local.partition(".")
+    modulus = signing.unspecial_b64(key)
+    n = int.from_bytes(modulus, "big")
+    if not 64 <= n.bit_length() <= MAX_KEY_BITS:
+        return None
+    return modulus, n, rest.split(".", 1)[0]
+
+
 def check_header(subject: str, from_: str, messageid: str) -> tuple[bytes, int]:
     """(eigen sleutel of b"", status) van een spot. subject en from_ zijn de onbewerkte headers (latin-1, zie
     parse_withdrawal). Een eigen sleutel komt terug, ook als de handtekening niet klopt: dan zegt de status
@@ -586,33 +607,92 @@ def check_header(subject: str, from_: str, messageid: str) -> tuple[bytes, int]:
     if len(fields) < 6:
         return b"", SIG_UNKNOWN
     keyid = int(fields[0][1]) if len(fields[0]) >= 2 and fields[0][1].isdigit() else -1
-    key = local.split(".", 1)[0]
+    mid = f"<{strip_angle(messageid)}>"
     try:
-        if len(key) > 50:
-            modulus = signing.unspecial_b64(key)
-            n = int.from_bytes(modulus, "big")
-            if not 64 <= n.bit_length() <= MAX_KEY_BITS:
+        if len(local.split(".", 1)[0]) > 50:
+            own = _own_key(local)
+            if own is None:
                 return b"", SIG_INVALID
+            modulus, n, mid_signature = own
         else:
-            modulus, n = b"", SERVER_KEYS.get(keyid, 0)
+            modulus, n, mid_signature = b"", SERVER_KEYS.get(keyid, 0), ""
             if not n:
                 return b"", SIG_UNKNOWN
         signature = signing.unspecial_b64(fields[-1])
         if not signature:
             return modulus, SIG_INVALID
-        if modulus and not hashlib.sha1(f"<{strip_angle(messageid)}>".encode("latin-1")).hexdigest().startswith("0000"):
+        if modulus and not hashlib.sha1(mid.encode("latin-1")).hexdigest().startswith("0000"):
             return modulus, SIG_INVALID
         text = _signed_text(subject)
         rest = (header[:header.rfind(".")] + poster).encode("latin-1")
         title = text.split("|", 1)[0].strip(_PHP_WS)
-        if signing.verify(n, 65537, title.encode("latin-1") + rest, signature):
-            return modulus, SIG_VALID
         whole = text.strip(_PHP_WS)
-        if whole != title and signing.verify(n, 65537, whole.encode("latin-1") + rest, signature):
-            return modulus, SIG_VALID
-        return modulus, SIG_INVALID
+        if not signing.verify(n, 65537, title.encode("latin-1") + rest, signature) and not (
+                whole != title and signing.verify(n, 65537, whole.encode("latin-1") + rest, signature)):
+            return modulus, SIG_INVALID
+        if mid_signature and not _signed_by(n, mid_signature, mid):
+            return modulus, SIG_INVALID
+        return modulus, SIG_VALID
     except ValueError:  # ook UnicodeEncodeError en ongeldige base64
         return b"", SIG_INVALID
+
+
+def _user_key(value: str) -> int:
+    """De sleutel (modulus als getal) uit een X-User-Key: het XML-formaat van .NET, of alleen de modulus zoals
+    oudere programma's hem meesturen. 0 als hij onleesbaar is."""
+    if "<" in value:
+        parsed = signing.parse_pubkey_xml(value)
+        return parsed[0] if parsed else 0
+    try:
+        return int.from_bytes(signing.unspecial_b64(value), "big")
+    except ValueError:
+        return 0
+
+
+def check_message(headers: list[tuple[str, str]], messageid: str) -> tuple[bytes, int]:
+    """(eigen sleutel of b"", status) van het bericht van een spot, uit al zijn headers (bij het openen van de
+    spot). Aanvulling op check_header, voor spots met een eigen sleutel: het bericht draagt een handtekening
+    over zijn eigen message-id, achter de sleutel in de From-header en in X-User-Signature (met de sleutel in
+    X-User-Key), zoals Spotnet en Spotweb die nakijken.
+    SIG_VALID: zo'n handtekening van de sleutel uit de From-header klopt, en niets spreekt dat tegen.
+    SIG_INVALID: een handtekening klopt niet, of X-User-Key is een andere sleutel dan die in de From-header.
+    SIG_UNKNOWN: geen eigen sleutel, of geen handtekening over het message-id (ook als X-User-Signature
+    alleen de tekst van X-XML-Signature ondertekent, zoals oudere programma's deden)."""
+    def get(name: str) -> str:
+        return next((v for k, v in headers if k.lower() == name), "")
+
+    parts = _address(get("from"))
+    if not parts or len(parts[1].split(".", 1)[0]) <= 50:
+        return b"", SIG_UNKNOWN
+    try:
+        own = _own_key(parts[1])
+    except ValueError:
+        own = None
+    if own is None:
+        return b"", SIG_INVALID
+    modulus, n, mid_signature = own
+    mid = f"<{strip_angle(messageid)}>"
+    signed = False
+    if mid_signature:
+        if not _signed_by(n, mid_signature, mid):
+            return modulus, SIG_INVALID
+        signed = True
+    user_key = get("x-user-key")
+    if user_key and _user_key(user_key) != n:
+        return modulus, SIG_INVALID
+    user_signature = get("x-user-signature")
+    if user_signature:
+        if _signed_by(n, user_signature, mid):
+            signed = True
+        else:
+            # Spotnet leest de tekst van X-XML-Signature zoals hij er staat, Spotweb met / en + teruggezet
+            xml_signature = get("x-xml-signature")
+            plain = xml_signature.replace("-s", "/").replace("-p", "+")
+            plain += "=" * (-len(plain) % 4)
+            if not xml_signature or not (_signed_by(n, user_signature, xml_signature)
+                                         or _signed_by(n, user_signature, plain)):
+                return modulus, SIG_INVALID
+    return modulus, SIG_VALID if signed else SIG_UNKNOWN
 
 
 def within_window(w: Withdrawal, spot_stamp: int) -> bool:
@@ -642,6 +722,8 @@ class SpotFull:
     nzb_segments: list[str] = field(default_factory=list)
     image_segments: list[str] = field(default_factory=list)
     image_url: str = ""
+    key: bytes = b""  # sinds 9.6b3: eigen sleutel uit de From-header van het bericht, zie check_message
+    signed: int = 0   # ...en de status van het bericht: SIG_TODO (niet nagekeken), SIG_VALID, SIG_INVALID of SIG_UNKNOWN
 
 
 def parse_spot_xml(xml: str) -> SpotFull:

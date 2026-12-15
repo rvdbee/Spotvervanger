@@ -548,12 +548,15 @@ document.addEventListener("error", (e) => {
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ""; } };
 
 // Spotter-ID en handtekening (sinds 9.3b5). In de lijst zit dit nog niet: pas bij het openen van de spot.
+// sig is de status van de kop (bewaard bij het ophalen), signed die van het bericht zelf (nagekeken bij het
+// openen, sinds 9.6b3): 1 klopt, 2 klopt niet, 3 niet na te kijken. Het vinkje staat er alleen als beide kloppen.
 function spotterRow(s) {
   if (s.sig === undefined) return "";
   let txt;
   if (s.spotter) {
-    const mark = s.sig === 1 ? `<span class="sig ok" title="${esc(t("De handtekening klopt: deze spot komt van de eigenaar van deze sleutel"))}">✓</span>`
-      : s.sig === 2 ? `<span class="sig bad" title="${esc(t("De handtekening klopt niet: iemand kan zich als deze spotter voordoen"))}">⚠ ${esc(t("handtekening klopt niet"))}</span>` : "";
+    const mark = s.sig === 2 || s.signed === 2 ? `<span class="sig bad" title="${esc(t("De handtekening klopt niet: iemand kan zich als deze spotter voordoen"))}">⚠ ${esc(t("handtekening klopt niet"))}</span>`
+      : s.sig === 1 && s.signed === 1 ? `<span class="sig ok" title="${esc(t("De handtekening klopt: dit bericht is ondertekend met de sleutel van deze spotter"))}">✓</span>`
+      : s.sig === 1 && s.signed === 3 ? `<span class="muted" title="${esc(t("Niet na te kijken of dit bericht van deze spotter komt: de handtekening over het bericht ontbreekt"))}">${esc(t("handtekening niet na te kijken"))}</span>` : "";
     const n = s.spotter_spots ? ` <span class="muted">· ${esc(t(s.spotter_spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(s.spotter_spots) }))}</span>` : "";
     const btn = s.spotter_blocked ? ` <span class="muted">${esc(t("geblokkeerd"))}</span>`
       : ` <button class="btn small ghost" data-block-key="${esc(s.fingerprint)}" data-name="${esc(s.poster || "")}" title="${esc(t("Al zijn spots verbergen, ook onder een andere naam"))}">🚫 ${esc(t("Blokkeren"))}</button>`;

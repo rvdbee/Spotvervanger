@@ -1217,6 +1217,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         out.update(db.spot_identity(s))  # spotter-ID en of de handtekening klopt (sinds 9.3b5)
         try:
             full = svc.spot_full(messageid)
+            if out.get("fingerprint"):  # sinds 9.6b3: ook het bericht zelf nagekeken (spotnet.check_message)
+                same = bool(full.key) and spotnet.key_fingerprint(full.key) == out["fingerprint"]
+                out["signed"] = full.signed if same or full.signed == spotnet.SIG_TODO else spotnet.SIG_INVALID
             web = lambda u: u if (u or "").lower().startswith(("http://", "https://")) else ""  # geen javascript: e.d.
             out.update(description=full.description, website=web(full.website), image="")
             if full.image_segments:  # op Usenet: de app haalt hem via de eigen provider
@@ -1229,6 +1232,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                     out["image_external"] = web(full.image_url)  # alleen als link, niet vanzelf laden
         except Exception as e:  # noqa: BLE001
             out["description_error"] = tr_msg(e)
+        if demo and out.get("fingerprint"):  # voorbeeldspots staan niet op een server: er valt niets na te kijken
+            out.setdefault("signed", out["sig"])
         return out
 
     @app.get("/api/image/{messageid:path}")
