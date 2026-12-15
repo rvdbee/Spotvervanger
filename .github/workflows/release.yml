@@ -54,7 +54,9 @@ env:
   # weer "false". Bestaat het concept van deze versie al, dan maakt de workflow dát publiek (zie 'Onder Releases
   # zetten'): hij vervangt de bestanden, zet de tekst en de commit goed en publiceert. Omdat VERSION dan niet
   # verandert, start de workflow niet vanzelf: Actions > Release > Run workflow (op main).
-  RELEASE_AS_DRAFT: "false"
+  # 9.6b3 is een interne testversie: weer "true" (alleen een concept). Voor de volgende publieke versie terug
+  # naar "false".
+  RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}

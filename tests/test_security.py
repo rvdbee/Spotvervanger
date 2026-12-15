@@ -354,7 +354,7 @@ def test_full_cache_has_a_byte_limit(tmp_path, monkeypatch):
 
     class Conn:
         def head(self, mid):
-            return {"X-XML": "<Spotnet/>"}
+            return [("X-XML", "<Spotnet/>")]  # zoals NNTP.head: (naam, waarde) per header
     monkeypatch.setattr(spotnet, "extract_xml_from_headers", lambda h: "<Spotnet/>")
     monkeypatch.setattr(spotnet, "parse_spot_xml", lambda xml: spotnet.SpotFull(description="x" * 4000))
     for i in range(10):
