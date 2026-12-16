@@ -91,6 +91,40 @@ def test_windows_keep_room_at_the_bottom():
     assert 'id="vprobe"' in (STATIC / "index.html").read_text(encoding="utf-8")
 
 
+def test_script_never_adds_a_form_to_the_page():
+    """Safari op de iPhone bekijkt elk formulier dat in de pagina komt (automatisch invullen) en stond daar bij een
+    lange lijst bijna een seconde voor stil: bij elke spot die je opende, door het reactievak. Het script maakt
+    daarom zelf geen formulieren; het reactievak is een gewoon blok met losse velden en een knop die zelf verstuurt.
+    De formulieren die er zijn, staan vast in de pagina."""
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert not re.search(r"<form\s", js) and "</form>" not in js and 'createElement("form")' not in js
+    assert '<div id="d-post" class="cmt-post">' in js
+    assert 'type="button" data-post-send' in js and 'matches("[data-post-send]")' in js
+    assert "requestSubmit" not in js and ".elements.body" not in js
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert html.count("<form ") == 4      # instellingen, filter, map, spot plaatsen
+
+
+def test_spot_image_opens_inside_the_app():
+    """Als app op het beginscherm van de iPhone is er geen tabblad: de afbeelding van een spot kwam in de plaats van
+    de app en je kon niet terug. Een tik toont hem nu groot over de spot heen; de koppeling zelf blijft voor
+    Ctrl+klik en de middelste muisknop."""
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    click = js[js.index('$("#drawer").addEventListener("click"'):]
+    click = click[:click.index("});")]
+    assert 'closest("a.d-img")' in click and "e.preventDefault()" in click and "openImage(" in click
+    assert "!e.ctrlKey && !e.metaKey" in click
+    assert "if (closeImage()) return;" in js                       # Escape sluit eerst de afbeelding
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    box = rule(css, ".imgview")
+    assert "position: fixed" in box and "inset: 0" in box and "var(--vgap)" in box
+
+
+def test_taps_do_not_wait_for_a_second_tap():
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert "touch-action: manipulation" in rule(css, "html")
+
+
 # ---------- het adres van script en opmaak volgt de inhoud ----------
 def test_pages_carry_no_hand_numbered_addresses():
     """Het nummer achter app.js en style.css werd met de hand opgehoogd en is een paar keer vergeten (9.6b1).

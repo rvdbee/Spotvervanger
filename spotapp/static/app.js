@@ -536,6 +536,35 @@ function findSpot(mid) {
   return null;
 }
 
+// Afbeelding groot bekijken, binnen de app. Een tik op de afbeelding opende hem in een nieuw tabblad. Als app op het
+// beginscherm van de iPhone is er geen tabblad: de afbeelding kwam dan in de plaats van de app en je kon niet terug.
+// Daarom een eigen venster over de spot heen: tik, kruisje of Escape sluit het. Met Ctrl, Cmd, Shift of de middelste
+// muisknop gaat de afbeelding nog wel in een nieuw tabblad open. Bewust geen <form> of iets wat de pagina verlaat.
+function closeImage() {
+  const v = $("#imgview");
+  if (!v || v.classList.contains("hidden")) return false;
+  v.classList.add("hidden");
+  $("img", v).removeAttribute("src");
+  $("#drawer .d-img")?.focus({ preventScroll: true });
+  return true;
+}
+function openImage(src) {
+  let v = $("#imgview");
+  if (!v) {
+    v = document.createElement("div");
+    v.id = "imgview";
+    v.className = "imgview hidden";
+    v.setAttribute("role", "dialog");
+    v.setAttribute("aria-modal", "true");
+    v.innerHTML = `<button type="button" class="close" title="${esc(t("Sluiten"))}">×</button><img alt="" referrerpolicy="no-referrer">`;
+    v.addEventListener("click", closeImage);
+    document.body.appendChild(v);
+  }
+  $("img", v).src = src;
+  v.classList.remove("hidden");
+  $(".close", v).focus({ preventScroll: true });
+}
+
 // Afbeelding in de details geladen of mislukt. Geen onload= in de HTML: de Content-Security-Policy staat
 // alleen scripts uit app.js toe. load en error borrelen niet op, maar zijn op document wel te vangen.
 document.addEventListener("load", (e) => {
@@ -654,18 +683,23 @@ function postFormHtml(mid) {
   return `<textarea name="body" rows="3" maxlength="${COMMENT_MAX}" placeholder="${esc(t("Schrijf een reactie…"))}">${esc(drafts.get(mid) || "")}</textarea>
     <div class="cmt-post-row">
       <input name="name" maxlength="30" autocomplete="nickname" placeholder="${esc(t("Je naam"))}" title="${esc(t("Naam bij je reacties"))}" value="${esc(state.commentName || "")}">
-      <button class="btn primary small" type="submit" title="Ctrl+Enter">${esc(t("Plaatsen"))}</button>
+      <button class="btn primary small" type="button" data-post-send title="Ctrl+Enter">${esc(t("Plaatsen"))}</button>
       <span class="muted small">${esc(t("Openbaar, en niet meer te verwijderen."))}</span>
       <span class="muted small cmt-left" data-post-left></span>
     </div>
     <p class="err-text hidden" data-post-err></p>`;
 }
 
+// Het reactievak is bewust geen <form>: Safari op de iPhone bekijkt elk formulier dat in de pagina komt (voor
+// automatisch invullen) en staat daar bij een lange lijst bijna een seconde voor stil, bij elke spot die je opent.
+// Losse velden kosten niets. De velden staan daarom in een gewoon blok en worden hier op naam opgezocht.
+const postField = (box, name) => $(`[name="${name}"]`, box);
+
 // Hoeveel tekens er nog bij kunnen, zoals de teller in Spotnet Modern.
 function showLeft(form) {
   const el = $("[data-post-left]", form);
   if (!el) return;
-  const n = COMMENT_MAX - form.elements.body.value.length;
+  const n = COMMENT_MAX - postField(form, "body").value.length;
   el.textContent = n >= 0 ? t(n === 1 ? "Nog {n} teken" : "Nog {n} tekens", { n })
     : t(n === -1 ? "{n} teken te veel" : "{n} tekens te veel", { n: -n });
   el.classList.toggle("err-text", n < 0);
@@ -677,7 +711,7 @@ function replyTo(index, quote) {
   const c = state.detail.cmts?.comments?.[index];
   const form = $("#d-post");
   if (!c || !form) return;
-  const ta = form.elements.body;
+  const ta = postField(form, "body");
   const name = (c.poster || "").replace(/["[\]]/g, "").trim();
   let text = quote ? `[quote${name ? `="${name}"` : ""}]${(c.body || "").replace(/\r?\n/g, "[br]")}[/quote]`
     : name ? `@${name}: ` : "";
@@ -694,17 +728,18 @@ async function loadCommentName() {
   if (state.commentName !== undefined) return;
   state.commentName = "";
   try { state.commentName = (await api("/api/settings")).comment_name || ""; } catch { /* dan leeg */ }
-  const f = $("#d-post");
-  if (f && !f.elements.name.value) f.elements.name.value = state.commentName;
+  const el = $("#d-post") && postField($("#d-post"), "name");
+  if (el && !el.value) el.value = state.commentName;
 }
 
 async function postComment(form) {
   const { mid, seq } = state.detail;
-  const btn = $("button[type=submit]", form), err = $("[data-post-err]", form);
-  const name = form.elements.name.value.trim();
+  const btn = $("[data-post-send]", form), err = $("[data-post-err]", form);
+  if (btn.disabled) return;  // wordt al geplaatst
+  const name = postField(form, "name").value.trim();
   err.classList.add("hidden");
   if (!name) {
-    form.elements.name.focus();
+    postField(form, "name").focus();
     err.textContent = t("Vul je naam in, die staat bij je reactie");
     return err.classList.remove("hidden");
   }
@@ -712,7 +747,7 @@ async function postComment(form) {
   btn.textContent = t("Plaatsen…");
   let info;
   try {
-    info = await api("/api/post-comment", { method: "POST", body: { messageid: mid, body: form.elements.body.value, name } });
+    info = await api("/api/post-comment", { method: "POST", body: { messageid: mid, body: postField(form, "body").value, name } });
   } catch (e) {
     err.textContent = e.message;
     err.classList.remove("hidden");
@@ -725,7 +760,7 @@ async function postComment(form) {
   toast(esc(info.demo ? t("Demo: je reactie is niet echt geplaatst") : t("Je reactie is geplaatst")), "ok");
   setCommentCount(mid, info.comments.length + info.pending);
   if (seq !== detailSeq) return;  // intussen een andere spot geopend
-  form.elements.body.value = "";
+  postField(form, "body").value = "";
   showLeft(form);
   state.detail.cmts = info;
   $("#d-cmts").innerHTML = commentsHtml(info);
@@ -733,6 +768,7 @@ async function postComment(form) {
 
 let detailSeq = 0;
 async function openDetail(mid, { toComments = false } = {}) {
+  closeImage();
   const seq = ++detailSeq;
   state.detail = { mid, seq, cmts: null };
   const s = findSpot(mid);
@@ -740,7 +776,7 @@ async function openDetail(mid, { toComments = false } = {}) {
   $("#drawer-body").innerHTML = `<div id="d-head">${s ? detailHead(s, null) : ""}</div>
     <div id="d-desc"><p class="muted">${esc(t("Beschrijving laden…"))}</p></div>
     <section id="d-cmts" class="cmts">${commentsHtml(null)}</section>
-    <form id="d-post" class="cmt-post">${postFormHtml(mid)}</form>`;
+    <div id="d-post" class="cmt-post">${postFormHtml(mid)}</div>`;
   $("#drawer").scrollTop = 0;
   showLeft($("#d-post"));
   loadCommentName();
@@ -765,7 +801,13 @@ async function openDetail(mid, { toComments = false } = {}) {
 new MutationObserver(() => document.body.classList.toggle("drawer-open", !$("#drawer").classList.contains("hidden")))
   .observe($("#drawer"), { attributes: true, attributeFilter: ["class"] });
 $("#drawer").addEventListener("click", (e) => {
+  const pic = e.target.closest("a.d-img");
+  if (pic && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+    e.preventDefault();
+    return openImage(pic.getAttribute("href"));
+  }
   if (e.target.matches("[data-fetch-cmts]")) return fetchComments();
+  if (e.target.matches("[data-post-send]")) return postComment($("#d-post"));
   const act = e.target.closest("[data-reply], [data-quote]");
   if (act) return replyTo(+(act.dataset.reply ?? act.dataset.quote), act.dataset.quote !== undefined);
   if (e.target.dataset.sendD) sendSpots([e.target.dataset.sendD]);
@@ -773,24 +815,20 @@ $("#drawer").addEventListener("click", (e) => {
   if (e.target.dataset.blockD) { $("#drawer").classList.add("hidden"); blockPoster(e.target.dataset.blockD); }
   if (e.target.dataset.blockKey) { $("#drawer").classList.add("hidden"); blockKey(e.target.dataset.blockKey, e.target.dataset.name); }
 });
-$("#drawer").addEventListener("submit", (e) => {
-  if (e.target.id !== "d-post") return;
-  e.preventDefault();
-  postComment(e.target);
-});
 $("#drawer").addEventListener("input", (e) => {
-  if (e.target.name === "body" && e.target.form?.id === "d-post") {
+  if (e.target.name === "body" && e.target.closest("#d-post")) {
     drafts.set(state.detail.mid, e.target.value);
-    showLeft(e.target.form);
+    showLeft($("#d-post"));
   }
 });
 $("#drawer").addEventListener("focusin", (e) => {  // vanaf nu komt een citaat op de plek van de cursor
-  if (e.target.name === "body" && e.target.form?.id === "d-post") e.target.dataset.used = "1";
+  if (e.target.name === "body" && e.target.closest("#d-post")) e.target.dataset.used = "1";
 });
 $("#drawer").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.form?.id === "d-post") {
+  if (e.key !== "Enter" || e.isComposing || !e.target.closest("#d-post")) return;
+  if (e.ctrlKey || e.metaKey || e.target.name === "name") {
     e.preventDefault();
-    e.target.form.requestSubmit();
+    postComment($("#d-post"));
   }
 });
 
@@ -1769,7 +1807,8 @@ $("#q").addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
   if (e.key === "Escape") {
-    // Het bovenste venster eerst: Overzetten ligt boven Instellingen
+    // Het bovenste venster eerst: de grote afbeelding ligt boven alles, Overzetten ligt boven Instellingen
+    if (closeImage()) return;
     if (!$("#transfer").classList.contains("hidden")) return closeTransfer();
     for (const id of ["#folder-dlg", "#import-dlg", "#filter-dlg"]) {
       if (!$(id).classList.contains("hidden")) return $(id).classList.add("hidden");

@@ -31,6 +31,9 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
+/* Tikken zonder wachttijd: Safari op de iPhone wacht na een tik anders even of er een tweede tik volgt (dubbeltikken
+   om in te zoomen). Dat dubbeltikken vervalt hiermee; knijpen om in te zoomen blijft werken. */
+html { touch-action: manipulation; }
 body { font: 14px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
 button { font: inherit; cursor: pointer; }
 input, select { font: inherit; color: inherit; }
@@ -215,6 +218,15 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .d-img img { display: block; width: 100%; height: auto; }
 .d-top .kv { margin-top: 0; }
 .d-imgnote { margin: 4px 0 0; font-size: 13px; }
+/* Afbeelding groot, over de spot heen (app.js, openImage). Blijft binnen de app: als app op het beginscherm van de
+   iPhone is er geen tabblad om uit terug te komen. Onderaan dezelfde ruimte als de vensters (--vgap). Knijpen om in
+   te zoomen blijft werken. */
+.d-img { cursor: zoom-in; }
+.imgview { position: fixed; inset: 0; z-index: 55; display: flex; align-items: center; justify-content: center;
+  padding: 12px 12px calc(12px + var(--vgap)); background: rgba(0, 0, 0, .92); cursor: zoom-out; touch-action: pinch-zoom; }
+.imgview img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.imgview .close { right: 8px; top: 8px; width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 30px; line-height: 1;
+  color: #fff; background: rgba(0, 0, 0, .5); cursor: pointer; }
 .d-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .cmts { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 4px; scroll-margin-top: 12px; }
 .cmts h4 { margin: 10px 0 6px; }
