@@ -166,7 +166,7 @@ Uitgebracht: eerst als bèta [9.5b1](https://github.com/rvdbee/Spotvervanger/rel
 - [x] Spaties aan het begin of eind van de Usenet-gebruikersnaam en het wachtwoord worden bij het opslaan weggehaald. Die komen er makkelijk in bij plakken uit een wachtwoordmanager of mail, en dan weigert de server de inlog terwijl het wachtwoord goed lijkt. Mislukt het inloggen toch, dan geeft de app een korte tip: controleer je gebruikersnaam (bij Eweka je gebruikersnaam, niet je e-mailadres) en je wachtwoord.
 
 ## Versie 9.6 – Filters in mappen, filters overnemen uit Spotweb en Spotnet, en Newznab (bèta)
-In bèta: [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2) (9.6b1 was een interne testversie). Bouwt voort op Mijn filters uit 9.4. De Newznab-API zit in dezelfde versie, en de app is sneller bij lange lijsten. De stabiele 9.6 volgt als de bèta goed bevalt.
+In bèta: [9.6b4](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b4). De eerste bèta was [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2); 9.6b1 en 9.6b3 waren interne testversies. Bouwt voort op Mijn filters uit 9.4. De Newznab-API zit in dezelfde versie, en de app is sneller bij lange lijsten. De stabiele 9.6 volgt als de bèta goed bevalt.
 
 **Filters in mappen**
 - [x] Je filters groeperen in mappen onder Mijn filters, bijvoorbeeld een map "Series" met "NL-series" en "4K-series". Mappen kun je in- en uitklappen, een naam en een pictogram geven en van volgorde veranderen.
@@ -206,6 +206,9 @@ Uit een doorlichting van de code op snelheid. De app was niet traag, maar bij la
 - [x] Na het bijwerken kon de browser nog een tijd het script en de opmaak van de vorige versie gebruiken, tot Ctrl+F5. Nieuwe onderdelen ontbraken dan of deden niets. Het adres van het script en de opmaak volgt nu de inhoud van het bestand, en een tabblad dat nog openstond laadt zichzelf opnieuw.
 - [x] Shift-klikken om een reeks te selecteren werkt ook goed nadat je andere versies hebt open- of dichtgeklapt.
 - [x] iPhone met Spotvervanger als app op het beginscherm: de onderrand van het scherm kon buiten beeld vallen (in Safari zelf niet). Bij een filter kwam je dan niet bij *Opslaan*, en de balk om aangevinkte spots in één keer te versturen was niet te zien. Op de telefoon staan die balk en de meldingen nu bovenaan, en elk venster houdt onderaan ruimte vrij.
+- [x] Safari op de iPhone (sinds bèta 9.6b4): een spot openen duurde daar tot bijna een seconde, vooral bij een lange lijst, terwijl hij er in andere browsers meteen stond. Safari bekijkt elk formulier dat in de pagina komt, en het reactievak onder een spot was zo'n formulier. Het reactievak is anders opgebouwd en een spot staat er weer meteen. Reageren werkt zoals voorheen.
+- [x] De afbeelding van een spot opent groot binnen de app, over de spot heen (sinds bèta 9.6b4). Als app op het beginscherm van de iPhone kwam de afbeelding in de plaats van de app en kon je niet meer terug naar de spot. Een tik, het kruisje of Esc sluit de afbeelding; met Ctrl+klik opent hij nog in een nieuw tabblad.
+- [x] Tikken reageert directer op de iPhone (sinds bèta 9.6b4): Safari wacht na een tik niet meer of er een tweede tik volgt. Dubbeltikken om in te zoomen vervalt; knijpen om in te zoomen blijft werken.
 
 ## Versie 10.0 – Native Linux-ondersteuning
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
@@ -272,7 +275,7 @@ Releasevolgorde:
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
-5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Bèta 9.6b2 is uit (9.6b1 was een interne testversie); daarna 9.6 stabiel.
+5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Bèta 9.6b4 is uit (eerder 9.6b2; 9.6b1 en 9.6b3 waren interne testversies); daarna 9.6 stabiel.
 6. 10.0: native Linux-ondersteuning.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
@@ -469,7 +472,7 @@ Released: first as beta [9.5b1](https://github.com/rvdbee/Spotvervanger/releases
 - [x] Spaces at the start or end of the Usenet username and password are removed when saving. They easily slip in when pasting from a password manager or e-mail, and then the server refuses the login while the password looks right. If logging in still fails, the app gives a short tip: check your username (for Eweka your username, not your e-mail address) and your password.
 
 ### Version 9.6 – Filters in folders, taking over filters from Spotweb and Spotnet, and Newznab (beta)
-In beta: [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2) (9.6b1 was an internal test version). Builds on My filters from 9.4. The Newznab API is in the same version, and the app is faster with long lists. The stable 9.6 follows once the beta holds up.
+In beta: [9.6b4](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b4). The first beta was [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2); 9.6b1 and 9.6b3 were internal test versions. Builds on My filters from 9.4. The Newznab API is in the same version, and the app is faster with long lists. The stable 9.6 follows once the beta holds up.
 
 **Filters in folders**
 - [x] Group your filters in folders under My filters, for example a folder "Series" with "Dutch series" and "4K series". Folders can be collapsed and expanded, given a name and an icon, and reordered.
@@ -509,6 +512,9 @@ From a review of the code for speed. The app was not slow, but there was somethi
 - [x] After an update the browser could keep using the script and styles of the previous version for a while, until Ctrl+F5. New parts were then missing or did nothing. The address of the script and the styles now follows the content of the file, and a tab that was still open reloads itself.
 - [x] Shift-clicking to select a range also works properly after you have opened or closed other versions.
 - [x] iPhone with Spotvervanger as an app on the home screen: the bottom edge of the screen could fall out of view (not in Safari itself). In a filter you could then not reach *Save*, and the bar for sending all ticked spots at once was not visible. On a phone that bar and the messages are now at the top, and every window keeps room at the bottom.
+- [x] Safari on the iPhone (since beta 9.6b4): opening a spot took up to almost a second there, mostly with a long list, while other browsers showed it at once. Safari inspects every form that is added to the page, and the comment box under a spot was such a form. The comment box is built differently now and a spot appears at once again. Commenting works as before.
+- [x] The image of a spot opens full size inside the app, on top of the spot (since beta 9.6b4). As an app on the iPhone home screen the image replaced the app and there was no way back to the spot. A tap, the cross or Esc closes the image; Ctrl+click still opens it in a new tab.
+- [x] Taps respond more directly on the iPhone (since beta 9.6b4): after a tap Safari no longer waits for a second tap. Double-tap zoom is gone; pinch to zoom still works.
 
 ### Version 10.0 – Native Linux support
 Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.
@@ -575,7 +581,7 @@ Release order:
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
-5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Beta 9.6b2 is out (9.6b1 was an internal test version); then 9.6 stable.
+5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Beta 9.6b4 is out (9.6b2 before it; 9.6b1 and 9.6b3 were internal test versions); then 9.6 stable.
 6. 10.0: native Linux support.
 
 Further development stays dependent on user feedback and interest.
