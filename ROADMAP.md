@@ -165,8 +165,8 @@ Uitgebracht: eerst als bèta [9.5b1](https://github.com/rvdbee/Spotvervanger/rel
 - [x] De API-key van SABnzbd komt niet meer in het logboek. Nu schrijft de app elke aanvraag aan SABnzbd met het volledige adres in het log (met het systeemvakpictogram in `data\logs\spotvervanger.log`, in Docker in `docker logs`), dus ook de API-key; wie zijn log deelt om hulp te vragen, geeft die key mee.
 - [x] Spaties aan het begin of eind van de Usenet-gebruikersnaam en het wachtwoord worden bij het opslaan weggehaald. Die komen er makkelijk in bij plakken uit een wachtwoordmanager of mail, en dan weigert de server de inlog terwijl het wachtwoord goed lijkt. Mislukt het inloggen toch, dan geeft de app een korte tip: controleer je gebruikersnaam (bij Eweka je gebruikersnaam, niet je e-mailadres) en je wachtwoord.
 
-## Versie 9.6 – Filters in mappen, filters overnemen uit Spotweb en Spotnet, en Newznab (bèta)
-In bèta: [9.6b4](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b4). De eerste bèta was [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2); 9.6b1 en 9.6b3 waren interne testversies. Bouwt voort op Mijn filters uit 9.4. De Newznab-API zit in dezelfde versie, en de app is sneller bij lange lijsten. De stabiele 9.6 volgt als de bèta goed bevalt.
+## Versie 9.6 – Filters in mappen, filters overnemen uit Spotweb en Spotnet, en Newznab
+Uitgebracht: eerst als bèta [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2) en [9.6b4](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b4), daarna als [stabiele 9.6](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6). 9.6b1 en 9.6b3 waren interne testversies. Bouwt voort op Mijn filters uit 9.4. De Newznab-API zit in dezelfde versie, en de app is sneller bij lange lijsten.
 
 **Filters in mappen**
 - [x] Je filters groeperen in mappen onder Mijn filters, bijvoorbeeld een map "Series" met "NL-series" en "4K-series". Mappen kun je in- en uitklappen, een naam en een pictogram geven en van volgorde veranderen.
@@ -275,7 +275,7 @@ Releasevolgorde:
 2. Openbare bèta's van 9.4, de eerste gepubliceerde versies na 9.2: alles uit de interne testversies, plus Docker voor AMD64 en ARM64, naast de gewone Windows-release. Zo nodig extra bèta's voor bugfixes en beveiligingstests.
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
-5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Bèta 9.6b4 is uit (eerder 9.6b2; 9.6b1 en 9.6b3 waren interne testversies); daarna 9.6 stabiel.
+5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Eerst de bèta's 9.6b2 en 9.6b4 (9.6b1 en 9.6b3 waren interne testversies), daarna 9.6 stabiel.
 6. 10.0: native Linux-ondersteuning.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
@@ -471,8 +471,8 @@ Released: first as beta [9.5b1](https://github.com/rvdbee/Spotvervanger/releases
 - [x] The SABnzbd API key no longer ends up in the log. Right now the app writes every request to SABnzbd with its full address to the log (with the tray icon in `data\logs\spotvervanger.log`, in Docker in `docker logs`), including the API key; anyone who shares their log to ask for help shares that key too.
 - [x] Spaces at the start or end of the Usenet username and password are removed when saving. They easily slip in when pasting from a password manager or e-mail, and then the server refuses the login while the password looks right. If logging in still fails, the app gives a short tip: check your username (for Eweka your username, not your e-mail address) and your password.
 
-### Version 9.6 – Filters in folders, taking over filters from Spotweb and Spotnet, and Newznab (beta)
-In beta: [9.6b4](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b4). The first beta was [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2); 9.6b1 and 9.6b3 were internal test versions. Builds on My filters from 9.4. The Newznab API is in the same version, and the app is faster with long lists. The stable 9.6 follows once the beta holds up.
+### Version 9.6 – Filters in folders, taking over filters from Spotweb and Spotnet, and Newznab
+Released: first as beta [9.6b2](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b2) and [9.6b4](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6b4), then as [stable 9.6](https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6). 9.6b1 and 9.6b3 were internal test versions. Builds on My filters from 9.4. The Newznab API is in the same version, and the app is faster with long lists.
 
 **Filters in folders**
 - [x] Group your filters in folders under My filters, for example a folder "Series" with "Dutch series" and "4K series". Folders can be collapsed and expanded, given a name and an icon, and reordered.
@@ -581,7 +581,7 @@ Release order:
 2. Public betas of 9.4, the first published versions after 9.2: everything from the internal test builds, plus Docker for AMD64 and ARM64, alongside the regular Windows release. Extra betas for bug fixes and security testing where needed.
 3. 9.4 stable: all parts fully tested.
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
-5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Beta 9.6b4 is out (9.6b2 before it; 9.6b1 and 9.6b3 were internal test versions); then 9.6 stable.
+5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Betas 9.6b2 and 9.6b4 first (9.6b1 and 9.6b3 were internal test versions), then 9.6 stable.
 6. 10.0: native Linux support.
 
 Further development stays dependent on user feedback and interest.
