@@ -443,10 +443,12 @@ class Auth:
         return bool(value) and hmac.compare_digest(self.csrf(sid), value)
 
     # --- wijzigen vanuit Instellingen > Beveiliging ---
-    def update(self, changes: dict, current: str, trusted: bool, key: str, network: bool, keep: str | None) -> bool:
+    def update(self, changes: dict, current: str, trusted: bool, key: str, network: bool,
+               keep: str | None) -> tuple[bool, bool]:
         """Beveiligingsinstellingen wijzigen. Voor alles wat de beveiliging zwakker maakt of het wachtwoord raakt,
         is het huidige wachtwoord nodig, behalve op de pc zelf als daar geen wachtwoord gevraagd wordt ('trusted':
-        zo stel je een vergeten wachtwoord opnieuw in). Geeft True als het wachtwoord gewijzigd of gewist is."""
+        zo stel je een vergeten wachtwoord opnieuw in). Geeft (wachtwoord gewijzigd of gewist, huidig wachtwoord
+        nagekeken en goed)."""
         new_pw = changes.get("password") or ""
         remove = bool(changes.get("remove"))
         weaker = (remove or bool(new_pw)
@@ -475,6 +477,7 @@ class Auth:
             raise AuthError(N_("Stel eerst een wachtwoord in"))
         if "idle_min" in changes and changes["idle_min"] not in IDLE_CHOICES:
             raise AuthError(N_("Ongeldige keuze"))
+        checked = False
         if weaker and self.has_password and not trusted:
             if not current:
                 raise AuthError(N_("Vul je huidige wachtwoord in"), 403)
@@ -484,6 +487,7 @@ class Auth:
                 if e.status == 401:
                     raise AuthError(N_("Je huidige wachtwoord klopt niet"), 403) from None
                 raise
+            checked = True
         out = {k: changes[k] for k in ("ask_network", "ask_local", "idle_min", "https", "network") if k in changes}
         if remove:
             out.update(password="", ask_local=False)
@@ -492,8 +496,8 @@ class Auth:
         self._save(**out)
         if remove or new_pw:
             self.end_all(keep=None if remove else keep)
-            return True
-        return False
+            return True, checked
+        return False, checked
 
 
 def _idle_longer(new, current: int) -> bool:

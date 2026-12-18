@@ -1777,9 +1777,9 @@ function setMenu(open) {
 // iOS (te herkennen aan -webkit-touch-callout, net als in style.css); op een pc en op Android verandert er niets.
 // Scheelt de hoogte meer dan 160, dan is dat het schermtoetsenbord.
 const IOS = !!window.CSS && CSS.supports("-webkit-touch-callout", "none");
-const HOMEAPP = navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
-const view = { gap: 0, top: 0, kb: 0 };
-function setView(key, px) {
+// Let op: setView is de navigatie (lijst, series, verstuurd, mijn spots); deze heet daarom setVar.
+const view = { gap: 0, top: 0, kb: 0, height: 0 };
+function setVar(key, px) {
   if (view[key] === px) return false;
   view[key] = px;
   document.documentElement.style.setProperty({ gap: "--vgap", top: "--vtop", kb: "--kb" }[key], px + "px");
@@ -1791,36 +1791,38 @@ function fitView() {
   const full = $("#vprobe").getBoundingClientRect().bottom;                // het scherm waar de opmaak mee rekent
   const below = Math.max(0, Math.round(full - vv.offsetTop - vv.height));   // wat daarvan onder je beeld valt
   const typing = full - vv.height > 160;                                    // het schermtoetsenbord is open
-  let moved = setView("top", Math.max(0, Math.round(vv.offsetTop)));
-  if (setView("kb", typing ? below : 0)) moved = true;
-  if (!typing) setView("gap", below >= 4 ? below : 0);
-  if (typing && moved) keepField();
-  showView(full, vv);
+  let moved = setVar("top", Math.max(0, Math.round(vv.offsetTop)));
+  if (setVar("kb", typing ? below : 0)) moved = true;
+  if (!typing) setVar("gap", below >= 4 ? below : 0);
+  // Ook als alleen de zichtbare hoogte verandert: iOS kan het scherm met toetsenbord ook zelf kleiner maken in plaats
+  // van het te verschuiven, en dan is er geen --kb.
+  const h = Math.round(vv.height);
+  if (h !== view.height) { view.height = h; moved = true; }
+  if (moved) keepField();
 }
 // Het veld waarin je typt boven het schermtoetsenbord houden, in een venster dat zelf scrolt. Met het label erbij, en
-// bij het reactievak ook de knop Plaatsen, als dat past. KB_BAR: de zwevende balk boven het toetsenbord (pijltjes en
-// vinkje, iOS 26), die over de onderkant van het beeld heen ligt.
-const KB_BAR = 56;
+// bij het reactievak ook de knop Plaatsen, als dat past. Gerekend met het deel van het venster dat je ziet (binnen
+// het venster én binnen het zichtbare beeld), dus los van --kb: zo werkt het of iOS het beeld nu verschuift of het
+// scherm kleiner maakt. KB_BAR: ruimte voor de zwevende balk boven het toetsenbord (pijltjes en vinkje, iOS 26).
+// Is het zichtbare beeld nog bijna zo hoog als het scherm, dan heeft iOS het toetsenbord (nog) niet gemeld: het veld
+// dan toch in de bovenste helft zetten (KB_FREE), want daar komt het toetsenbord niet. Zolang je typt, krijgt het
+// venster onderaan extra ruimte (kb-room in style.css), zodat ook een veld helemaal onderaan zo hoog kan komen.
+const KB_BAR = 56, KB_FREE = 0.5;
 function keepField() {
   const vv = window.visualViewport, el = document.activeElement;
-  if (!IOS || !vv || !view.kb || !el || !el.matches("input, textarea, select")) return;
+  if (!IOS || !vv || !el || !el.matches("input, textarea, select")) return;
   const box = el.closest(".drawer, .modal, .side");
   if (!box) return;
-  const top = vv.offsetTop + 8, bottom = vv.offsetTop + vv.height - KB_BAR;
+  box.classList.add("kb-room");
+  const b = box.getBoundingClientRect();
+  const top = Math.max(b.top, vv.offsetTop) + 8;
+  let bottom = Math.min(b.bottom, vv.offsetTop + vv.height) - KB_BAR;
+  if (vv.height > screen.height * 0.75) bottom = Math.min(bottom, vv.offsetTop + vv.height * KB_FREE);
   let r = (el.closest(".cmt-post, label") || el).getBoundingClientRect();
   if (r.height > bottom - top) r = el.getBoundingClientRect();
   let d = r.bottom > bottom ? r.bottom - bottom : 0;
   if (r.top - d < top) d = r.top - top;                                     // de bovenkant gaat voor
   if (Math.abs(d) >= 1) box.scrollTop += Math.round(d);
-}
-// De gemeten maten, onder Instellingen > Updates. Alleen bij een app op het beginscherm van een iPhone of iPad: valt
-// daar toch nog iets buiten beeld, dan zegt een schermafbeelding van deze regel wat iOS op dat moment opgeeft.
-function showView(full, vv) {
-  const el = $("#view-info");
-  if (!el || !HOMEAPP || $("#settings").classList.contains("hidden")) return;
-  el.textContent = t("Schermmaten (voor een melding over de weergave): hoogte {full}, zichtbaar {seen}, boven {top}, onder {gap}, toetsenbord {kb}",
-    { full: Math.round(full), seen: Math.round(vv.height), top: view.top, gap: view.gap, kb: view.kb });
-  el.classList.remove("hidden");
 }
 // Niet vaker dan één keer per beeld: tijdens scrollen komen deze gebeurtenissen snel achter elkaar.
 let fitQueued = false;
@@ -1845,7 +1847,13 @@ if (IOS) {
     setTimeout(keepField, 60);
     for (const ms of [400, 800]) setTimeout(() => { fitView(); keepField(); }, ms);
   });
-  document.addEventListener("focusout", () => setTimeout(fitView, 400));  // na het schermtoetsenbord
+  document.addEventListener("focusout", () => setTimeout(() => {  // na het schermtoetsenbord
+    const el = document.activeElement;
+    for (const box of document.querySelectorAll(".kb-room")) {
+      if (!(el && el.matches("input, textarea, select") && box.contains(el))) box.classList.remove("kb-room");
+    }
+    fitView();
+  }, 400));
   fitView();
 }
 
@@ -2072,7 +2080,6 @@ async function openSettings() {
   loadXferState();
   loadNewznab();
   $("#settings").classList.remove("hidden");
-  fitView();  // de regel met schermmaten (alleen als app op het beginscherm van een iPhone of iPad)
 }
 
 // ---------- Newznab-API (sinds 9.6): wat je in Sonarr, Radarr of Prowlarr invult ----------

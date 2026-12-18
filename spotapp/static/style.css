@@ -440,6 +440,12 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
     :root { --vb: max(96px, calc(var(--vgap) + 24px)); }
   }
 }
+/* iPhone en iPad: zolang je in een veld typt, extra ruimte onder de inhoud van het venster, zodat app.js (keepField)
+   ook een veld helemaal onderaan boven het schermtoetsenbord kan schuiven. Als laatste blok in het venster, niet als
+   padding: het venster zelf houdt zo zijn hoogte. */
+.drawer.kb-room::after, .side.kb-room::after { content: ""; display: block; height: 50vh; }
+.modal.kb-room { flex-wrap: wrap; }
+.modal.kb-room::after { content: ""; flex: 0 0 100%; height: 50vh; }
 @media (max-width: 560px) {
   .d-top { grid-template-columns: 120px 1fr; }
   /* Het spotvenster vult hier het hele scherm: de lijst erachter staat stil zolang het open is (app.js zet

@@ -827,13 +827,24 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         log.info("Overal uitgelogd")
         return with_cookie(JSONResponse({"ok": True, "required": request.state.need}), request, None)
 
+    def password_given(password: str, key: str) -> bool:
+        """Klopt dit wachtwoord (meegestuurd via het netwerk)? Telt mee als poging, zoals bij inloggen."""
+        if not password:
+            return False
+        try:
+            authz.check(password, key, network=True)
+        except AuthError:
+            return False
+        return True
+
     @app.post("/api/auth/settings")
     def auth_settings(req: AuthSettingsReq, request: Request):
         st = request.state
         changes = {k: v for k, v in req.model_dump(exclude={"current"}).items() if v is not None}
+        key = authmod.client_key(st.client, st.here)
         try:
-            changed = authz.update(changes, req.current, trusted=st.here and not authz.ask_local,
-                                   key=authmod.client_key(st.client, st.here), network=not st.here, keep=st.sid)
+            changed, checked = authz.update(changes, req.current, trusted=st.here and not authz.ask_local, key=key,
+                                            network=not st.here, keep=st.sid)
         except AuthError as e:
             return failed(e)
         what = [k for k in ("ask_local", "ask_network", "idle_min", "https", "network") if k in changes]
@@ -841,9 +852,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         log.info("Beveiliging gewijzigd: %s", ", ".join(what) or "niets")  # nooit een waarde
         sid, token = authz.session(request.cookies.get(COOKIE)), None
         if authz.required(st.here) and not sid and authz.has_password:
-            # Net zelf een wachtwoordvraag aangezet (of het wachtwoord gewijzigd): wie dat mocht, blijft ingelogd
-            token = authz.new_session()
-            sid = authz.session(token)
+            # Net zelf een wachtwoordvraag aangezet (of het wachtwoord gewijzigd). Op de pc blijf je ingelogd. Via
+            # het netwerk alleen met het juiste wachtwoord in dit verzoek, net als bij inloggen; anders log je
+            # daarna gewoon in.
+            if st.here or checked or password_given(req.current, key):
+                token = authz.new_session()
+                sid = authz.session(token)
         out = auth_view(request, sid)
         out["changed"] = changed
         return with_cookie(JSONResponse(out), request, token) if token else JSONResponse(out)
@@ -1221,6 +1235,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         svc.start_sync()
         return {**svc.sync_status(), "new_after": seen["baseline"]}
 
+    def message_signed(full: spotnet.SpotFull, fingerprint: str) -> int:
+        """Sinds 9.6b3: de uitslag van het bericht zelf (spotnet.check_message). De sleutel in het bericht moet die
+        van de spot zijn."""
+        same = bool(full.key) and spotnet.key_fingerprint(full.key) == fingerprint
+        return full.signed if same or full.signed == spotnet.SIG_TODO else spotnet.SIG_INVALID
+
     @app.get("/api/spot/{messageid:path}")
     def spot_detail(messageid: str):
         s = db.get_spot(messageid)
@@ -1231,8 +1251,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             full = svc.spot_full(messageid)
             if out.get("fingerprint"):  # sinds 9.6b3: ook het bericht zelf nagekeken (spotnet.check_message)
-                same = bool(full.key) and spotnet.key_fingerprint(full.key) == out["fingerprint"]
-                out["signed"] = full.signed if same or full.signed == spotnet.SIG_TODO else spotnet.SIG_INVALID
+                out["signed"] = message_signed(full, out["fingerprint"])
             web = lambda u: u if (u or "").lower().startswith(("http://", "https://")) else ""  # geen javascript: e.d.
             out.update(description=full.description, website=web(full.website), image="")
             if full.image_segments:  # op Usenet: de app haalt hem via de eigen provider
@@ -1459,6 +1478,17 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 return nz_xml(newznab.xml_error(300))
             if t == "details":
                 return nz_xml(newznab.rss([spot], base, key, 0, 1))
+            # Sinds 9.6.1b3 ook het bericht zelf, zoals bij het openen van de spot. Lukt dat niet (server even weg),
+            # dan zoals voorheen: een bewaarde NZB gaat dan nog door.
+            fingerprint = db.spot_identity(spot).get("fingerprint")
+            if fingerprint:
+                try:
+                    signed = message_signed(svc.spot_full(spot["messageid"]), fingerprint)
+                except Exception:  # noqa: BLE001
+                    signed = spotnet.SIG_TODO
+                if signed == spotnet.SIG_INVALID:
+                    log.info("Newznab: %s niet geleverd: de handtekening klopt niet", spot["messageid"])
+                    return nz_xml(newznab.xml_error(300))
             try:
                 data = svc.get_nzb(spot["messageid"])
             except Exception as e:  # noqa: BLE001

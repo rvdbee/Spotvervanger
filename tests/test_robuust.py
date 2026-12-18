@@ -1,4 +1,4 @@
-"""Robuuster ophalen en kleine verbeteringen (9.6.1b2): ongewone koppen en waarden van Usenet, het eerste
+"""Robuuster ophalen en kleine verbeteringen (9.6.1b2 en 9.6.1b3): ongewone koppen en waarden van Usenet, het eerste
 wachtwoord, instellingen bij Beveiliging, de Newznab-API en de bestandsnaam van een NZB."""
 import json
 import logging
@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from spotapp import newznab, runtime, spotnet
+from spotapp import newznab, runtime, signing, spotnet
 from spotapp.app import create_app
 from spotapp.auth import Auth
 from spotapp.db import DB
@@ -20,6 +20,9 @@ from spotapp.spotnet import genre_of, spotter_id
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fake_nntp import FakeNNTPServer  # noqa: E402
+from test_identity import date, signed_from  # noqa: E402
+from test_signature import TITLE, _head, b64, message, without_second  # noqa: E402
+from test_withdraw import hashcash_mid, key  # noqa: E402
 
 os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")
 PW = "lange zin met woorden"
@@ -175,6 +178,50 @@ def test_spotter_filter_skips_wrong_signature(signed_app):
     assert found == ["goed@x", "onbekend@x"]
 
 
+def test_newznab_looks_at_the_message_like_opening_a_spot(tmp_path):
+    """Sinds 9.6.1b3 kijkt Newznab bij het downloaden ook naar het bericht zelf, net als het spotvenster: wat daar
+    als "klopt niet" staat, gaat niet naar Sonarr of Radarr. "Niet na te kijken" mag wel."""
+    t0 = int(time.time()) - 3600
+    names = ("goed", "anders", "geen", "eerder")
+    mids = {n: hashcash_mid(f"nz{n}") for n in names}
+    froms = {n: signed_from("Bart", "bart", TITLE, t0, m) for n, m in mids.items()}
+    froms["anders"], froms["geen"] = without_second(froms["anders"]), without_second(froms["geen"])
+    froms["eerder"] = signed_from("Bart", "bart", TITLE, t0, hashcash_mid("nzelders"))
+    heads, bodies = {}, {}
+    for n, m in mids.items():
+        bodies[f"nzb-{n}@x"] = spotnet.special_zip(f"<nzb>{n}</nzb>".encode())
+        over = {"X_XML": f"<Spotnet><Posting><Title>{TITLE}</Title><NZB><Segment>nzb-{n}@x</Segment></NZB>"
+                         "</Posting></Spotnet>"}
+        if n == "anders":
+            over.update(X_User_Key=signing.pubkey_xml(key("bert")), X_User_Signature=b64(key("bert"), f"<{m}>"))
+        if n == "geen":
+            over.update(X_User_Key=None, X_User_Signature=None)
+        heads[m] = _head(message("bart", m, froms[n], **over))
+    srv = FakeNNTPServer("free.pt", [{"num": 100 + i, "subject": TITLE, "from": froms[n], "date": date(t0 + i),
+                                      "mid": m} for i, (n, m) in enumerate(mids.items())], heads, bodies)
+    db = DB(tmp_path / "nz.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_port": srv.port, "nntp_ssl": False, "nntp_user": "u",
+                      "nntp_pass": "geheim", "newznab_enabled": True, "newznab_key": "k" * 32})
+    svc = SpotService(db, tmp_path / "cache")
+    svc.sync()
+    # zoals opgeslagen door een oudere versie
+    db.conn().execute("UPDATE spots SET sig = ? WHERE messageid = ?", (spotnet.SIG_VALID, mids["eerder"]))
+    db.conn().commit()
+    app = create_app(db_path=str(tmp_path / "nz.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    nz = TestClient(app, base_url="http://192.168.1.10:8765", client=PHONE)
+    get = lambda n: nz.get("/newznab/api", params={"t": "get", "id": mids[n], "apikey": "k" * 32})
+    assert get("goed").content == b"<nzb>goed</nzb>" and get("geen").content == b"<nzb>geen</nzb>"
+    for n in ("anders", "eerder"):
+        assert ET.fromstring(get(n).content).attrib["code"] == "300", n
+    # Ook niet als de NZB al eens bewaard is (bijvoorbeeld na zelf downloaden in de app)
+    assert TestClient(app).get(f"/api/nzb/{mids['anders']}").content == b"<nzb>anders</nzb>"
+    assert ET.fromstring(get("anders").content).attrib["code"] == "300"
+    # Is de server even weg, dan gaat een bewaarde NZB door zoals voorheen
+    svc._full_cache.clear()
+    srv.heads.pop(mids["goed"])
+    assert get("goed").content == b"<nzb>goed</nzb>"
+
+
 # ---------- NZB downloaden ----------
 
 @pytest.mark.parametrize("title, plain", [("Фильм 2024 1080p", "2024 1080p"), ("映画", "spot"), ("Café 2024", "Cafe 2024"),
@@ -245,3 +292,29 @@ def test_less_strict_settings_need_the_current_password(env):
     # Op de pc zelf, zonder wachtwoordvraag daar: zoals altijd zonder
     assert pc(app).post("/api/auth/settings", json={"https": True}).status_code == 200
     assert pc(app).post("/api/auth/settings", json={"https": False}).status_code == 200
+
+
+def test_signing_in_when_turning_the_network_password_on(env):
+    """Het wachtwoord via het netwerk weer aanzetten mag zonder wachtwoord (het wordt er strenger van). Ingelogd via
+    het netwerk ben je, net als bij inloggen, met het wachtwoord."""
+    app, authz = env
+    me = pc(app)
+    assert me.post("/api/auth/settings", json={"password": PW}).status_code == 200
+    off = lambda: me.post("/api/auth/settings", json={"ask_network": False, "confirm": True}).status_code == 200
+    assert off()
+    c = phone(app)
+    assert c.get("/api/status").status_code == 200 and c.get("/api/transfer").status_code == 403
+    r = c.post("/api/auth/settings", json={"ask_network": True})
+    assert r.status_code == 200 and authz.ask_network and not r.json()["logged_in"]
+    assert c.get("/api/status").status_code == 401 and c.get("/api/transfer").status_code == 401
+    assert off()
+    r = c.post("/api/auth/settings", json={"ask_network": True, "current": "niet het wachtwoord"})
+    assert r.status_code == 200 and authz.ask_network and not r.json()["logged_in"]
+    assert c.get("/api/status").status_code == 401
+    assert off()
+    r = c.post("/api/auth/settings", json={"ask_network": True, "current": PW})
+    assert r.status_code == 200 and r.json()["logged_in"]
+    assert c.get("/api/status").status_code == 200 and c.get("/api/transfer").status_code == 200
+    # Op de pc zelf blijf je ingelogd als je daar het wachtwoord aanzet, zoals altijd
+    r = me.post("/api/auth/settings", json={"ask_local": True})
+    assert r.status_code == 200 and r.json()["logged_in"] and me.get("/api/status").status_code == 200
