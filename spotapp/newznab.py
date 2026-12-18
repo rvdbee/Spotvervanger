@@ -34,7 +34,7 @@ from xml.sax import saxutils
 import httpx
 
 # Tekens die in XML 1.0 niet mogen (stuurtekens en dergelijke): eruit, anders is het hele antwoord ongeldig
-_NOT_XML = re.compile("[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+_NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def escape(s: str) -> str:
