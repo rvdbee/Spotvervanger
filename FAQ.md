@@ -129,8 +129,8 @@ NewsLeecher of GrabIt) open je het NZB-bestand met dat programma.
 - **NAS, Raspberry Pi, server of Linux-pc**: ja, met Docker (vanaf 9.4, AMD64 en ARM64). Zie
   [Spotvervanger in Docker](docs/docker.md).
 - **Linux en macOS zonder Docker**: vanaf de broncode met je eigen Python 3.10 of nieuwer, zie
-  [Linux en macOS](README.md#linux-en-macos). Officiële Linux-ondersteuning en een pakket voor Macs met Apple Silicon
-  staan gepland voor versie 10.0.
+  [Linux en macOS](README.md#linux-en-macos). Officiële Linux-ondersteuning en een pakket voor de Mac
+  (Apple Silicon en Intel) staan gepland voor versie 10.0.
 
 ### Docker geeft een fout over rechten op de map data
 
