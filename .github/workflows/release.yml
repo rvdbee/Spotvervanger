@@ -56,8 +56,8 @@ env:
   # verandert, start de workflow niet vanzelf: Actions > Release > Run workflow (op main).
   # 9.6b3 was een interne testversie: "true" (alleen een concept). 9.6b4 was eerst ook een concept en wordt met
   # "false" publiek, op dezelfde manier als 9.6b2: Actions > Release > Run workflow (op main).
-  # 9.6.1b1 is eerst een concept om op de iPhone te testen: weer "true". 9.6.1b2 ook. Voor de volgende publieke
-  # versie terug naar "false".
+  # 9.6.1b1 is eerst een concept om op de iPhone te testen: weer "true". 9.6.1b2 en 9.6.1b3 ook. Voor de volgende
+  # publieke versie terug naar "false".
   RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -101,6 +101,16 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends nzbget
           nzbget -v
+      - name: Browser voor tests/test_browser.py (sinds 9.6.1b3)
+        # Klikt in een echte browser door de schermen van de app. Alleen op Linux: playwright-core (een vaste versie,
+        # zonder afhankelijkheden of installatiescripts) met de Chrome die al op de runner staat. Lukt het
+        # installeren niet, dan slaat die ene test zichzelf over.
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          echo "SPOTAPP_TEST_CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
       - name: Tests
         env:
           # Python 3.14 (Windows-zip en Docker): precies de pakketten uit requirements.lock.
@@ -115,7 +125,7 @@ jobs:
           fi
           python -m pip install --disable-pip-version-check -q pytest
           python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
-          python -m pytest -q
+          python -m pytest -q -rs  # -rs: waarom een test is overgeslagen
 
   zip:
     needs: tests

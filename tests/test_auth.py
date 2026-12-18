@@ -381,10 +381,12 @@ def test_network_without_password_only_after_a_warning(env):
     assert r.status_code == 200 and not authz.ask_network
     other = phone(app, ("192.168.1.40", 1))
     assert other.get("/api/status").status_code == 200  # nu zonder inloggen
-    # Weer aanzetten mag zonder wachtwoord (veiliger), en wie dat doet blijft binnen
-    r = other.post("/api/auth/settings", json={"ask_network": True})
+    # Weer aanzetten mag zonder wachtwoord (veiliger). Ingelogd ben je dan via het netwerk alleen met het
+    # wachtwoord erbij (sinds 9.6.1b3); de telefoon die al ingelogd was, blijft dat.
+    r = other.post("/api/auth/settings", json={"ask_network": True, "current": PW})
     assert r.status_code == 200 and authz.ask_network and other.get("/api/status").status_code == 200
     assert phone(app, ("192.168.1.41", 1)).get("/api/status").status_code == 401
+    assert c.get("/api/status").status_code == 200
 
 
 def test_password_on_this_pc_too(env):

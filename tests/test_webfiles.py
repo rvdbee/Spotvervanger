@@ -2,6 +2,7 @@
 na een update niet de bewaarde oude bestanden gebruikt, en antwoorden gaan verkleind naar apparaten via het netwerk
 (spotapp/compress.py)."""
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -113,14 +114,22 @@ def test_windows_start_where_the_visible_screen_starts():
     assert sorted(set(fixed)) == [".bulkbar", ".drawer", ".imgview", ".modal", ".side", ".toasts", ".vprobe",
                                   "body.menu-open .menu-backdrop"]
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    fit = js[js.index("function fitView()"):js.index("function showView(")]
+    fit = js[js.index("function fitView()"):js.index("let fitQueued")]
     assert 'top: "--vtop"' in js and 'kb: "--kb"' in js
-    assert 'setView("top", Math.max(0, Math.round(vv.offsetTop)))' in fit
-    assert "const typing = full - vv.height > 160;" in fit and 'setView("kb", typing ? below : 0)' in fit
-    assert 'if (!typing) setView("gap"' in fit                         # het toetsenbord telt niet als weggevallen rand
+    assert 'setVar("top", Math.max(0, Math.round(vv.offsetTop)))' in fit
+    assert "const typing = full - vv.height > 160;" in fit and 'setVar("kb", typing ? below : 0)' in fit
+    assert 'if (!typing) setVar("gap"' in fit                          # het toetsenbord telt niet als weggevallen rand
     # het veld waarin je typt: binnen het venster zelf in beeld schuiven, boven de balk van het toetsenbord
-    assert 'el.closest(".drawer, .modal, .side")' in fit and "vv.offsetTop + vv.height - KB_BAR" in fit
+    assert 'el.closest(".drawer, .modal, .side")' in fit
+    assert "Math.min(b.bottom, vv.offsetTop + vv.height) - KB_BAR" in fit
     assert "box.scrollTop += Math.round(d);" in fit
+    # Sinds 9.6.1b3 ook als iOS het scherm kleiner maakt in plaats van het te verschuiven (dan is --kb 0)
+    assert "if (moved) keepField();" in fit and "!view.kb" not in fit
+    # en als iOS het toetsenbord helemaal niet meldt: dan toch in de bovenste helft, met ruimte onderaan het venster
+    assert "if (vv.height > screen.height * 0.75) bottom = Math.min(bottom, vv.offsetTop + vv.height * KB_FREE);" in fit
+    assert 'box.classList.add("kb-room");' in fit and 'box.classList.remove("kb-room")' in js
+    assert ".drawer.kb-room::after, .side.kb-room::after { content: \"\"; display: block; height: 50vh; }" in css
+    assert not re.search(r"kb-room \{[^}]*padding", css)   # padding zou het vaste venster zelf hoger maken
     # alleen op iOS wordt er gemeten en geluisterd
     listen = js[js.index("if (IOS) {", js.index("function fitSoon()")):js.index("function menuDot()")]
     for event in ('visualViewport.addEventListener("resize"', 'visualViewport.addEventListener("scroll"',
@@ -151,16 +160,27 @@ def test_text_fields_on_a_phone_never_make_ios_zoom_in():
     assert own <= listed
 
 
-def test_screen_measurements_line_only_for_a_home_screen_app():
-    """Onder Instellingen > Updates staat bij een app op het beginscherm van een iPhone of iPad wat iOS opgeeft voor
-    het scherm. Valt daar toch nog iets buiten beeld, dan is aan een schermafbeelding te zien waar het aan ligt.
-    Elders staat die regel er niet."""
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
-    assert '<p id="view-info" class="hint hidden"></p>' in html
+def test_no_function_name_twice():
+    """Twee functies met dezelfde naam in één script: de tweede vervangt de eerste, zonder foutmelding. Zo deden
+    Series, Verstuurd en Mijn spots in 9.6.1b1 en 9.6.1b2 niets meer (setView). Elke naam dus maar één keer, en
+    ook geen const of let met de naam van een functie."""
+    for name in ("app.js", "login.js"):
+        js = (STATIC / name).read_text(encoding="utf-8")
+        funcs = re.findall(r"(?m)^(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(", js)
+        twice = sorted({f for f in funcs if funcs.count(f) > 1})
+        assert not twice, (name, twice)
+        names = set(re.findall(r"(?m)^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=", js))
+        assert not names & set(funcs), (name, sorted(names & set(funcs)))
+    assert "setView(key" not in (STATIC / "app.js").read_text(encoding="utf-8")
+
+
+def test_no_screen_measurements_line():
+    """De regel met schermmaten (alleen in de concepten 9.6.1b1 en 9.6.1b2, om fouten op de iPhone te meten) is er
+    weer uit."""
+    assert "view-info" not in (STATIC / "index.html").read_text(encoding="utf-8")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    show = js[js.index("function showView("):js.index("let fitQueued")]
-    assert "if (!el || !HOMEAPP ||" in show
-    assert 'const HOMEAPP = navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;' in js
+    assert "HOMEAPP" not in js and "showView" not in js and "Schermmaten" not in js
+    assert not any("Schermmaten" in k for k in json.loads((STATIC / "lang" / "en.json").read_text(encoding="utf-8")))
 
 
 # ---------- datum in de lijst ----------

@@ -432,7 +432,6 @@
  "Nog niet gecontroleerd.": "Not checked yet.",
  "Nu controleren": "Check now",
  "Laatst gecontroleerd: {when}": "Last checked: {when}",
- "Schermmaten (voor een melding over de weergave): hoogte {full}, zichtbaar {seen}, boven {top}, onder {gap}, toetsenbord {kb}": "Screen measurements (for a report about the display): height {full}, visible {seen}, top {top}, bottom {gap}, keyboard {kb}",
  "Werkt deze versie niet goed? Dan kun je terug naar {v}.": "Does this version not work well? Then you can go back to {v}.",
  "Terug naar {v}": "Back to {v}",
  "Controleren…": "Checking…",
