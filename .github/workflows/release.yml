@@ -125,7 +125,7 @@ jobs:
           fi
           python -m pip install --disable-pip-version-check -q pytest
           python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
-          python -m pytest -q
+          python -m pytest -q -rs  # -rs: waarom een test is overgeslagen
 
   zip:
     needs: tests
