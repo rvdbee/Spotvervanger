@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import shutil
+import subprocess
 import time
 
 import pytest
@@ -67,11 +68,11 @@ def rule(css: str, selector: str) -> str:
 
 def test_phone_keeps_the_selection_bar_and_messages_at_the_top():
     """Als app op het beginscherm van een iPhone (iOS 26) valt de onderrand van het scherm soms buiten beeld: de balk
-    bij aangevinkte spots en de meldingen zaten daar en waren dan weg. Op de telefoon zitten ze daarom bovenaan."""
+    bij aangevinkte spots en de meldingen zaten daar en waren dan weg. Op de telefoon zitten ze daarom bovenaan: tegen
+    de rand van wat je ziet (--vtop, sinds 9.6.1), want iOS schuift het beeld daar soms ook omlaag."""
     css = phone_css()
-    for selector in (".bulkbar", ".toasts"):
-        body = rule(css, selector)
-        assert re.search(r"\btop: \d+", body) and "bottom: auto" in body, selector
+    assert "top: var(--vtop);" in rule(css, ".bulkbar") and "bottom: auto" in rule(css, ".bulkbar")
+    assert "top: calc(60px + var(--vtop));" in rule(css, ".toasts") and "bottom: auto" in rule(css, ".toasts")
 
 
 def test_windows_keep_room_at_the_bottom():
@@ -87,8 +88,137 @@ def test_windows_keep_room_at_the_bottom():
     ios = css[css.index("@supports (-webkit-touch-callout: none)"):]
     assert "--vb: max(96px, calc(var(--vgap) + 24px))" in ios[:300]
     js = (STATIC / "app.js").read_text(encoding="utf-8")
-    assert 'setProperty("--vgap"' in js and "visualViewport" in js
+    assert 'gap: "--vgap"' in js and "style.setProperty(" in js and "visualViewport" in js
     assert 'id="vprobe"' in (STATIC / "index.html").read_text(encoding="utf-8")
+
+
+def test_windows_start_where_the_visible_screen_starts():
+    """Zelfde iPhone, 9.6.1: na het schermtoetsenbord schuift iOS het beeld soms omlaag binnen het (te hoge) scherm
+    waar de opmaak mee rekent. De bovenrand van alles wat vastzit viel dan weg: de titel en het kruisje van het
+    spotvenster, en de hele balk bij aangevinkte spots. Een venster scrolt zelf, dus je kreeg dat stuk niet terug.
+    Alles wat bovenaan vastzit begint daarom waar het beeld begint (--vtop, gemeten in app.js), en houdt op waar het
+    schermtoetsenbord begint (--kb), zodat het veld waarin je typt in beeld kan komen."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert ":root { --vgap: 0px; --vb: var(--vgap); --vtop: 0px; --kb: 0px; }" in css   # pc en Android: alles 0
+    for selector in (".drawer", ".modal"):
+        body = rule(css, selector)
+        assert "top: var(--vtop);" in body and "bottom: var(--kb);" in body, selector
+    assert "top: var(--vtop);" in rule(css, ".imgview")
+    menu = css[css.index("@media (max-width: 900px) {"):css.index("@media (max-width: 600px) {")]
+    assert "top: var(--vtop);" in rule(menu, ".side") and "bottom: var(--kb);" in rule(menu, ".side")
+    # het meetvlak zelf blijft het hele scherm vullen waar de opmaak mee rekent
+    assert rule(css, ".vprobe").strip().startswith("position: fixed; inset: 0;") and "--v" not in rule(css, ".vprobe")
+    # niets anders zit nog met een vast getal aan de bovenrand vast
+    fixed = [m.group(1).strip() for m in re.finditer(r"(?m)^\s*([^{}\n]+) \{[^}]*position: fixed[^}]*\}", css)]
+    assert sorted(set(fixed)) == [".bulkbar", ".drawer", ".imgview", ".modal", ".side", ".toasts", ".vprobe",
+                                  "body.menu-open .menu-backdrop"]
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    fit = js[js.index("function fitView()"):js.index("function showView(")]
+    assert 'top: "--vtop"' in js and 'kb: "--kb"' in js
+    assert 'setView("top", Math.max(0, Math.round(vv.offsetTop)))' in fit
+    assert "const typing = full - vv.height > 160;" in fit and 'setView("kb", typing ? below : 0)' in fit
+    assert 'if (!typing) setView("gap"' in fit                         # het toetsenbord telt niet als weggevallen rand
+    # het veld waarin je typt: binnen het venster zelf in beeld schuiven, boven de balk van het toetsenbord
+    assert 'el.closest(".drawer, .modal, .side")' in fit and "vv.offsetTop + vv.height - KB_BAR" in fit
+    assert "box.scrollTop += Math.round(d);" in fit
+    # alleen op iOS wordt er gemeten en geluisterd
+    listen = js[js.index("if (IOS) {", js.index("function fitSoon()")):js.index("function menuDot()")]
+    for event in ('visualViewport.addEventListener("resize"', 'visualViewport.addEventListener("scroll"',
+                  '"pageshow"', '"touchend"', '"focusin"', '"focusout"'):
+        assert event in listen, event
+    assert js.count("fitSoon") == js[js.index("function fitSoon()"):js.index("function menuDot()")].count("fitSoon")
+
+
+def test_text_fields_on_a_phone_never_make_ios_zoom_in():
+    """iOS zoomt in zodra je een veld aantikt met letters kleiner dan 16 px, en zoomt daarna niet terug. Op de telefoon
+    zijn alle velden daarom 16 px. Het reactievak en Beschrijving bij Spot plaatsen hadden een eigen regel
+    (font: inherit) die het van de algemene won: die bleven 14 en 13 px. Elke regel die een veld een eigen lettertype
+    geeft, moet daarom met naam in de telefoonregel staan."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    phone = phone_css()
+    m = re.search(r"(?m)^\s*(input, select, textarea[^{]*) \{ font-size: 16px; \}", phone)
+    assert m, "de telefoonregel voor velden"
+    listed = {x.strip() for x in m.group(1).split(",")}
+    own = set()
+    for sel, body in re.findall(r"(?m)^\s*([^{}@\n/][^{}\n]*?) \{([^}]*)\}", css):
+        if not re.search(r"\bfont(-size)?:", body):
+            continue
+        for one in (x.strip() for x in sel.split(",")):
+            last = re.split(r"[\s>+~]+", one)[-1]
+            if re.match(r"(input|textarea|select)\b", last) and one not in ("input", "select", "textarea"):
+                own.add(one)
+    assert own == {".cmt-post textarea", "fieldset textarea"}        # komt er een bij: ook in de telefoonregel zetten
+    assert own <= listed
+
+
+def test_screen_measurements_line_only_for_a_home_screen_app():
+    """Onder Instellingen > Updates staat bij een app op het beginscherm van een iPhone of iPad wat iOS opgeeft voor
+    het scherm. Valt daar toch nog iets buiten beeld, dan is aan een schermafbeelding te zien waar het aan ligt.
+    Elders staat die regel er niet."""
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert '<p id="view-info" class="hint hidden"></p>' in html
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    show = js[js.index("function showView("):js.index("let fitQueued")]
+    assert "if (!el || !HOMEAPP ||" in show
+    assert 'const HOMEAPP = navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;' in js
+
+
+# ---------- datum in de lijst ----------
+AGE_JS = r"""
+const L = { locale: "nl-NL" };
+const t = (s, p) => s.replace(/\{(\w+)\}/g, (_, k) => p[k]);
+const RealDate = Date;
+let NOW = 0;
+globalThis.Date = class extends RealDate {
+  constructor(...a) { if (a.length) super(...a); else super(NOW); }
+  static now() { return NOW; }
+};
+%s
+const at = (iso) => Math.floor(new RealDate(iso).getTime() / 1000);
+if (new RealDate(2027, 5, 1).getTimezoneOffset() !== -120) { console.log("GEEN-TIJDZONE"); process.exit(0); }
+const out = {};
+for (const [now, stamps] of Object.entries(JSON.parse(process.argv[1]))) {
+  NOW = new RealDate(now).getTime();
+  out[now] = stamps.map((iso) => fmtAge(at(iso)));
+}
+console.log(JSON.stringify(out));
+"""
+
+
+def test_age_counts_whole_days_also_in_the_summer_time_week():
+    """De datum in de lijst: vandaag, gisteren, een aantal dagen, daarna de datum. Het aantal dagen werd naar beneden
+    afgerond; in de week waarin de zomertijd ingaat duurt één dag 23 uur en telde de app een dag te weinig (een spot
+    van gisteren stond er als 'vandaag'). De opmaak zelf wordt per taal één keer gemaakt en hergebruikt (per rij een
+    nieuwe maken was het duurste van het tekenen van de lijst)."""
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    code = js[js.index("const ageFmt = {};"):js.index("function fmtFull(")]
+    assert code.count("new Intl.DateTimeFormat(L.locale") == 3 and "toLocale" not in code and "toDateString" not in code
+    assert "Math.round((dayStart(now) - dayStart(d)) / 864e5)" in code
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is er niet: alleen de tekst van het script nagekeken")
+    cases = {
+        # maandag 29 maart 2027, de dag na het verzetten van de klok (zondag duurde 23 uur)
+        "2027-03-29T10:00:00+02:00": ["2027-03-29T09:00:00+02:00", "2027-03-28T12:00:00+02:00", "2027-03-27T12:00:00+01:00",
+                                      "2027-03-23T12:00:00+01:00", "2027-03-22T12:00:00+01:00"],
+        # wintertijd: zondag 31 oktober 2027 duurde 25 uur
+        "2027-11-01T10:00:00+01:00": ["2027-10-31T12:00:00+01:00", "2027-10-30T12:00:00+02:00", "2027-10-25T12:00:00+02:00"],
+        # net na middernacht en rond de jaarwisseling
+        "2027-01-01T00:00:20+01:00": ["2027-01-01T00:00:05+01:00", "2026-12-31T23:59:50+01:00", "2026-12-26T08:00:00+01:00",
+                                      "2026-12-25T08:00:00+01:00"],
+        "2026-12-18T10:00:00+01:00": ["2026-12-11T10:00:00+01:00", "2025-12-18T10:00:00+01:00"],
+    }
+    import json as _json
+    res = subprocess.run([node, "-e", AGE_JS % code, _json.dumps(cases)], capture_output=True, text=True, timeout=60,
+                         env={**os.environ, "TZ": "Europe/Amsterdam"}, encoding="utf-8")
+    assert res.returncode == 0, res.stderr
+    if res.stdout.strip() == "GEEN-TIJDZONE":
+        pytest.skip("node rekent hier niet in de Nederlandse tijdzone")
+    got = _json.loads(res.stdout)
+    assert got["2027-03-29T10:00:00+02:00"] == ["vandaag 09:00", "gisteren 12:00", "2 dagen", "6 dagen", "22 mrt"]
+    assert got["2027-11-01T10:00:00+01:00"] == ["gisteren 12:00", "2 dagen", "25 okt"]
+    assert got["2027-01-01T00:00:20+01:00"] == ["vandaag 00:00", "gisteren 23:59", "6 dagen", "25 dec 2026"]
+    assert got["2026-12-18T10:00:00+01:00"] == ["11 dec", "18 dec 2025"]
 
 
 def test_script_never_adds_a_form_to_the_page():

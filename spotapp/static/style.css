@@ -18,9 +18,14 @@
 }
 /* Onderrand. iOS geeft een app op het beginscherm soms een hoger scherm dan je ziet (gezien bij iOS 26: bijna
    80 punten). Alles wat onderaan vastzit valt dan buiten beeld, en van een venster kom je niet bij de onderste knoppen.
-   --vgap: hoeveel er wegvalt (app.js meet dat, fitBottom). --vb: de ruimte die vensters onderaan vrijhouden. Op een
-   iPhone is dat altijd minstens 96 px (zie onderaan), want niet elke iOS-versie laat het verschil meten. */
-:root { --vgap: 0px; --vb: var(--vgap); }
+   --vgap: hoeveel er wegvalt (app.js meet dat, fitView). --vb: de ruimte die vensters onderaan vrijhouden. Op een
+   iPhone is dat altijd minstens 96 px (zie onderaan), want niet elke iOS-versie laat het verschil meten.
+   Bovenrand (sinds 9.6.1). Wat je ziet kan binnen dat hogere scherm ook omlaag schuiven (na het schermtoetsenbord):
+   dan valt de bovenrand weg, met de titel en het kruisje van een venster en de balk bij aangevinkte spots.
+   --vtop: hoe ver het beeld is opgeschoven; alles wat bovenaan vastzit begint daar. --kb: wat het schermtoetsenbord
+   afdekt; vensters die zelf scrollen houden daarboven op, zodat het veld waarin je typt in beeld kan komen (app.js,
+   keepField). Op een pc en op Android blijven alle vier 0. */
+:root { --vgap: 0px; --vb: var(--vgap); --vtop: 0px; --kb: 0px; }
 .vprobe { position: fixed; inset: 0; z-index: -1; visibility: hidden; pointer-events: none; }
 :root[data-theme="dark"] {
   --bg: #12151b; --panel: #1a1e26; --line: #2a303b; --text: #e3e7ee; --muted: #8d96a8;
@@ -205,7 +210,7 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
   align-items: center; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); padding: 10px 14px; border-radius: 12px; }
 
 /* overscroll-behavior: een veeg in het spotvenster scrolt nooit de lijst erachter (sinds 9.5, zie ook onderaan) */
-.drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(560px, 100vw); background: var(--panel); z-index: 40;
+.drawer { position: fixed; right: 0; top: var(--vtop); bottom: var(--kb); width: min(560px, 100vw); background: var(--panel); z-index: 40;
   box-shadow: var(--shadow); padding: 20px 20px calc(20px + var(--vb)); overflow-y: auto; border-left: 1px solid var(--line);
   overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .drawer h3 { margin-top: 0; padding-right: 30px; word-break: break-word; }
@@ -219,10 +224,10 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .d-top .kv { margin-top: 0; }
 .d-imgnote { margin: 4px 0 0; font-size: 13px; }
 /* Afbeelding groot, over de spot heen (app.js, openImage). Blijft binnen de app: als app op het beginscherm van de
-   iPhone is er geen tabblad om uit terug te komen. Onderaan dezelfde ruimte als de vensters (--vgap). Knijpen om in
-   te zoomen blijft werken. */
+   iPhone is er geen tabblad om uit terug te komen. Onderaan dezelfde ruimte als de vensters (--vgap), bovenaan
+   begint hij waar het beeld begint (--vtop), anders valt het kruisje weg. Knijpen om in te zoomen blijft werken. */
 .d-img { cursor: zoom-in; }
-.imgview { position: fixed; inset: 0; z-index: 55; display: flex; align-items: center; justify-content: center;
+.imgview { position: fixed; inset: 0; top: var(--vtop); z-index: 55; display: flex; align-items: center; justify-content: center;
   padding: 12px 12px calc(12px + var(--vgap)); background: rgba(0, 0, 0, .92); cursor: zoom-out; touch-action: pinch-zoom; }
 .imgview img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
 .imgview .close { right: 8px; top: 8px; width: 44px; height: 44px; padding: 0; border-radius: 50%; font-size: 30px; line-height: 1;
@@ -258,7 +263,7 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; font-size: 13px; margin: 10px 0; }
 .kv div:nth-child(odd) { color: var(--muted); }
 
-.modal { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 50; display: flex; align-items: flex-start; justify-content: center;
+.modal { position: fixed; inset: 0; top: var(--vtop); bottom: var(--kb); background: rgba(0,0,0,.4); z-index: 50; display: flex; align-items: flex-start; justify-content: center;
   padding: 40px 16px calc(40px + var(--vb)); overflow-y: auto; overscroll-behavior: contain; }
 .modal-card { position: relative; background: var(--panel); border-radius: 12px; padding: 20px 24px; width: min(640px, 100%); box-shadow: var(--shadow); }
 .modal-card h2 { margin-top: 0; }
@@ -347,7 +352,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .menu-btn { display: inline-flex; }
   .top { flex-wrap: wrap; row-gap: 8px; }
   .search { flex: 1 1 260px; }
-  .side { position: fixed; top: 0; left: 0; bottom: 0; z-index: 46; width: min(320px, 88vw); height: auto;
+  .side { position: fixed; top: var(--vtop); left: 0; bottom: var(--kb); z-index: 46; width: min(320px, 88vw); height: auto;
     border-right: 1px solid var(--line); box-shadow: var(--shadow); transform: translateX(-105%); visibility: hidden;
     transition: transform .2s ease, visibility .2s; padding-top: 8px; padding-bottom: calc(12px + var(--vb));
     overscroll-behavior: contain; }
@@ -366,7 +371,9 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .search { order: 5; flex: 1 0 100%; max-width: none; }
   .search:has(.q-desc:not(.hidden)) { flex-wrap: wrap; row-gap: 6px; }
   .search:has(.q-desc:not(.hidden)) input[type=search] { flex: 1 0 100%; }
-  input, select, textarea { font-size: 16px; }  /* kleiner: dan zoomt iOS in bij het aantikken */
+  /* Kleiner dan 16 px: dan zoomt iOS in bij het aantikken. Het reactievak en Beschrijving bij Spot plaatsen staan
+     er apart bij: hun eigen regel (font: inherit) won het van de algemene, en dan bleven ze 14 en 13 px. */
+  input, select, textarea, .cmt-post textarea, fieldset textarea { font-size: 16px; }
   .top-right { gap: 6px; }
   .top-right .queue, .top-right .ver, #btn-logout { display: none; }
   #btn-settings { padding: 6px 9px; }
@@ -414,16 +421,17 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .row2, .post-subs { grid-template-columns: 1fr; gap: 0; }
   /* De balk bij aangevinkte spots en de meldingen zitten op de telefoon bovenaan: de balk tegen de bovenrand (over de
      knoppen van de kop, zolang er iets aangevinkt is), de meldingen eronder. Onderaan vielen ze bij een app op het
-     beginscherm van de iPhone buiten beeld (zie --vgap bovenaan); de bovenrand klopt daar wel.
+     beginscherm van de iPhone buiten beeld (zie --vgap bovenaan). De bovenrand is daar de rand van wat je ziet
+     (--vtop): schuift iOS het beeld omlaag, dan schuiven de balk en de meldingen mee.
      In de balk: kruisje (selectie wissen), het aantal, en rechts de knop om te versturen. */
-  .bulkbar { top: 0; left: 0; right: 0; bottom: auto; transform: none; flex-wrap: wrap; gap: 6px 8px; min-height: 53px;
+  .bulkbar { top: var(--vtop); left: 0; right: 0; bottom: auto; transform: none; flex-wrap: wrap; gap: 6px 8px; min-height: 53px;
     padding: 8px 10px; border-width: 0 0 1px; border-radius: 0; }
   #bulk-clear { order: -1; width: 40px; height: 36px; padding: 0; flex: none; }
   #bulk-clear .lbl { display: none; }
   #bulk-clear .ico-x { display: inline; }
   #bulk-count { flex: 1; min-width: 0; }
   #bulk-send { padding: 8px 12px; }
-  .toasts { left: 8px; right: 8px; top: 60px; bottom: auto; max-width: none; }
+  .toasts { left: 8px; right: 8px; top: calc(60px + var(--vtop)); bottom: auto; max-width: none; }
   .drawer { padding: 16px 14px calc(16px + var(--vb)); }
 }
 /* iPhone: onderaan in een venster altijd ruimte, zodat de onderste knoppen boven de rand uitkomen (zie --vgap) */
