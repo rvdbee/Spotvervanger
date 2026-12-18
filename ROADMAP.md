@@ -210,14 +210,15 @@ Uit een doorlichting van de code op snelheid. De app was niet traag, maar bij la
 - [x] De afbeelding van een spot opent groot binnen de app, over de spot heen (sinds bèta 9.6b4). Als app op het beginscherm van de iPhone kwam de afbeelding in de plaats van de app en kon je niet meer terug naar de spot. Een tik, het kruisje of Esc sluit de afbeelding; met Ctrl+klik opent hij nog in een nieuw tabblad.
 - [x] Tikken reageert directer op de iPhone (sinds bèta 9.6b4): Safari wacht na een tik niet meer of er een tweede tik volgt. Dubbeltikken om in te zoomen vervalt; knijpen om in te zoomen blijft werken.
 
-## Versie 10.0 – Native Linux-ondersteuning
-Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). macOS valt voorlopig buiten de scope.
+## Versie 10.0 – Native Linux-ondersteuning en een Mac-pakket
+Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS komt er een pakket voor Macs met Apple Silicon, zonder Apple-ondertekening.
 
 **Platforms**
 - [ ] Native Linux AMD64 (x64) en Linux ARM64, waaronder Raspberry Pi met een 64-bits besturingssysteem, naast Windows x64, met één gezamenlijke broncode.
-- [ ] Een kant-en-klaar pakket per platform, met Python erin (onder Linux bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
-- [ ] Startscripts `start.sh` en `start-demo.sh`.
-- [ ] Te gebruiken op een Linux-desktop en op een server zonder scherm (headless).
+- [ ] macOS op Macs met Apple Silicon (ARM64), als kant-en-klaar pakket op dezelfde manier als onder Linux. Het pakket krijgt geen Apple-ondertekening, want daarvoor is een betaald Apple-ontwikkelaarsaccount nodig. De eerste keer sta je Spotvervanger zelf toe via *Systeeminstellingen > Privacy en beveiliging*, of je installeert met één opdracht in Terminal. Daarna werkt bijwerken vanuit de app zonder extra vragen van macOS. Macs met een Intel-processor vallen erbuiten (macOS 27 ondersteunt ze niet meer); daarvoor blijft Docker beschikbaar.
+- [ ] Een kant-en-klaar pakket per platform, met Python erin (onder Linux en macOS bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
+- [ ] Startscripts `start.sh` en `start-demo.sh` (Linux en macOS).
+- [ ] Te gebruiken op een Linux-desktop, op een Mac en op een server zonder scherm (headless).
 - [ ] Integratie met SABnzbd en NZBGet, en NZB opslaan in een map.
 - [ ] Windows-instellingen alleen zichtbaar onder Windows.
 - [ ] Bestaande Windows-installaties werken zonder herinstallatie bij naar 10.0.
@@ -231,15 +232,15 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op
 - [ ] Werkt samen met de updater van 9.x, zodat iedereen probleemloos naar 10.0 overstapt.
 
 **Bouwen en uitbrengen met GitHub Actions**
-- [ ] Eén buildmatrix voor Windows x64, Linux x64 en Linux ARM64.
+- [ ] Eén buildmatrix voor Windows x64, Linux x64, Linux ARM64 en macOS ARM64 (op de macOS-runners van GitHub).
 - [ ] Per platform automatisch: de Python-runtime ophalen en controleren, de vastgelegde afhankelijkheden installeren, het pakket samenstellen, selftests en beveiligings- en regressietests draaien, installeren, starten, bijwerken en terugvallen testen, en controleren op kwetsbaarheden in Python en de meegeleverde onderdelen.
 - [ ] SHA-256 en releasemanifesten maken, alle manifesten ondertekenen en pas publiceren als alle controles slagen.
-- [ ] Releasebestanden zoals `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz` en `Spotvervanger-10.0-linux-arm64.tar.gz`.
+- [ ] Releasebestanden zoals `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz`, `Spotvervanger-10.0-linux-arm64.tar.gz` en `Spotvervanger-10.0-macos-arm64.tar.gz`.
 - [ ] De private ondertekeningssleutel is alleen beschikbaar voor de bevoegde releaseworkflow, niet voor gewone tests, pull requests van buitenaf of andere workflows.
 - Doel: elke nieuwe versie wordt voor alle platformen automatisch gebouwd, getest, ondertekend en gepubliceerd, zonder handwerk.
 
 **Documentatie**
-- [ ] README in het Nederlands en Engels, met installeren en starten onder Linux, ondersteunde distributies en minimale systeemeisen.
+- [ ] README in het Nederlands en Engels, met installeren en starten onder Linux en macOS (ook het eenmalig toestaan op de Mac), ondersteunde distributies en minimale systeemeisen.
 - [ ] SECURITY.md en een beschrijving van de updater voor alle platformen.
 
 **SABnzbd (mogelijke uitbreidingen)**
@@ -276,7 +277,7 @@ Releasevolgorde:
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
 5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Eerst de bèta's 9.6b2 en 9.6b4 (9.6b1 en 9.6b3 waren interne testversies), daarna 9.6 stabiel.
-6. 10.0: native Linux-ondersteuning.
+6. 10.0: native Linux-ondersteuning en een pakket voor Macs met Apple Silicon.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -285,7 +286,7 @@ Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebru
 - Eén overzicht van GitHub Issues.
 - Beveiligingsupdates verschijnen voor alle platformen tegelijk.
 - Databases en instellingen blijven waar mogelijk platformonafhankelijk; platformspecifieke functies staan in aparte modules.
-- Updates: Windows houdt de ingebouwde, digitaal ondertekende updater; Docker werkt bij via een nieuwe containerimage; native Linux krijgt later een passende updatemethode.
+- Updates: Windows houdt de ingebouwde, digitaal ondertekende updater; Docker werkt bij via een nieuwe containerimage; native Linux en macOS krijgen in 10.0 dezelfde ondertekende updater, met een pakket per platform.
 - Niet elke release hoeft voor elk platform nieuwe functies te bevatten. Zo verschijnt 9.4 zowel voor Windows als voor Docker.
 
 ## Blijvende uitgangspunten
@@ -299,7 +300,7 @@ Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebru
 - Security en privacy by design, zonder onnodige complexiteit: veilige standaardinstellingen, maar de gebruiker houdt de controle.
 - Geen verplichte MFA en geen uitgebreid gebruikers- en rechtenbeheer: Spotvervanger is en blijft een eenvoudige downloadapplicatie.
 - Python 3.14 blijft voorlopig de basis en krijgt beveiligingsupdates. Een overstap naar Python 3.15 wordt niet gecombineerd met de introductie van een nieuw platform.
-- macOS valt voorlopig buiten beschouwing; verdere platformen hangen af van de belangstelling van gebruikers.
+- macOS vanaf 10.0 alleen als pakket voor Apple Silicon, zonder Apple-ondertekening. Een betaald Apple-ontwikkelaarsaccount en de Mac App Store zijn niet gepland. Verdere platformen hangen af van de belangstelling van gebruikers.
 - Geen harde releasedatums.
 - Gratis en open source, met één broncode voor alle platformen en zonder onnodige afhankelijkheden.
 
@@ -516,14 +517,15 @@ From a review of the code for speed. The app was not slow, but there was somethi
 - [x] The image of a spot opens full size inside the app, on top of the spot (since beta 9.6b4). As an app on the iPhone home screen the image replaced the app and there was no way back to the spot. A tap, the cross or Esc closes the image; Ctrl+click still opens it in a new tab.
 - [x] Taps respond more directly on the iPhone (since beta 9.6b4): after a tap Safari no longer waits for a second tap. Double-tap zoom is gone; pinch to zoom still works.
 
-### Version 10.0 – Native Linux support
-Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). macOS is out of scope for now.
+### Version 10.0 – Native Linux support and a Mac package
+Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). For macOS there will be a package for Macs with Apple Silicon, without Apple signing.
 
 **Platforms**
 - [ ] Native Linux AMD64 (x64) and Linux ARM64, including Raspberry Pi with a 64-bit operating system, alongside Windows x64, from one shared codebase.
-- [ ] A ready-made package per platform with Python included (on Linux for example via Python Build Standalone). No separate Python installation or root rights needed.
-- [ ] Start scripts `start.sh` and `start-demo.sh`.
-- [ ] Usable on a Linux desktop and on a server without a screen (headless).
+- [ ] macOS on Macs with Apple Silicon (ARM64), as a ready-made package in the same way as on Linux. The package is not signed by Apple, because that needs a paid Apple developer account. The first time, you allow Spotvervanger yourself in *System Settings > Privacy & Security*, or you install it with one command in Terminal. After that, updating from within the app works without further prompts from macOS. Macs with an Intel processor are not included (macOS 27 no longer supports them); Docker stays available for those.
+- [ ] A ready-made package per platform with Python included (on Linux and macOS for example via Python Build Standalone). No separate Python installation or root rights needed.
+- [ ] Start scripts `start.sh` and `start-demo.sh` (Linux and macOS).
+- [ ] Usable on a Linux desktop, on a Mac and on a server without a screen (headless).
 - [ ] Integration with SABnzbd and NZBGet, and saving NZBs to a folder.
 - [ ] Windows settings only shown on Windows.
 - [ ] Existing Windows installations update to 10.0 without reinstalling.
@@ -537,15 +539,15 @@ Planned; the work follows when version 10.0 is developed. Builds on the platform
 - [ ] Works with the 9.x updater, so everyone can move to 10.0 without problems.
 
 **Building and releasing with GitHub Actions**
-- [ ] One build matrix for Windows x64, Linux x64 and Linux ARM64.
+- [ ] One build matrix for Windows x64, Linux x64, Linux ARM64 and macOS ARM64 (on GitHub's macOS runners).
 - [ ] Per platform, automatically: fetch and verify the Python runtime, install the pinned dependencies, assemble the package, run self-tests and security and regression tests, test installing, starting, updating and fallback, and check Python and the bundled components for vulnerabilities.
 - [ ] Generate SHA-256 hashes and release manifests, sign all manifests, and publish only when all checks pass.
-- [ ] Release files such as `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz` and `Spotvervanger-10.0-linux-arm64.tar.gz`.
+- [ ] Release files such as `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz`, `Spotvervanger-10.0-linux-arm64.tar.gz` and `Spotvervanger-10.0-macos-arm64.tar.gz`.
 - [ ] The private signing key is only available to the authorised release workflow, not to regular tests, pull requests from outside or other workflows.
 - Goal: every new version is built, tested, signed and published for all platforms automatically, without manual work.
 
 **Documentation**
-- [ ] README in Dutch and English, with installing and starting on Linux, supported distributions and minimum system requirements.
+- [ ] README in Dutch and English, with installing and starting on Linux and macOS (including the one-time approval on the Mac), supported distributions and minimum system requirements.
 - [ ] SECURITY.md and a description of the updater for all platforms.
 
 **SABnzbd (possible extensions)**
@@ -582,7 +584,7 @@ Release order:
 3. 9.4 stable: all parts fully tested.
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
 5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Betas 9.6b2 and 9.6b4 first (9.6b1 and 9.6b3 were internal test versions), then 9.6 stable.
-6. 10.0: native Linux support.
+6. 10.0: native Linux support and a package for Macs with Apple Silicon.
 
 Further development stays dependent on user feedback and interest.
 
@@ -591,7 +593,7 @@ Further development stays dependent on user feedback and interest.
 - One GitHub Issues list.
 - Security updates come out for all platforms at the same time.
 - Databases and settings stay platform-independent where possible; platform-specific features live in separate modules.
-- Updates: Windows keeps the built-in, digitally signed updater; Docker updates through a new container image; native Linux gets a suitable update method later.
+- Updates: Windows keeps the built-in, digitally signed updater; Docker updates through a new container image; native Linux and macOS get the same signed updater in 10.0, with a package per platform.
 - Not every release has to bring new features for every platform. 9.4, for example, comes out for both Windows and Docker.
 
 ### Ongoing principles
@@ -605,7 +607,7 @@ Further development stays dependent on user feedback and interest.
 - Security and privacy by design, without unnecessary complexity: secure defaults, but the user stays in control.
 - No mandatory MFA and no extensive user and permission management: Spotvervanger is and stays a simple download application.
 - Python 3.14 stays the base for now and receives security updates. A move to Python 3.15 is not combined with introducing a new platform.
-- macOS is out of scope for now; further platforms depend on user interest.
+- macOS from 10.0 only as a package for Apple Silicon, without Apple signing. A paid Apple developer account and the Mac App Store are not planned. Further platforms depend on user interest.
 - No fixed release dates.
 - Free and open source, with one codebase for all platforms and no unnecessary dependencies.
 

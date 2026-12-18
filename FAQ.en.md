@@ -129,7 +129,8 @@ GrabIt), open the NZB file with that program.
 - **NAS, Raspberry Pi, server or Linux PC**: yes, with Docker (from 9.4, AMD64 and ARM64). See
   [Spotvervanger in Docker](docs/docker.en.md).
 - **Linux and macOS without Docker**: from the source code with your own Python 3.10 or newer, see
-  [Linux and macOS](README.en.md#linux-and-macos). Official Linux support is planned for version 10.0.
+  [Linux and macOS](README.en.md#linux-and-macos). Official Linux support and a package for Macs with Apple Silicon
+  are planned for version 10.0.
 
 ### Docker gives a permissions error on the data folder
 
