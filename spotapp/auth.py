@@ -452,7 +452,9 @@ class Auth:
         weaker = (remove or bool(new_pw)
                   or (changes.get("network") is True and not self.network)
                   or (changes.get("ask_network") is False and self.ask_network)
-                  or (changes.get("ask_local") is False and self.ask_local))
+                  or (changes.get("ask_local") is False and self.ask_local)
+                  or (changes.get("https") is False and self.https)
+                  or ("idle_min" in changes and _idle_longer(changes["idle_min"], self.idle_min)))
         if new_pw:
             problem = password_problem(new_pw)
             if problem:
@@ -461,6 +463,12 @@ class Auth:
                 self._hash(new_pw)  # meldt wat er ontbreekt
         if "network" in changes and network:  # zoals bijwerken: alleen op de pc zelf
             raise AuthError(N_("Dit kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1)"), 403)
+        if new_pw and not self.has_password and network:
+            # Het eerste wachtwoord: op de pc zelf, of in Docker met --set-password (of de instellink)
+            raise AuthError(N_("Het eerste wachtwoord stel je in met: docker exec -it spotvervanger spotvervanger "
+                               "--set-password") if runtime.docker()
+                            else N_("Het eerste wachtwoord stel je in op de pc waar Spotvervanger draait "
+                                    "(via 127.0.0.1)"), 403)
         if changes.get("ask_network") is False and self.ask_network and not changes.get("confirm"):
             raise AuthError(N_("Bevestig eerst dat je het risico begrijpt"))
         if changes.get("ask_local") and not (new_pw or (self.has_password and not remove)):
@@ -486,6 +494,13 @@ class Auth:
             self.end_all(keep=None if remove else keep)
             return True
         return False
+
+
+def _idle_longer(new, current: int) -> bool:
+    """Langer ingelogd blijven dan nu (0 = nooit automatisch uitloggen)?"""
+    if new not in IDLE_CHOICES or new == current:
+        return False
+    return new == 0 or (current != 0 and new > current)
 
 
 def selftest() -> None:

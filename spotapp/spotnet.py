@@ -21,6 +21,7 @@ import time
 import zlib
 from defusedxml import ElementTree as SafeET  # geen DTD's en entiteiten (XML van onbekende spotters)
 from dataclasses import dataclass, field
+from email.errors import HeaderParseError
 from email.header import Header, decode_header, make_header
 from email.utils import formatdate, parsedate_to_datetime
 
@@ -90,6 +91,23 @@ def decode_mime(s: str) -> str:
         return str(make_header(decode_header(s)))
     except Exception:
         return s
+
+
+MAX_SIZE_DIGITS = 15     # grootte in bytes: tot 1 PB
+MAX_STAMP = 10 ** 10     # tijdstempel: tot het jaar 2286
+
+
+def number(s: str, digits: int) -> int | None:
+    """Een getal uit een header of spot: alleen de cijfers 0-9 en hooguit `digits` lang, anders None."""
+    return int(s) if 0 < len(s) <= digits and s.isascii() and s.isdigit() else None
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
+
+def clean_line(s: str) -> str:
+    """Tekst voor één regel (titel, tag, afzender): stuurtekens worden een spatie."""
+    return _CONTROL.sub(" ", s) if s else s
 
 
 def unspecial_string(s: str) -> str:
@@ -175,9 +193,8 @@ def parse_date(value: str) -> int:
 def comment_rating(messageid: str) -> int:
     """Spotnet zet de waardering (1-10) in het message-id van een reactie: <xxx.WAARDE.xxx.xxx@xxx>."""
     parts = strip_angle(messageid).split(".")
-    if len(parts) == 5 and parts[1].isdigit() and 1 <= int(parts[1]) <= 10:
-        return int(parts[1])
-    return 0
+    v = number(parts[1], 2) if len(parts) == 5 else None
+    return v if v is not None and 1 <= v <= 10 else 0
 
 
 # --- een reactie plaatsen, precies zoals Spotnet het doet (nagerekend op echte reacties) ---
@@ -396,22 +413,24 @@ def parse_xover_header(subject: str, from_: str, date: str, messageid: str, artn
     if len(fields) < 6:
         return None
     f0 = fields[0]
-    if len(f0) < 2 or not f0[0].isdigit():
+    head = number(f0[:1], 1)
+    if len(f0) < 2 or head is None:
         return None
-    hcat = int(f0[0]) - 1
+    hcat = head - 1
     if hcat not in HCAT_NAMES:
         return None
     # f0 = <hoofdcat><keyid><subcats>; oudere spots hebben soms geen keyid-cijfer
-    subcats = parse_subcats(f0[2:] if f0[1].isdigit() else f0[1:])
-    size = int(fields[1]) if fields[1].isdigit() else 0
+    subcats = parse_subcats(f0[2:] if number(f0[1], 1) is not None else f0[1:])
+    size = number(fields[1], MAX_SIZE_DIGITS) or 0
     stamp = 0
     try:
         stamp = int(parsedate_to_datetime(date).timestamp()) if date else 0
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, IndexError, OverflowError):
         stamp = 0
-    if not stamp:
+    if not 0 < stamp < MAX_STAMP:
+        stamp = 0
         for fld in fields[2:4]:
-            if fld.isdigit() and len(fld) >= 9:
+            if len(fld) >= 9 and number(fld, 10) is not None:
                 stamp = int(fld)
                 break
     if "|" in subject:
@@ -421,7 +440,8 @@ def parse_xover_header(subject: str, from_: str, date: str, messageid: str, artn
     mid = messageid.strip()
     if mid.startswith("<"):
         mid = mid[1:-1]
-    return SpotHeader(messageid=mid, title=title.strip(), tag=tag.strip(), poster=poster,
+    return SpotHeader(messageid=mid, title=clean_line(title).strip(), tag=clean_line(tag).strip(),
+                      poster=clean_line(poster),
                       hcat=hcat, subcats=subcats, size=size, stamp=stamp, artnum=artnum)
 
 
@@ -503,7 +523,7 @@ def _signed_text(subject: str) -> str:
         try:
             parts = decode_header(subject)
             return b"".join(p if isinstance(p, bytes) else p.encode("latin-1") for p, _ in parts).decode("latin-1")
-        except (ValueError, LookupError, UnicodeError):
+        except (ValueError, LookupError, UnicodeError, HeaderParseError):
             pass
     return subject
 
@@ -518,16 +538,17 @@ def parse_withdrawal(subject: str, from_: str, date: str, messageid: str) -> Wit
     title = _signed_text(subject).split("|", 1)[0].strip(_PHP_WS)
     target = withdraw_target(title)
     fields = parts[2].split(".") if parts else []
-    keyid = int(fields[0][1]) if fields and len(fields[0]) >= 2 and fields[0][1].isdigit() else -1
+    keyid = number(fields[0][1:2], 1) if fields else None
+    keyid = -1 if keyid is None else keyid
     if keyid != 2 and not looks_like_dispose(title):
         return None
     w = Withdrawal(target=target or "", messageid=strip_angle(messageid))
     try:
         w.stamp = int(parsedate_to_datetime(date).timestamp()) if date else 0
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, IndexError, OverflowError):
         w.stamp = 0
-    if not w.stamp and len(fields) > 3 and fields[3].isdigit():
-        w.stamp = int(fields[3])
+    if not 0 < w.stamp < MAX_STAMP:
+        w.stamp = (number(fields[3], 10) or 0) if len(fields) > 3 else 0
     if keyid != 2 or target is None or len(fields) < 6:
         return w
     poster, local, header = parts
@@ -606,7 +627,8 @@ def check_header(subject: str, from_: str, messageid: str) -> tuple[bytes, int]:
     fields = header.split(".")
     if len(fields) < 6:
         return b"", SIG_UNKNOWN
-    keyid = int(fields[0][1]) if len(fields[0]) >= 2 and fields[0][1].isdigit() else -1
+    keyid = number(fields[0][1:2], 1)
+    keyid = -1 if keyid is None else keyid
     mid = f"<{strip_angle(messageid)}>"
     try:
         if len(local.split(".", 1)[0]) > 50:
@@ -745,13 +767,13 @@ def parse_spot_xml(xml: str) -> SpotFull:
     s.tag = txt("Tag")
     s.description = txt("Description").replace("[br]", "\n")
     s.website = txt("Website")
-    s.size = int(txt("Size") or 0) if txt("Size").isdigit() else 0
-    s.created = int(txt("Created")) if txt("Created").isdigit() else 0
+    s.size = number(txt("Size"), MAX_SIZE_DIGITS) or 0
+    s.created = number(txt("Created"), 10) or 0
     cat = p.find("Category")
     if cat is not None:
-        head = (cat.text or "").strip()
-        if head.isdigit():
-            s.hcat = int(head) - 1 if int(head) >= 1 else int(head)
+        head = number((cat.text or "").strip(), 2)
+        if head is not None:
+            s.hcat = head - 1 if head >= 1 else head
         for sub in cat.findall("Sub"):
             m = re.search(r"([a-z])(\d+)$", (sub.text or "").strip())
             if m:

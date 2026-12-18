@@ -29,9 +29,21 @@ import time
 from email.utils import format_datetime
 from datetime import datetime, timezone
 from urllib.parse import quote
-from xml.sax.saxutils import escape, quoteattr
+from xml.sax import saxutils
 
 import httpx
+
+# Tekens die in XML 1.0 niet mogen (stuurtekens en dergelijke): eruit, anders is het hele antwoord ongeldig
+_NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def escape(s: str) -> str:
+    return saxutils.escape(_NOT_XML.sub("", s))
+
+
+def quoteattr(s: str) -> str:
+    return saxutils.quoteattr(_NOT_XML.sub("", s))
+
 
 log = logging.getLogger("spotapp")
 
@@ -195,7 +207,10 @@ def episode_where(season: str, ep: str) -> tuple[list[str], list]:
 
 
 def _date(stamp: int) -> str:
-    return format_datetime(datetime.fromtimestamp(max(int(stamp or 0), 0), timezone.utc))
+    try:
+        return format_datetime(datetime.fromtimestamp(max(int(stamp or 0), 0), timezone.utc))
+    except (OverflowError, ValueError, OSError):
+        return format_datetime(datetime.fromtimestamp(0, timezone.utc))
 
 
 def rss(items: list[dict], base: str, apikey: str, offset: int, total: int, extended: bool = True) -> bytes:

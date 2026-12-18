@@ -2228,7 +2228,7 @@ function renderSecurity() {
   $("#sec-restart").disabled = false;
   $("#sec-current-box").classList.toggle("hidden", !s.password);
   $("#sec-current-hint").textContent = s.trusted ? t("Vergeten? Op deze pc mag je dit leeg laten.")
-    : t("Nodig om het wachtwoord te wijzigen of te verwijderen, of om een wachtwoordvraag uit te zetten.");
+    : t("Nodig om het wachtwoord te wijzigen of te verwijderen, om een wachtwoordvraag of HTTPS uit te zetten, of om langer ingelogd te blijven.");
   $("#sec-remove").classList.toggle("hidden", !s.password);
   $("#sec-logout-all").classList.toggle("hidden", !s.sessions);
   syncSecurity();

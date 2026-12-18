@@ -233,7 +233,9 @@ def spec_where(spec: dict) -> tuple[list[str], list]:
         where.append(f"s.poster COLLATE NOCASE IN ({','.join('?' * len(spec['posters']))})")
         args += spec["posters"]
     if spec.get("spotters"):
-        where.append(f"s.key_id IN (SELECT id FROM spot_keys WHERE spotter IN ({','.join('?' * len(spec['spotters']))}))")
+        # Alleen spots waarvan de handtekening niet fout is
+        where.append(f"s.sig != {spotnet.SIG_INVALID} AND "
+                     f"s.key_id IN (SELECT id FROM spot_keys WHERE spotter IN ({','.join('?' * len(spec['spotters']))}))")
         args += spec["spotters"]
     if spec.get("size_min") is not None:
         where.append("s.size >= ?")

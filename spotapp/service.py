@@ -381,29 +381,53 @@ class SpotService:
         spots = []
         withdrawals: list[Withdrawal] = []
         oldest = 0
+        skipped: list[str] = []
         for h in hdrs:
-            subject, from_ = h.get("subject_raw", h["subject"]), h.get("from_raw", h["from"])
-            w = parse_withdrawal(subject, from_, h["date"], h["messageid"])
-            if w is not None:  # intrekbericht: nooit een spot
-                if w.spotter:
-                    withdrawals.append(w)
+            # Een kop die niet te verwerken is, wordt overgeslagen: de rest van de partij gaat gewoon door
+            try:
+                subject, from_ = h.get("subject_raw", h["subject"]), h.get("from_raw", h["from"])
+                w = parse_withdrawal(subject, from_, h["date"], h["messageid"])
+                if w is not None:  # intrekbericht: nooit een spot
+                    if w.spotter:
+                        withdrawals.append(w)
+                    continue
+                sp = parse_xover_header(h["subject"], h["from"], h["date"], h["messageid"], h["num"])
+                if sp is None:
+                    continue
+                sp.key, sp.sig = check_header(subject, from_, h["messageid"])
+                sp.owner = spotter_id(sp.key) if sp.key else ""
+            except Exception as e:  # noqa: BLE001
+                skipped.append(f"{h.get('messageid', '?')} ({type(e).__name__})")
                 continue
-            sp = parse_xover_header(h["subject"], h["from"], h["date"], h["messageid"], h["num"])
-            if sp is None:
-                continue
-            sp.key, sp.sig = check_header(subject, from_, h["messageid"])
-            sp.owner = spotter_id(sp.key) if sp.key else ""
             spots.append(sp)
             if sp.stamp and (not oldest or sp.stamp < oldest):
                 oldest = sp.stamp
+        if skipped:
+            log.warning("%d berichten in %s overgeslagen (niet te verwerken): %s", len(skipped), SPOT_GROUP,
+                        ", ".join(skipped[:5]))
         # Eerst de intrekkingen bewaren: een spot uit deze zelfde partij is dan meteen verborgen
         self.db.add_withdrawals(withdrawals)
         added = 0
         for i in range(0, len(spots), 2500):  # korte schrijfacties: de interface hoeft nooit lang te wachten
-            added += self.db.add_spots(spots[i:i + 2500], genre_of)
+            added += self._add_spots(spots[i:i + 2500])
         if withdrawals:
             self._withdraw(n, withdrawals)
         return added, oldest
+
+    def _add_spots(self, spots: list) -> int:
+        """Spots bewaren. Lukt dat niet door een waarde in één spot, dan één voor één, zonder die spot. Een bezette
+        database (sqlite3.OperationalError) gaat gewoon naar boven: dan later opnieuw."""
+        try:
+            return self.db.add_spots(spots, genre_of)
+        except (ValueError, OverflowError, TypeError, sqlite3.IntegrityError):
+            pass
+        added = 0
+        for sp in spots:
+            try:
+                added += self.db.add_spots([sp], genre_of)
+            except (ValueError, OverflowError, TypeError, sqlite3.IntegrityError) as e:
+                log.warning("Spot %s overgeslagen (niet op te slaan): %s", sp.messageid, type(e).__name__)
+        return added
 
     # --- intrekkingen (DISPOSE, zie spotnet.parse_withdrawal) ---
     def _withdraw(self, n: NNTP | None, ws: list[Withdrawal]) -> int:

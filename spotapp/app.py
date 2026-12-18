@@ -14,6 +14,7 @@ import socket
 import sqlite3
 import threading
 import time
+import unicodedata
 from urllib.parse import quote, urlsplit
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -70,6 +71,18 @@ SECURITY_HEADERS = {
 # haalt de browser daar zelf op, en die website ziet dan je IP-adres en welke spot je opent. Een plaatje van
 # Usenet haalt de app via je eigen provider.
 IMAGE_MODES = ("all", "usenet", "none")
+
+
+def nzb_headers(title: str) -> dict:
+    """Content-Disposition voor een NZB, met de titel van de spot als bestandsnaam: alleen letters, cijfers en
+    " .-_". Een header mag alleen latin-1 bevatten; een titel in een ander schrift (Cyrillisch, Chinees) gaat
+    daarom mee als filename* (RFC 6266), met een eenvoudige naam ernaast voor programma's die dat niet kennen."""
+    name = "".join(c for c in title if c.isalnum() or c in " .-_")[:150].strip() or "spot"
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii").strip() or "spot"
+    value = f'attachment; filename="{plain}.nzb"'
+    if plain != name:
+        value += "; filename*=UTF-8''" + quote(name + ".nzb", safe="")
+    return {"Content-Disposition": value}
 
 
 def image_mode(settings: dict) -> str:
@@ -1409,9 +1422,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             data = svc.get_nzb(messageid)
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, tr_msg(e))
-        safe = "".join(c for c in s["title"] if c.isalnum() or c in " .-_")[:150]
-        return Response(data, media_type="application/x-nzb",
-                        headers={"Content-Disposition": f'attachment; filename="{safe}.nzb"'})
+        return Response(data, media_type="application/x-nzb", headers=nzb_headers(s["title"]))
 
     # --- Newznab-API voor Sonarr, Radarr, Prowlarr enz. (sinds 9.6, zie newznab.py) ---
     lookup = newznab.Lookup(f"Spotvervanger/{upd.version}")  # alleen de app en zijn versie, niets over jou
@@ -1443,7 +1454,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         key = str(s["newznab_key"])
         if t in ("get", "details"):
             spot = db.get_spot(id) if id else None
-            if not spot or spot.get("hidden") or (spot.get("category") == "erotiek" and hide_all):
+            if (not spot or spot.get("hidden") or (spot.get("category") == "erotiek" and hide_all)
+                    or spot.get("sig") == spotnet.SIG_INVALID):
                 return nz_xml(newznab.xml_error(300))
             if t == "details":
                 return nz_xml(newznab.rss([spot], base, key, 0, 1))
@@ -1452,16 +1464,15 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             except Exception as e:  # noqa: BLE001
                 log.warning("Newznab: NZB ophalen voor %s mislukt: %s", spot["messageid"], e)
                 return nz_xml(newznab.xml_error(300, "NZB not available: " + tr_msg(e)[:200]))
-            safe = "".join(c for c in spot["title"] if c.isalnum() or c in " .-_")[:150] or "spot"
-            return Response(data, media_type="application/x-nzb",
-                            headers={"Content-Disposition": f'attachment; filename="{safe}.nzb"'})
+            return Response(data, media_type="application/x-nzb", headers=nzb_headers(spot["title"]))
         if t not in ("search", "tvsearch", "tv-search", "movie", "music", "audio", "book"):
             return nz_xml(newznab.xml_error(202))
         t = {"tv-search": "tvsearch", "audio": "music"}.get(t, t)
         offset = max(0, min(offset, newznab.MAX_OFFSET))
         limit = max(1, min(limit, newznab.LIMIT))
         words = newznab.clean_query(q)
-        where: list[str] = []
+        # Een spot waarvan de handtekening niet klopt, gaat niet naar Sonarr of Radarr: die downloaden zelf
+        where: list[str] = [f"s.sig != {spotnet.SIG_INVALID}"]
         args: list = []
         if not words and s.get("newznab_ids") and (imdbid or tvdbid or tvmazeid or rid):
             found = (lookup.show(tvdbid=tvdbid, tvmazeid=tvmazeid, imdbid=imdbid, rid=rid) if t == "tvsearch"
