@@ -58,6 +58,41 @@ def test_score_prefers_2160_nlsub():
 
 
 # ---------- spotnet ----------
+@pytest.mark.parametrize("title,want", [
+    ("Whalefall (2026) - 2160p H265 - HDR10 - Dolby Vision - NLsub",
+     {"resolution": 2160, "codec": "x265", "hdr": "dv", "nlsub": True}),
+    ("Show.S01E02.1080i.BDRip.AVC.DTS-HD.DUTCH.PROPER",
+     {"resolution": 1080, "source": "bluray", "codec": "x264", "audio": "dts-hd", "dutch": True, "tags": ["proper"]}),
+    ("Film 2019 4K WEB DL AV1 HDR10+ DD+ NL ondertiteling", {"resolution": 2160, "source": "web-dl", "codec": "av1",
+                                                             "hdr": "hdr10+", "audio": "ddp", "nlsub": True}),
+    ("Film.2020.WEB.HEVC.HDR.Atmos.3D", {"source": "webrip", "codec": "x265", "hdr": "hdr", "audio": "atmos", "is_3d": True}),
+    ("Oude.Film.1999.DVDRip.XviD.COMPLETE", {"resolution": 480, "source": "dvd", "tags": ["complete-disc"]}),
+    ("Serie Complete Collection 720p HDTV TrueHD Vlaams", {"resolution": 720, "source": "hdtv", "audio": "truehd",
+                                                         "dutch": True}),
+])
+def test_quality_is_recognised_and_stored_compactly(title, want):
+    """Sinds 9.6.1 staan de patronen voor de kwaliteit vooraf klaar en bewaart DB._row de velden rechtstreeks
+    (vars) in plaats van via een diepe kopie (to_dict): sneller bij het ophalen, zelfde uitkomst. Wat in de database
+    komt, is precies wat de oude weg opleverde."""
+    from spotapp.db import _compact_rel
+    r = parse_release(title)
+    compact = _compact_rel(r.to_dict())
+    assert compact == want
+    row = DB._row(spotnet.SpotHeader(messageid="m@x", title=title, hcat=0, subcats={"a": [9]}, poster="P", artnum=1,
+                                     stamp=1700000000, size=1), spotnet.genre_of)
+    assert row[-1] == json.dumps(compact, separators=(",", ":"))
+    assert r.tags == want.get("tags", [])            # vars geeft de lijst zelf door: die blijft ongemoeid
+
+
+def test_release_patterns_are_compiled_once():
+    """parse_release loopt bij het ophalen over elke titel. Een los re.search met een tekst zoekt het patroon elke
+    keer opnieuw op: alle patronen staan daarom bovenaan het bestand."""
+    import re as _re
+    from spotapp import releases
+    src = open(releases.__file__, encoding="utf-8").read()
+    assert not _re.search(r"\bre\.(search|sub|match|fullmatch|findall|split|finditer)\(", src)
+
+
 def test_parse_xover_header():
     h = parse_xover_header("The.Last.of.Us.S02E03.2160p | tvtag", "Bart <abc-sdef@17a09b04c01d07z01.4500000000.99.1700000000.0.SIG>",
                            "Tue, 01 Dec 2026 10:00:00 +0000", "<x1@spot.net>", 12)
@@ -191,6 +226,27 @@ def test_full_flow(env):
     assert client.get("/api/test/nntp").json()["ok"]
     # Instellingen: geheimen gemaskeerd
     assert client.get("/api/settings").json()["sab_apikey"] == "••••••••"
+
+
+def test_sending_a_season_skips_the_suggestion(env, monkeypatch):
+    """Na één aflevering stelt de app de rest van het seizoen voor. Bij een heel seizoen (of alle seizoenen) hoeft dat
+    niet: het antwoord heeft dan geen voorstel, en het wordt sinds 9.6.1 ook niet meer eerst uitgerekend (bij een
+    serie met één seizoen liep dat voor elke aflevering de hele downloadlijst af)."""
+    from spotapp import app as appmod
+    client, svc, sab_calls = env
+    assert svc.sync() == 7, svc.status.message
+    calls = []
+    real = appmod.season_suggestion
+    monkeypatch.setattr(appmod, "season_suggestion", lambda *a, **kw: calls.append(1) or real(*a, **kw))
+    r = client.post("/api/send/season", json={"namekey": "show", "season": 1}).json()
+    assert r["sent"] == 3 and r["suggestion"] is None and calls == []
+    r = client.post("/api/send/season", json={"namekey": "show"}).json()
+    assert r["sent"] == 1 and r["suggestion"] is None and calls == [] and len(sab_calls) == 4
+    r = client.post("/api/send/season", json={"namekey": "show"}).json()
+    assert r["sent"] == 0 and calls == []                       # alles is al verstuurd
+    # een losse versie versturen: daar blijft het voorstel (hier is niets meer over, maar er wordt wel naar gekeken)
+    r = client.post("/api/send", json={"messageids": ["e2b@spot.net"]}).json()
+    assert r["sent"] == 1 and calls == [1]
 
 
 def test_incremental_sync(env):

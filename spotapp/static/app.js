@@ -134,16 +134,29 @@ function fmtSize(b) {
   const gb = b / 1024 ** 3;
   return gb >= 1 ? gb.toFixed(1) + " GB" : Math.round(b / 1024 ** 2) + " MB";
 }
+// Datum in de lijst: "vandaag 14:05", "gisteren 09:30", "3 dagen", "12 mrt" of "12 mrt 2025". Dit loopt over elke
+// rij, dus de opmakers worden per taal één keer gemaakt en hergebruikt (toLocaleTimeString maakte er per rij een
+// nieuwe, en dat was het duurste van het tekenen van de lijst), en de tijd wordt alleen opgemaakt als hij getoond wordt.
+const ageFmt = {};
+function ageFmts() {
+  return ageFmt[L.locale] || (ageFmt[L.locale] = {
+    time: new Intl.DateTimeFormat(L.locale, { hour: "2-digit", minute: "2-digit" }),
+    date: new Intl.DateTimeFormat(L.locale, { day: "numeric", month: "short" }),
+    full: new Intl.DateTimeFormat(L.locale, { day: "numeric", month: "short", year: "numeric" }) });
+}
+// Hele dagen tussen twee data, geteld van middernacht tot middernacht. Afronden: in de week waarin de zomertijd
+// ingaat duurt één van die dagen 23 uur, en naar beneden afronden telde dan een dag te weinig (een spot van gisteren
+// stond er als "vandaag").
+const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+const daysBetween = (d, now) => Math.round((dayStart(now) - dayStart(d)) / 864e5);
 function fmtAge(ts) {
   if (!ts) return "";
-  const d = new Date(ts * 1000), now = new Date();
-  const hm = d.toLocaleTimeString(L.locale, { hour: "2-digit", minute: "2-digit" });
-  const days = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 864e5);
-  if (days === 0) return t("vandaag {time}", { time: hm });
-  if (days === 1) return t("gisteren {time}", { time: hm });
+  const d = new Date(ts * 1000), now = new Date(), f = ageFmts();
+  const days = daysBetween(d, now);
+  if (days === 0) return t("vandaag {time}", { time: f.time.format(d) });
+  if (days === 1) return t("gisteren {time}", { time: f.time.format(d) });
   if (days < 7) return t("{n} dagen", { n: days });
-  return d.toLocaleDateString(L.locale, d.getFullYear() === now.getFullYear()
-    ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
+  return (d.getFullYear() === now.getFullYear() ? f.date : f.full).format(d);
 }
 function fmtFull(ts) {
   return ts ? new Date(ts * 1000).toLocaleString(L.locale, { dateStyle: "medium", timeStyle: "short" }) : "";
@@ -1751,30 +1764,90 @@ function setMenu(open) {
   $("#btn-menu").setAttribute("aria-expanded", String(!!open && narrow.matches));
 }
 // iPhone en iPad als app op het beginscherm: iOS rekent daar soms met een hoger scherm dan je ziet (gezien bij iOS 26,
-// in Safari zelf niet). Wat onderaan vastzit valt dan buiten beeld. Meet hoeveel dat scheelt: het vlak #vprobe vult het
-// scherm waar de opmaak mee rekent, visualViewport is wat je ziet. style.css houdt die ruimte vrij (--vgap). Alleen op
+// in Safari zelf niet). Wat je ziet is dan een uitsnede van dat hogere scherm, en alles wat aan het scherm vastzit
+// (position: fixed) zit vast aan het hogere scherm:
+// - staat de uitsnede bovenaan, dan valt de onderrand buiten beeld (9.6b2): style.css houdt die ruimte vrij (--vgap);
+// - schuift iOS de uitsnede omlaag (na het schermtoetsenbord), dan valt de bovenrand weg: de titel en het kruisje van
+//   een venster, en de balk bij aangevinkte spots. Een venster scrolt zelf, dus dat stuk kreeg je niet terug (alleen
+//   met een tik op de klok bovenaan). --vtop is hoe ver het beeld is opgeschoven: vensters en balk beginnen daar;
+// - is het schermtoetsenbord open, dan houden de vensters op waar het toetsenbord begint (--kb) en schuift keepField
+//   het veld waarin je typt in beeld. iOS doet dat zelf, maar in de webapp te weinig: het veld bleef achter de balk
+//   boven het toetsenbord.
+// Gemeten met het vlak #vprobe (vult het scherm waar de opmaak mee rekent) en visualViewport (wat je ziet). Alleen op
 // iOS (te herkennen aan -webkit-touch-callout, net als in style.css); op een pc en op Android verandert er niets.
-// Meer dan 160 is het schermtoetsenbord: dat telt niet mee.
+// Scheelt de hoogte meer dan 160, dan is dat het schermtoetsenbord.
 const IOS = !!window.CSS && CSS.supports("-webkit-touch-callout", "none");
-let vgap = 0;
-function fitBottom() {
+const HOMEAPP = navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+const view = { gap: 0, top: 0, kb: 0 };
+function setView(key, px) {
+  if (view[key] === px) return false;
+  view[key] = px;
+  document.documentElement.style.setProperty({ gap: "--vgap", top: "--vtop", kb: "--kb" }[key], px + "px");
+  return true;
+}
+function fitView() {
   const vv = window.visualViewport;
   if (!IOS || !vv || Math.abs(vv.scale - 1) > 0.01) return;
-  const gap = Math.round($("#vprobe").getBoundingClientRect().bottom - vv.offsetTop - vv.height);
-  if (gap > 160) return;
-  const now = gap >= 4 ? gap : 0;
-  if (now === vgap) return;
-  vgap = now;
-  document.documentElement.style.setProperty("--vgap", now + "px");
+  const full = $("#vprobe").getBoundingClientRect().bottom;                // het scherm waar de opmaak mee rekent
+  const below = Math.max(0, Math.round(full - vv.offsetTop - vv.height));   // wat daarvan onder je beeld valt
+  const typing = full - vv.height > 160;                                    // het schermtoetsenbord is open
+  let moved = setView("top", Math.max(0, Math.round(vv.offsetTop)));
+  if (setView("kb", typing ? below : 0)) moved = true;
+  if (!typing) setView("gap", below >= 4 ? below : 0);
+  if (typing && moved) keepField();
+  showView(full, vv);
 }
-if (window.visualViewport) {
-  window.visualViewport.addEventListener("resize", fitBottom);
-  window.visualViewport.addEventListener("scroll", fitBottom);
+// Het veld waarin je typt boven het schermtoetsenbord houden, in een venster dat zelf scrolt. Met het label erbij, en
+// bij het reactievak ook de knop Plaatsen, als dat past. KB_BAR: de zwevende balk boven het toetsenbord (pijltjes en
+// vinkje, iOS 26), die over de onderkant van het beeld heen ligt.
+const KB_BAR = 56;
+function keepField() {
+  const vv = window.visualViewport, el = document.activeElement;
+  if (!IOS || !vv || !view.kb || !el || !el.matches("input, textarea, select")) return;
+  const box = el.closest(".drawer, .modal, .side");
+  if (!box) return;
+  const top = vv.offsetTop + 8, bottom = vv.offsetTop + vv.height - KB_BAR;
+  let r = (el.closest(".cmt-post, label") || el).getBoundingClientRect();
+  if (r.height > bottom - top) r = el.getBoundingClientRect();
+  let d = r.bottom > bottom ? r.bottom - bottom : 0;
+  if (r.top - d < top) d = r.top - top;                                     // de bovenkant gaat voor
+  if (Math.abs(d) >= 1) box.scrollTop += Math.round(d);
 }
-window.addEventListener("resize", fitBottom);
-window.addEventListener("pageshow", fitBottom);
-document.addEventListener("focusout", () => setTimeout(fitBottom, 400));  // na het schermtoetsenbord
-fitBottom();
+// De gemeten maten, onder Instellingen > Updates. Alleen bij een app op het beginscherm van een iPhone of iPad: valt
+// daar toch nog iets buiten beeld, dan zegt een schermafbeelding van deze regel wat iOS op dat moment opgeeft.
+function showView(full, vv) {
+  const el = $("#view-info");
+  if (!el || !HOMEAPP || $("#settings").classList.contains("hidden")) return;
+  el.textContent = t("Schermmaten (voor een melding over de weergave): hoogte {full}, zichtbaar {seen}, boven {top}, onder {gap}, toetsenbord {kb}",
+    { full: Math.round(full), seen: Math.round(vv.height), top: view.top, gap: view.gap, kb: view.kb });
+  el.classList.remove("hidden");
+}
+// Niet vaker dan één keer per beeld: tijdens scrollen komen deze gebeurtenissen snel achter elkaar.
+let fitQueued = false;
+function fitSoon() {
+  if (fitQueued) return;
+  fitQueued = true;
+  requestAnimationFrame(() => { fitQueued = false; fitView(); });
+}
+if (IOS) {
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", fitSoon);
+    window.visualViewport.addEventListener("scroll", fitSoon);
+  }
+  window.addEventListener("resize", fitSoon);
+  window.addEventListener("pageshow", fitSoon);
+  // iOS meldt het verschuiven niet altijd zelf: ook kijken bij scrollen en na elke tik (dus ook als er een venster opengaat)
+  window.addEventListener("scroll", fitSoon, { passive: true });
+  document.addEventListener("touchend", fitSoon, { passive: true });
+  // Een veld aangetikt. Stond het toetsenbord al open, dan verandert het beeld niet en komt er geen melding: zelf
+  // kijken. Gaat het nu pas open, dan nog eens als het er staat (iOS schuift zelf ook, en meldt dat niet altijd).
+  document.addEventListener("focusin", () => {
+    setTimeout(keepField, 60);
+    for (const ms of [400, 800]) setTimeout(() => { fitView(); keepField(); }, ms);
+  });
+  document.addEventListener("focusout", () => setTimeout(fitView, 400));  // na het schermtoetsenbord
+  fitView();
+}
 
 function menuDot() {
   const on = state.days || state.minRes || state.nlsub || state.hideDl || !state.group || state.onlyNew || state.filter;
@@ -1999,6 +2072,7 @@ async function openSettings() {
   loadXferState();
   loadNewznab();
   $("#settings").classList.remove("hidden");
+  fitView();  // de regel met schermmaten (alleen als app op het beginscherm van een iPhone of iPad)
 }
 
 // ---------- Newznab-API (sinds 9.6): wat je in Sonarr, Radarr of Prowlarr invult ----------

@@ -655,7 +655,8 @@ class DB:
             json.dumps(s.subcats, separators=(",", ":")), genre_fn(s.hcat, s.subcats), s.size, stamp,
             r.name, r.key, r.year, kind, r.season, r.season_end, r.episode, r.episode_end,
             int(r.is_pack), r.resolution, int(r.nlsub or r.dutch),
-            json.dumps(_compact_rel(r.to_dict()), separators=(",", ":")),
+            # vars(r): de velden zelf. to_dict() maakt eerst een diepe kopie, en dit loopt over elke opgehaalde spot.
+            json.dumps(_compact_rel(vars(r)), separators=(",", ":")),
         )
 
     def _insert(self, c: sqlite3.Connection, spots: list[SpotHeader], genre_fn) -> int:

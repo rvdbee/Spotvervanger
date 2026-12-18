@@ -37,6 +37,34 @@ _STOPWORDS = (
 )
 RE_STOP = re.compile(r"(?<![a-z0-9])(?:" + _STOPWORDS + r")(?![a-z0-9])", re.I)
 
+# Naam opschonen en kwaliteit herkennen. Vooraf gecompileerd (sinds 9.6.1): parse_release loopt bij het ophalen over
+# elke titel, en re.search met een losse tekst zoekt het patroon elke keer opnieuw op. De kwaliteitspatronen krijgen
+# de titel in kleine letters.
+_RE_NOT_ALNUM = re.compile(r"[^a-z0-9]+")
+_RE_ARTICLE = re.compile(r"^(the|de|het|a) ")
+_RE_SPACES = re.compile(r"\s+")
+_RE_DOTS = re.compile(r"[._]+")
+_RE_OPEN_END = re.compile(r"[\[\(\{]\s*$")
+_RE_DASH_END = re.compile(r"\s+-\s*$")
+_RE_2160 = re.compile(r"2160p|(?<![a-z])4k(?![a-z])|(?<![a-z])uhd(?![a-z])")
+_RE_1080 = re.compile(r"1080[pi]")
+_RE_SD = re.compile(r"576p|480p|(?<![a-z])sd(?![a-z])|dvdrip|xvid|divx")
+_RE_BLURAY = re.compile(r"blu-?ray|bdrip|brrip|bdmv|(?<![a-z])bd(?![a-z])")
+_RE_WEBDL = re.compile(r"web[ ._-]?dl")
+_RE_WEBRIP = re.compile(r"web[ ._-]?rip|(?<![a-z])web(?![a-z])")
+_RE_X265 = re.compile(r"x265|h[ .]?265|hevc")
+_RE_X264 = re.compile(r"x264|h[ .]?264|(?<![a-z])avc(?![a-z])")
+_RE_AV1 = re.compile(r"(?<![a-z])av1(?![a-z])")
+_RE_DV = re.compile(r"dolby[ ._]?vision|(?<![a-z])dovi(?![a-z])|(?<![a-z])dv(?![a-z])")
+_RE_HDR10P = re.compile(r"hdr10\+|hdr10plus")
+_RE_DTSHD = re.compile(r"dts[ ._-]?(hd|x)")
+_RE_DDP = re.compile(r"ddp|dd\+|e-?ac-?3")
+_RE_NLSUB = re.compile(r"nl[ ._-]?subs?|nlsubs?|ondertiteld|nl[ ._-]?ondertiteling")
+_RE_DUTCH = re.compile(r"(?<![a-z])dutch(?![a-z])|(?<![a-z])nl[ ._-]?gesproken|vlaams")
+_RE_3D = re.compile(r"(?<![a-z0-9])3d(?![a-z])")
+_RE_PROPER = re.compile(r"(?<![a-z])(proper|repack)(?![a-z])")
+_RE_COMPLETE = re.compile(r"(?<![a-z])complete(?![a-z])")
+
 
 @dataclass
 class Release:
@@ -67,16 +95,16 @@ def normalize_key(name: str) -> str:
     s = unicodedata.normalize("NFKD", name)
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     s = s.replace("&", " and ")
-    s = re.sub(r"[^a-z0-9]+", " ", s)
-    s = re.sub(r"^(the|de|het|a) ", "", s.strip())
-    return re.sub(r"\s+", " ", s).strip()
+    s = _RE_NOT_ALNUM.sub(" ", s)
+    s = _RE_ARTICLE.sub("", s.strip())
+    return _RE_SPACES.sub(" ", s).strip()
 
 
 def _clean_name(raw: str) -> str:
-    s = re.sub(r"[._]+", " ", raw)
-    s = re.sub(r"[\[\(\{]\s*$", "", s)
-    s = re.sub(r"\s+-\s*$", "", s)
-    s = re.sub(r"\s+", " ", s).strip(" -([{")
+    s = _RE_DOTS.sub(" ", raw)
+    s = _RE_OPEN_END.sub("", s)
+    s = _RE_DASH_END.sub("", s)
+    s = _RE_SPACES.sub(" ", s).strip(" -([{")
     return s
 
 
@@ -114,9 +142,11 @@ def parse_release(title: str) -> Release:
                     r.kind, r.is_pack = "serie", True
                     r.season = int(m.group(1))
                     cut = m.start()
-                elif RE_COMPLETE_SERIES.search(t):
-                    r.kind, r.is_pack = "serie", True
-                    cut = RE_COMPLETE_SERIES.search(t).start()
+                else:
+                    m = RE_COMPLETE_SERIES.search(t)
+                    if m:
+                        r.kind, r.is_pack = "serie", True
+                        cut = m.start()
 
     head = t[:cut]
     # Jaar: eerste jaartal in de naam (niet aan het begin, "2012" kan een titel zijn)
@@ -138,38 +168,38 @@ def parse_release(title: str) -> Release:
     r.key = normalize_key(r.name)
 
     # --- Kwaliteit ---
-    if re.search(r"2160p|(?<![a-z])4k(?![a-z])|(?<![a-z])uhd(?![a-z])", low):
+    if _RE_2160.search(low):
         r.resolution = 2160
-    elif re.search(r"1080[pi]", low):
+    elif _RE_1080.search(low):
         r.resolution = 1080
     elif "720p" in low:
         r.resolution = 720
-    elif re.search(r"576p|480p|(?<![a-z])sd(?![a-z])|dvdrip|xvid|divx", low):
+    elif _RE_SD.search(low):
         r.resolution = 480
 
     if "remux" in low:
         r.source = "remux"
-    elif re.search(r"blu-?ray|bdrip|brrip|bdmv|(?<![a-z])bd(?![a-z])", low):
+    elif _RE_BLURAY.search(low):
         r.source = "bluray"
-    elif re.search(r"web[ ._-]?dl", low):
+    elif _RE_WEBDL.search(low):
         r.source = "web-dl"
-    elif re.search(r"web[ ._-]?rip", low) or re.search(r"(?<![a-z])web(?![a-z])", low):
+    elif _RE_WEBRIP.search(low):
         r.source = "webrip"
     elif "hdtv" in low:
         r.source = "hdtv"
     elif "dvd" in low:
         r.source = "dvd"
 
-    if re.search(r"x265|h[ .]?265|hevc", low):
+    if _RE_X265.search(low):
         r.codec = "x265"
-    elif re.search(r"x264|h[ .]?264|(?<![a-z])avc(?![a-z])", low):
+    elif _RE_X264.search(low):
         r.codec = "x264"
-    elif re.search(r"(?<![a-z])av1(?![a-z])", low):
+    elif _RE_AV1.search(low):
         r.codec = "av1"
 
-    if re.search(r"dolby[ ._]?vision|(?<![a-z])dovi(?![a-z])|(?<![a-z])dv(?![a-z])", low):
+    if _RE_DV.search(low):
         r.hdr = "dv"
-    elif re.search(r"hdr10\+|hdr10plus", low):
+    elif _RE_HDR10P.search(low):
         r.hdr = "hdr10+"
     elif "hdr" in low:
         r.hdr = "hdr"
@@ -178,19 +208,19 @@ def parse_release(title: str) -> Release:
         r.audio = "atmos"
     elif "truehd" in low:
         r.audio = "truehd"
-    elif re.search(r"dts[ ._-]?(hd|x)", low):
+    elif _RE_DTSHD.search(low):
         r.audio = "dts-hd"
-    elif re.search(r"ddp|dd\+|e-?ac-?3", low):
+    elif _RE_DDP.search(low):
         r.audio = "ddp"
     elif "dts" in low:
         r.audio = "dts"
 
-    r.nlsub = bool(re.search(r"nl[ ._-]?subs?|nlsubs?|ondertiteld|nl[ ._-]?ondertiteling", low))
-    r.dutch = bool(re.search(r"(?<![a-z])dutch(?![a-z])|(?<![a-z])nl[ ._-]?gesproken|vlaams", low))
-    r.is_3d = bool(re.search(r"(?<![a-z0-9])3d(?![a-z])", low))
-    if re.search(r"(?<![a-z])(proper|repack)(?![a-z])", low):
+    r.nlsub = bool(_RE_NLSUB.search(low))
+    r.dutch = bool(_RE_DUTCH.search(low))
+    r.is_3d = bool(_RE_3D.search(low))
+    if _RE_PROPER.search(low):
         r.tags.append("proper")
-    if re.search(r"(?<![a-z])complete(?![a-z])", low) and r.kind == "film":
+    if _RE_COMPLETE.search(low) and r.kind == "film":
         r.tags.append("complete-disc")
     return r
 

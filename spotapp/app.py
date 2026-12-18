@@ -1150,7 +1150,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 return sug
         return None
 
-    def _send(mids: list[str]) -> dict:
+    def _send(mids: list[str], suggest: bool = True) -> dict:
+        """suggest=False: geen voorstel voor de rest van het seizoen uitrekenen (een heel seizoen versturen wist het
+        toch; bij een serie met één seizoen liep _suggest daarvoor alle afleveringen af)."""
         try:
             res = svc.send(mids)
         except (dl.DownloadError, NNTPError) as e:
@@ -1159,7 +1161,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             if r.get("error"):
                 r["error"] = tr_msg(r["error"])
         sent = [r["messageid"] for r in res["results"] if r["ok"]]
-        res["suggestion"] = _suggest(sent) if sent else None
+        res["suggestion"] = _suggest(sent) if suggest and sent else None
         return res
 
     @app.post("/api/send")
@@ -1188,9 +1190,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         plan = [m for m in plan if m not in downloaded]
         if not plan:
             return {"sent": 0, "failed": 0, "results": [], "message": tr("Alles is al eerder verstuurd")}
-        res = _send(plan)
-        res["suggestion"] = None
-        return res
+        return _send(plan, suggest=False)
 
     @app.post("/api/sync")
     def sync():
