@@ -221,7 +221,7 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op
 
 **Platforms**
 - [ ] Native Linux AMD64 (x64) en Linux ARM64, waaronder Raspberry Pi met een 64-bits besturingssysteem, naast Windows x64, met één gezamenlijke broncode.
-- [ ] macOS op Macs met Apple Silicon (ARM64) en Intel (x64), als kant-en-klaar pakket op dezelfde manier als onder Linux. Het pakket krijgt geen Apple-ondertekening, want daarvoor is een betaald Apple-ontwikkelaarsaccount nodig. De eerste keer sta je Spotvervanger zelf toe via *Systeeminstellingen > Privacy en beveiliging*, of je installeert met één opdracht in Terminal. Daarna werkt bijwerken vanuit de app zonder extra vragen van macOS. Gericht op recente macOS-versies die nog beveiligingsupdates van Apple krijgen; de precieze minimumversie volgt bij het bouwen. De Intel-versie verschijnt zolang GitHub Intel-Macs heeft om op te testen, naar verwachting tot de herfst van 2027 (macOS 26 is de laatste macOS voor Intel-Macs). Daarna komen er geen nieuwe Intel-versies meer: de laatste Intel-versie blijft gewoon werken, maar krijgt geen updates meer.
+- [ ] macOS op Macs met Apple Silicon (ARM64) en Intel (x64), als kant-en-klaar pakket op dezelfde manier als onder Linux. Het pakket krijgt geen Apple-ondertekening, want daarvoor is een betaald Apple-ontwikkelaarsaccount nodig. De eerste keer sta je Spotvervanger zelf toe via *Systeeminstellingen > Privacy en beveiliging*, of je installeert met één opdracht in Terminal. Daarna werkt bijwerken vanuit de app zonder extra vragen van macOS. Gericht op recente macOS-versies die nog beveiligingsupdates van Apple krijgen; de precieze minimumversie volgt bij het bouwen. De Intel-versie verschijnt zolang GitHub Intel-Macs heeft om op te testen (macOS 26 is de laatste macOS voor Intel-Macs; GitHub noemt nog geen einddatum). Daarna komen er geen nieuwe Intel-versies meer: de laatste Intel-versie blijft gewoon werken, maar krijgt geen updates meer.
 - [ ] Een kant-en-klaar pakket per platform, met Python erin (onder Linux en macOS bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
 - [ ] Startscripts `start.sh` en `start-demo.sh` (Linux en macOS).
 - [ ] Te gebruiken op een Linux-desktop, op een Mac en op een server zonder scherm (headless).
@@ -284,7 +284,7 @@ Releasevolgorde:
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
 5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Eerst de bèta's 9.6b2 en 9.6b4 (9.6b1 en 9.6b3 waren interne testversies), daarna 9.6 stabiel.
 6. 9.7: kleine verbeteringen, zoals een logo voor de container op je NAS-dashboard.
-7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel tot de herfst van 2027).
+7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen).
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -307,7 +307,7 @@ Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebru
 - Security en privacy by design, zonder onnodige complexiteit: veilige standaardinstellingen, maar de gebruiker houdt de controle.
 - Geen verplichte MFA en geen uitgebreid gebruikers- en rechtenbeheer: Spotvervanger is en blijft een eenvoudige downloadapplicatie.
 - Python 3.14 blijft voorlopig de basis en krijgt beveiligingsupdates. Een overstap naar Python 3.15 wordt niet gecombineerd met de introductie van een nieuw platform.
-- macOS vanaf 10.0 als pakket zonder Apple-ondertekening, voor recente macOS-versies op Apple Silicon en (tot de herfst van 2027) Intel. Een betaald Apple-ontwikkelaarsaccount en de Mac App Store zijn niet gepland. Verdere platformen hangen af van de belangstelling van gebruikers.
+- macOS vanaf 10.0 als pakket zonder Apple-ondertekening, voor recente macOS-versies op Apple Silicon en, zolang GitHub daarop kan testen, Intel. Een betaald Apple-ontwikkelaarsaccount en de Mac App Store zijn niet gepland. Verdere platformen hangen af van de belangstelling van gebruikers.
 - Geen harde releasedatums.
 - Gratis en open source, met één broncode voor alle platformen en zonder onnodige afhankelijkheden.
 
@@ -535,7 +535,7 @@ Planned; the work follows when version 10.0 is developed. Builds on the platform
 
 **Platforms**
 - [ ] Native Linux AMD64 (x64) and Linux ARM64, including Raspberry Pi with a 64-bit operating system, alongside Windows x64, from one shared codebase.
-- [ ] macOS on Macs with Apple Silicon (ARM64) and Intel (x64), as a ready-made package in the same way as on Linux. The package is not signed by Apple, because that needs a paid Apple developer account. The first time, you allow Spotvervanger yourself in *System Settings > Privacy & Security*, or you install it with one command in Terminal. After that, updating from within the app works without further prompts from macOS. Aimed at recent macOS versions that still get security updates from Apple; the exact minimum version follows during development. The Intel version comes out as long as GitHub has Intel Macs to test on, expected until autumn 2027 (macOS 26 is the last macOS for Intel Macs). After that there are no new Intel versions: the last Intel version keeps working, but gets no more updates.
+- [ ] macOS on Macs with Apple Silicon (ARM64) and Intel (x64), as a ready-made package in the same way as on Linux. The package is not signed by Apple, because that needs a paid Apple developer account. The first time, you allow Spotvervanger yourself in *System Settings > Privacy & Security*, or you install it with one command in Terminal. After that, updating from within the app works without further prompts from macOS. Aimed at recent macOS versions that still get security updates from Apple; the exact minimum version follows during development. The Intel version comes out as long as GitHub has Intel Macs to test on (macOS 26 is the last macOS for Intel Macs; GitHub has not announced an end date yet). After that there are no new Intel versions: the last Intel version keeps working, but gets no more updates.
 - [ ] A ready-made package per platform with Python included (on Linux and macOS for example via Python Build Standalone). No separate Python installation or root rights needed.
 - [ ] Start scripts `start.sh` and `start-demo.sh` (Linux and macOS).
 - [ ] Usable on a Linux desktop, on a Mac and on a server without a screen (headless).
@@ -598,7 +598,7 @@ Release order:
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
 5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Betas 9.6b2 and 9.6b4 first (9.6b1 and 9.6b3 were internal test versions), then 9.6 stable.
 6. 9.7: small improvements, such as a logo for the container on your NAS dashboard.
-7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel until autumn 2027).
+7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it).
 
 Further development stays dependent on user feedback and interest.
 
@@ -621,7 +621,7 @@ Further development stays dependent on user feedback and interest.
 - Security and privacy by design, without unnecessary complexity: secure defaults, but the user stays in control.
 - No mandatory MFA and no extensive user and permission management: Spotvervanger is and stays a simple download application.
 - Python 3.14 stays the base for now and receives security updates. A move to Python 3.15 is not combined with introducing a new platform.
-- macOS from 10.0 as a package without Apple signing, for recent macOS versions on Apple Silicon and (until autumn 2027) Intel. A paid Apple developer account and the Mac App Store are not planned. Further platforms depend on user interest.
+- macOS from 10.0 as a package without Apple signing, for recent macOS versions on Apple Silicon and, as long as GitHub can test on it, Intel. A paid Apple developer account and the Mac App Store are not planned. Further platforms depend on user interest.
 - No fixed release dates.
 - Free and open source, with one codebase for all platforms and no unnecessary dependencies.
 
