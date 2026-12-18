@@ -1478,15 +1478,17 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 return nz_xml(newznab.xml_error(300))
             if t == "details":
                 return nz_xml(newznab.rss([spot], base, key, 0, 1))
-            # Sinds 9.6.1b3 ook het bericht zelf, zoals bij het openen van de spot. Lukt dat niet (server even weg),
-            # dan zoals voorheen: een bewaarde NZB gaat dan nog door.
+            # Sinds 9.6.1b3 ook het bericht zelf, zoals bij het openen van de spot. Sinds 9.6.1b4: is dat niet na te
+            # kijken (bijvoorbeeld omdat de server even niet bereikbaar is), dan ook niets leveren, ook geen bewaarde
+            # NZB. Downloaden lukt dan meestal toch niet; Sonarr en Radarr proberen het later opnieuw.
             fingerprint = db.spot_identity(spot).get("fingerprint")
             if fingerprint:
                 try:
                     signed = message_signed(svc.spot_full(spot["messageid"]), fingerprint)
-                except Exception:  # noqa: BLE001
-                    signed = spotnet.SIG_TODO
-                if signed == spotnet.SIG_INVALID:
+                except Exception as e:  # noqa: BLE001
+                    log.warning("Newznab: %s nu niet na te kijken: %s", spot["messageid"], e)
+                    return nz_xml(newznab.xml_error(300, "NZB not available: " + tr_msg(e)[:200]))
+                if signed in (spotnet.SIG_INVALID, spotnet.SIG_TODO):
                     log.info("Newznab: %s niet geleverd: de handtekening klopt niet", spot["messageid"])
                     return nz_xml(newznab.xml_error(300))
             try:

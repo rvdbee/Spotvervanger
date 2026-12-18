@@ -158,6 +158,7 @@ def test_wrong_signature_not_offered_through_newznab(signed_app, monkeypatch):
     assert c.post("/api/settings", json={"newznab_enabled": True}).status_code == 200
     key = c.get("/api/newznab").json()["key"]
     monkeypatch.setattr(app.state.svc, "get_nzb", lambda mid: b"<nzb/>")
+    monkeypatch.setattr(app.state.svc, "spot_full", lambda mid: spotnet.SpotFull(key=KEY_A, signed=spotnet.SIG_VALID))
     nz = TestClient(app, base_url="http://192.168.1.10:8765", client=PHONE)
     root = ET.fromstring(nz.get("/newznab/api", params={"t": "search", "q": "matrix", "apikey": key}).content)
     assert sorted(i.findtext("title") for i in root.iter("item")) == ["Matrix 1999 1080p", "Matrix 1999 720p"]
@@ -180,7 +181,8 @@ def test_spotter_filter_skips_wrong_signature(signed_app):
 
 def test_newznab_looks_at_the_message_like_opening_a_spot(tmp_path):
     """Sinds 9.6.1b3 kijkt Newznab bij het downloaden ook naar het bericht zelf, net als het spotvenster: wat daar
-    als "klopt niet" staat, gaat niet naar Sonarr of Radarr. "Niet na te kijken" mag wel."""
+    als "klopt niet" staat, gaat niet naar Sonarr of Radarr. "Niet na te kijken" mag wel. Sinds 9.6.1b4 levert Newznab
+    niets zolang het bericht niet op te halen is."""
     t0 = int(time.time()) - 3600
     names = ("goed", "anders", "geen", "eerder")
     mids = {n: hashcash_mid(f"nz{n}") for n in names}
@@ -216,9 +218,14 @@ def test_newznab_looks_at_the_message_like_opening_a_spot(tmp_path):
     # Ook niet als de NZB al eens bewaard is (bijvoorbeeld na zelf downloaden in de app)
     assert TestClient(app).get(f"/api/nzb/{mids['anders']}").content == b"<nzb>anders</nzb>"
     assert ET.fromstring(get("anders").content).attrib["code"] == "300"
-    # Is de server even weg, dan gaat een bewaarde NZB door zoals voorheen
+    # Is het bericht even niet op te halen, dan niets, ook geen bewaarde NZB (ook niet na een herstart)
     svc._full_cache.clear()
-    srv.heads.pop(mids["goed"])
+    for n in ("goed", "anders"):
+        srv.heads.pop(mids[n])
+        assert ET.fromstring(get(n).content).attrib["code"] == "300", n
+    srv.heads[mids["goed"]] = _head(message("bart", mids["goed"], froms["goed"],
+                                            X_XML=f"<Spotnet><Posting><Title>{TITLE}</Title><NZB><Segment>nzb-goed@x"
+                                                  "</Segment></NZB></Posting></Spotnet>"))
     assert get("goed").content == b"<nzb>goed</nzb>"
 
 

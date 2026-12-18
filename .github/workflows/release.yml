@@ -56,7 +56,7 @@ env:
   # verandert, start de workflow niet vanzelf: Actions > Release > Run workflow (op main).
   # 9.6b3 was een interne testversie: "true" (alleen een concept). 9.6b4 was eerst ook een concept en wordt met
   # "false" publiek, op dezelfde manier als 9.6b2: Actions > Release > Run workflow (op main).
-  # 9.6.1b1 is eerst een concept om op de iPhone te testen: weer "true". 9.6.1b2 en 9.6.1b3 ook. Voor de volgende
+  # 9.6.1b1 is eerst een concept om op de iPhone te testen: weer "true". 9.6.1b2 t/m 9.6.1b4 ook. Voor de volgende
   # publieke versie terug naar "false".
   RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
