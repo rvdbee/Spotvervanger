@@ -602,14 +602,26 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                        db.artnum_at(int(time.time()) - 31 * 86400))  # hooguit een maand terug
     else:
         baseline = 1 << 62  # lege database (eerste keer): nog niets 'nieuw'
-    seen = {"baseline": baseline, "stored": None}
+    # 'since' is het moment waarop je voor het laatst keek (sinds 9.6.2): een spot die daarna alsnog binnenkwam
+    # met een artikelnummer onder de grens (de server gaf hem eerst niet, zie SpotService._fetch_late) is ook nieuw.
+    seen = {"baseline": baseline, "stored": None, "stored_at": 0, "since": int(db.runtime_get("last_seen_at") or 0)}
     cache: dict = {}
+
+    def late_new() -> tuple:
+        """Artikelnummers onder de grens die toch nieuw zijn: alsnog binnengekomen sinds je voor het laatst keek."""
+        if seen["baseline"] >= 1 << 62:
+            return ()
+        try:
+            return db.late_since(seen["since"], seen["baseline"])
+        except sqlite3.OperationalError:  # database even bezet: dan deze keer zonder
+            return ()
 
     def cached(name: str, fn):
         """Onthoud een uitkomst tot er spots bijkomen (of verdwijnen)."""
-        key = (seen["baseline"], db.count())
+        late = late_new()
+        key = (seen["baseline"], db.count(), late)
         if name not in cache or cache[name][0] != key:
-            cache[name] = (key, fn(seen["baseline"]))
+            cache[name] = (key, fn(seen["baseline"], late))
         return cache[name][1]
 
     def new_counts() -> dict:
@@ -634,7 +646,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def run_spec(spec: dict, q: str = "", *, days: int | None = None, min_res: int | None = None,
                  nlsub: bool | None = None, hide_dl: bool | None = None, use_desc: bool = False,
                  limit: int = 1000, new_after: int = 0, sort: str = "new", before: int = 0,
-                 offset: int = 0) -> list[dict]:
+                 offset: int = 0, new_also: tuple = ()) -> list[dict]:
         """De lijst voor een filter, eventueel met extra zoekwoorden uit de zoekbalk. Periode, kwaliteit enz.
         komen uit de zijbalk (de interface zet die bij het openen op de waarden van het filter); zonder die
         waarden (tellers, voorbeeld) gelden die van het filter zelf."""
@@ -645,18 +657,18 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             spec["min_res"] if min_res is None else min_res, spec["nlsub"] if nlsub is None else nlsub,
             spec["hide_dl"] if hide_dl is None else hide_dl, excluded_cats(cat), limit, new_after=new_after,
             desc=desc if use_desc and words and desc.enabled() else None, extra=myfilters.spec_where(spec),
-            sort=sort, before=before, offset=offset)
+            sort=sort, before=before, offset=offset, new_also=new_also)
 
     def filter_list() -> list[dict]:
         """Voor de zijbalk: de filters met het aantal nieuwe spots (tot er spots bijkomen of een filter
         verandert onthouden; alleen nieuwe spots tellen is snel, een totaal per filter niet)."""
-        def build(baseline: int) -> list[dict]:
+        def build(baseline: int, late: tuple) -> list[dict]:
             out = []
             for f in filter_rows():
                 n = 0
                 if f["show_new"] and not f.get("broken"):
                     try:
-                        n = len(run_spec(f["spec"], limit=1000, new_after=baseline))
+                        n = len(run_spec(f["spec"], limit=1000, new_after=baseline, new_also=late))
                     except sqlite3.OperationalError as e:
                         log.warning("Nieuwe spots tellen voor filter %s lukte niet: %s", f["id"], e)
                 out.append({**f, "new": n})
@@ -664,10 +676,12 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         return cached("filters", build)
 
     def remember_seen(newest: int):
-        if newest and newest != seen["stored"]:
+        now = int(time.time())
+        if newest and (newest != seen["stored"] or now - seen["stored_at"] >= 60):  # het moment: hooguit eens per minuut
             try:
                 db.runtime_set("last_seen", newest)
-                seen["stored"] = newest
+                db.runtime_set("last_seen_at", now)
+                seen["stored"], seen["stored_at"] = newest, now
             except sqlite3.OperationalError:
                 pass  # database even bezet door het ophalen: de volgende keer opnieuw
 
@@ -884,8 +898,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "total": db.count(),
             "counts": db.category_counts(),
             "new_after": seen["baseline"],
+            "new_also": list(late_new()),
             "new_counts": new_counts(),
-            "hidden": cached("hidden", lambda _: db.hidden_counts()["total"]),
+            "hidden": cached("hidden", lambda *_: db.hidden_counts()["total"]),
             "labels": CATEGORY_LABELS,
             "sync": svc.sync_status(),
             # Wat er nog ontbreekt (welkomstmelding): Usenet, en wat het gekozen downloadprogramma nodig heeft
@@ -915,6 +930,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         # Verder laden: bij nieuwste eerst vanaf de laatste spot (before), anders met offset
         before, offset = (max(0, before), 0) if sort == "new" else (0, min(max(0, offset), 100_000))
         new_after = seen["baseline"] if only_new else 0
+        new_also = late_new() if only_new else ()
         fspec = None
         if filter or spec:
             if filter:
@@ -931,13 +947,15 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if fspec is not None:
             use_desc = (desc_q or fspec["desc"]) and desc.enabled()
             rows = run_spec(fspec, q, days=days, min_res=min_res, nlsub=nlsub, hide_dl=hide_dl, use_desc=use_desc,
-                            limit=limit, new_after=new_after, sort=sort, before=before, offset=offset)
+                            limit=limit, new_after=new_after, sort=sort, before=before, offset=offset,
+                            new_also=new_also)
             use_desc = use_desc and bool(" ".join((fspec["q"], q)).strip())
         else:
             use_desc = desc_q and bool(q.strip()) and desc.enabled()  # vinkje "Ook zoeken in omschrijvingen"
             rows = db.query_spots(category or None, q, since_from_days(days), min_res, nlsub, hide_dl,
                                   excluded_cats(category), limit, new_after=new_after,
-                                  desc=desc if use_desc else None, sort=sort, before=before, offset=offset)
+                                  desc=desc if use_desc else None, sort=sort, before=before, offset=offset,
+                                  new_also=new_also)
         if not group:
             groups = [{"key": r["messageid"], "variants": [slim(r)], "count": 1,
                        "downloaded": bool(r.get("downloaded_at"))} for r in rows]
@@ -965,7 +983,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except myfilters.FilterError as e:
             raise filter_error(e) from None
         rows = run_spec(fs, limit=1000)
-        fresh = run_spec(fs, limit=1000, new_after=seen["baseline"])
+        fresh = run_spec(fs, limit=1000, new_after=seen["baseline"], new_also=late_new())
         return {"spots": len(rows), "more": len(rows) >= 1000, "new": len(fresh)}
 
     def saved_filter(req: FilterReq) -> dict:
@@ -1231,7 +1249,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if s.get("new_reset_on_refresh"):
             newest = db.newest_artnum()
             if newest:
-                seen["baseline"] = newest
+                seen["baseline"], seen["since"] = newest, int(time.time())
         svc.start_sync()
         return {**svc.sync_status(), "new_after": seen["baseline"]}
 

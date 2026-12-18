@@ -14,6 +14,7 @@ class FakeNNTPServer:
         self.commands: list[str] = []
         self.disabled: set[str] = set()   # commando's die deze server 'niet kent' (bijv. {"XPAT"})
         self.empty: set[str] = set()      # commando's die wel 'werken' maar nooit iets opleveren
+        self.withheld: set[int] = set()   # nummers die GROUP al meetelt, maar die XOVER (nog) niet geeft
         self.posted: list[list[bytes]] = []  # geplaatste berichten, regel voor regel (zonder dot-stuffing)
         self.post_reply: bytes | None = None  # antwoord op POST, bijv. b"440 posting not allowed"
         self.body_lines: dict[str, list[bytes]] = {}  # tekst van geplaatste berichten
@@ -86,7 +87,8 @@ class FakeNNTPServer:
                         self.send(b"224 overview follows")
                         self.multi([f"{o['num']}\t{o['subject']}\t{o['from']}\t{o['date']}\t<{o['mid']}>\t"
                                     f"{o.get('refs', '')}\t1000\t10".encode("latin-1" if o.get("latin1") else "utf-8")
-                                    for o in outer.groups[current] if a <= o["num"] <= b])
+                                    for o in outer.groups[current] if a <= o["num"] <= b
+                                    and o["num"] not in outer.withheld])
                     elif up.startswith(("HEAD", "BODY", "ARTICLE")):
                         verb = up.split()[0]
                         mid = cmd.split()[1].strip("<>")

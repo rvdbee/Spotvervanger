@@ -276,6 +276,31 @@ def test_taps_do_not_wait_for_a_second_tap():
 
 
 # ---------- het adres van script en opmaak volgt de inhoud ----------
+def test_progress_bar_stays_under_the_top_bar_on_a_wide_screen():
+    """Sinds 9.6.2: de balk met de voortgang van het ophalen schoof met de pagina mee en zat op een pc achter de
+    bovenbalk zodra je iets gescrold was. Breder dan een telefoon blijft hij eronder staan; het menu links schuift
+    mee op. (tests/test_browser.py bekijkt het in een echte browser, waar die er is.)"""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    wide = css[css.index("@media (min-width: 601px) {"):]
+    sticky = rule(wide[:wide.index("\n}\n")], ".syncbar")
+    assert "position: sticky" in sticky and "top: var(--top-h, 56px)" in sticky
+    assert "position: sticky" not in rule(css, ".syncbar") and ".syncbar" not in phone_css()  # telefoon: zoals het was
+    side = css[css.index("\n.side {"):]
+    side = side[:side.index("}")]
+    assert "top: calc(var(--top-h, 56px) + var(--sync-h, 0px))" in side
+    assert "height: calc(100vh - var(--top-h, 56px) - var(--sync-h, 0px))" in side
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert 'setProperty("--top-h", top.offsetHeight + "px")' in js
+    assert 'setProperty("--sync-h", bar.offsetHeight + "px")' in js
+
+
+def test_late_spot_is_drawn_as_new():
+    """Sinds 9.6.2: een spot die alsnog binnenkwam (new_also in de status) is ook dikgedrukt."""
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "const isNew = (s) => (s.artnum || 0) > state.newAfter || state.newAlso.has(s.artnum);" in js
+    assert "state.newAlso = new Set(also);" in js
+
+
 def test_pages_carry_no_hand_numbered_addresses():
     """Het nummer achter app.js en style.css werd met de hand opgehoogd en is een paar keer vergeten (9.6b1).
     In de bestanden zelf staat daarom geen nummer meer: de server zet het kenmerk erachter."""
