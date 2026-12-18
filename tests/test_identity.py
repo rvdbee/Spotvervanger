@@ -194,10 +194,10 @@ def test_backfill_older_spots(tmp_path):
     assert svc.backfill_status()["done"]
     xovers = [c for c in srv.commands if c.startswith("XOVER")]
     assert len(xovers) >= 3  # in porties van 4
-    # Een volgende keer: niets meer door te lopen
+    # Een volgende keer: niets meer door te lopen. Alleen de laatste nummers gaan nog eens langs (sinds 9.6.2).
     n_cmds = len(srv.commands)
     svc.sync()
-    assert not [c for c in srv.commands[n_cmds:] if c.startswith("XOVER")]
+    assert [c for c in srv.commands[n_cmds:] if c.startswith("XOVER")] == [f"XOVER 1-{db.get_last('free.pt')}"]
     # Spots zonder status erbij (opgehaald door een oudere versie, na terugvallen): dan opnieuw
     t, f, st, m = _spot("Film.Z.2026.1080p", "Bart", "bart", NOW, "iz")
     srv.overview.append({"num": 200, "subject": t, "from": f, "date": date(st), "mid": m})

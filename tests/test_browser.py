@@ -111,3 +111,92 @@ def test_menu_opens_every_screen(demo_url, tmp_path):
         assert not s["errors"], s
         for step in s["steps"]:
             assert step["shown"] == [step["view"]], (s["screen"], step)
+
+
+# Sinds 9.6.2: de balk met de voortgang van het ophalen blijft op een pc onder de bovenbalk staan, ook als je scrolt
+# (hij schoof met de pagina mee en zat dan achter de bovenbalk), en een spot die alsnog binnenkwam (zie test_stand.py)
+# staat dikgedrukt. De status wordt hier onderweg aangepast: alsof het ophalen loopt, met één laatkomer.
+BAR_JS = r"""
+const url = process.argv[2];
+let pw;
+try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
+const exe = process.env.SPOTAPP_TEST_CHROME;
+const screens = [
+  { name: "pc", width: 1280, height: 800 },
+  { name: "telefoon", width: 402, height: 874 },
+];
+(async () => {
+  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height } });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    let busy = false, late = 0;
+    await page.route("**/api/status*", async (route) => {
+      const res = await route.fetch();
+      const j = await res.json();
+      if (busy) {
+        j.sync = { ...j.sync, running: true, error: "", phase: "", message: "Geschiedenis ophalen: 75%",
+                   msg: ["Geschiedenis ophalen: 75%", {}] };
+        j.new_also = [late];
+      }
+      await route.fulfill({ response: res, json: j });
+    });
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForTimeout(500);
+    // Een spot die nu niet nieuw is: de onderste rij van de lijst
+    const pick = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll("#rows tr[data-mid]")].filter((r) => !r.classList.contains("new"));
+      const row = rows[rows.length - 1];
+      const spot = state.groups.map((g) => g.variants[0]).find((v) => v.messageid === row.dataset.mid);
+      return { mid: row.dataset.mid, artnum: spot.artnum };
+    });
+    late = pick.artnum;
+    await page.mouse.move(s.width / 2, s.height / 2);
+    await page.mouse.wheel(0, 5);              // een paar pixels gescrold als de balk verschijnt
+    await page.waitForTimeout(300);
+    busy = true;
+    await page.waitForFunction(() => !document.querySelector("#syncbar").classList.contains("hidden"), null, { timeout: 15000 });
+    await page.waitForTimeout(600);
+    const look = () => page.evaluate((mid) => {
+      const bar = document.querySelector("#syncbar").getBoundingClientRect();
+      const top = document.querySelector("header.top").getBoundingClientRect();
+      const at = document.elementFromPoint(bar.left + 40, bar.top + bar.height / 2);
+      const side = document.querySelector("#side").getBoundingClientRect();
+      return { scrollY: Math.round(scrollY), barTop: Math.round(bar.top), headerBottom: Math.round(top.bottom),
+               barBottom: Math.round(bar.bottom), sideTop: Math.round(side.top),
+               seen: !!at && at.id === "syncbar", sticky: getComputedStyle(document.querySelector("#syncbar")).position,
+               bold: document.querySelector(`#rows tr[data-mid="${mid}"]`).classList.contains("new") };
+    }, pick.mid);
+    const little = await look();
+    await page.mouse.wheel(0, 600);
+    await page.waitForTimeout(400);
+    const far = await look();
+    out.push({ screen: s.name, little, far, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_progress_bar_stays_in_view_and_late_spot_is_bold(demo_url, tmp_path):
+    node = _node_with_playwright()
+    script = tmp_path / "balk.js"
+    script.write_text(BAR_JS, encoding="utf-8")
+    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
+                         env={**os.environ, "NO_COLOR": "1"})
+    assert res.returncode == 0, res.stderr[-2000:]
+    pc, phone = json.loads(res.stdout.strip().splitlines()[-1])
+    assert (pc["screen"], phone["screen"]) == ("pc", "telefoon")
+    assert not pc["errors"] and not phone["errors"], (pc["errors"], phone["errors"])
+    for where in (pc["little"], pc["far"]):  # pc: de balk staat direct onder de bovenbalk, wat je ook scrolt
+        assert where["sticky"] == "sticky" and where["seen"], where
+        assert where["barTop"] == where["headerBottom"], where
+    assert pc["far"]["scrollY"] > 300 and pc["far"]["sideTop"] >= pc["far"]["barBottom"] - 1, pc["far"]  # menu eronder
+    assert pc["little"]["bold"] and phone["little"]["bold"]  # de laatkomer is dikgedrukt
+    assert phone["little"]["sticky"] != "sticky" and not phone["far"]["seen"], phone  # telefoon: zoals het was

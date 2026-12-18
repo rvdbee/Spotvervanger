@@ -63,6 +63,16 @@ def sort_rows(rows: list[dict], sort: str) -> list[dict]:
     return rows
 ID_MASK = (1 << ID_BITS) - 1
 POSTED_ARTNUM = 1 << 62  # eigen reactie die we nog niet op de server zagen (staat dan onderaan)
+LATE_KEY = "late_spots"     # runtime: [[artikelnummer, tijdstip], ...] van alsnog binnengekomen spots (sinds 9.6.2)
+LATE_KEEP = 31 * 86400      # zo lang onthouden (nieuw gaat hooguit een maand terug)
+LATE_MAX = 2000             # en hooguit zoveel
+LATE_ASK = 500              # hooguit zoveel in één zoekvraag
+
+
+def _late_row(r) -> bool:
+    return isinstance(r, list) and len(r) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in r)
+
+
 # Redenen om een spot te verbergen (bits in spots.hidden)
 HIDE_BLOCKED = 1   # afzender geblokkeerd
 HIDE_NEW = 2       # nieuwe afzender (alleen met de optie 'hide_new_posters')
@@ -1069,13 +1079,14 @@ class DB:
                     min_res: int = 0, nlsub: bool = False, hide_downloaded: bool = False,
                     exclude_categories: list[str] | None = None,
                     limit: int = 1000, new_after: int = 0, desc=None, extra: tuple[list, list] | None = None,
-                    sort: str = "new", before: int = 0, offset: int = 0) -> list[dict]:
+                    sort: str = "new", before: int = 0, offset: int = 0, new_also: tuple = ()) -> list[dict]:
         """Spots voor de lijst, nieuwste eerst. Met `desc` (zie descindex.DescIndexer: het vinkje "Ook zoeken in
         omschrijvingen") komen er spots uit de aparte zoekdatabase bij; die krijgen via_desc = True. Zonder
         `desc` is dit precies het gewone zoeken.
         Sinds 9.3b6: `extra` = voorwaarden van een eigen filter (filters.spec_where); `sort` = volgorde (zie
         SORT_SQL; standaard nieuwste eerst); verder laden met `before` (id van de laatste spot, bij nieuwste eerst)
-        of `offset` (bij een andere volgorde)."""
+        of `offset` (bij een andere volgorde).
+        Sinds 9.6.2: `new_also` = artikelnummers die bij `new_after` ook als nieuw tellen (zie late_since)."""
         where: list[str] = ["s.hidden = 0"]  # geblokkeerde en (desgewenst) nieuwe afzenders niet
         args: list = []
         if extra:
@@ -1088,11 +1099,16 @@ class DB:
             args.append(int(before))
         min_id = (int(since) << ID_BITS) if since else 0
         if new_after:
-            floor = self.new_id_floor(new_after)
+            new_also = tuple(new_also)[:LATE_ASK]
+            floor = self.new_id_floor(new_after, new_also)
             if floor is None:
                 return []
-            where.append("s.artnum > ?")
-            args.append(int(new_after))
+            if new_also:
+                where.append(f"(s.artnum > ? OR s.artnum IN ({','.join('?' * len(new_also))}))")
+                args += [int(new_after), *new_also]
+            else:
+                where.append("s.artnum > ?")
+                args.append(int(new_after))
             min_id = max(min_id, floor)
         if min_id:
             # Ondergrens op id (= datum): de lijst en de zoekindex hoeven niet verder terug te kijken
@@ -1203,7 +1219,30 @@ class DB:
                                   (int(stamp) << ID_BITS,)).fetchone()
         return row[0] if row else 0
 
-    def new_counts(self, after: int) -> dict:
+    def newest_known(self, upto: int, limit: int = 20) -> list[tuple[int, str]]:
+        """(artikelnummer, message-id) van de nieuwste spots met een artikelnummer t/m `upto`."""
+        return [(r[0], r[1]) for r in self.conn().execute(
+            "SELECT artnum, messageid FROM spots INDEXED BY ix_spots_art WHERE artnum > 0 AND artnum <= ? "
+            "ORDER BY artnum DESC LIMIT ?", (int(upto), int(limit)))]
+
+    # Sinds 9.6.2: een spot die later binnenkomt dan zijn artikelnummer doet vermoeden (de server gaf hem eerst
+    # niet, zie SpotService._fetch_late) heeft een nummer onder de grens van 'nieuw'. Die nummers staan hier, met
+    # het moment van binnenkomst, zodat ze toch als nieuw tellen.
+    def add_late(self, artnums: list[int], now: int | None = None) -> None:
+        now = int(time.time()) if now is None else int(now)
+        rows = [r for r in (self.runtime_get(LATE_KEY) or []) if _late_row(r) and r[1] > now - LATE_KEEP]
+        have = {r[0] for r in rows}
+        rows += [[int(a), now] for a in dict.fromkeys(artnums) if a and int(a) not in have]
+        self.runtime_set(LATE_KEY, rows[-LATE_MAX:])
+
+    def late_since(self, since: int, upto: int) -> tuple[int, ...]:
+        """Artikelnummers t/m `upto` van spots die vanaf `since` (tijdstip) alsnog binnenkwamen, oplopend."""
+        rows = self.runtime_get(LATE_KEY)
+        if not rows:
+            return ()
+        return tuple(sorted({r[0] for r in rows if _late_row(r) and r[1] >= since and 0 < r[0] <= upto}))[-LATE_ASK:]
+
+    def new_counts(self, after: int, also: tuple = ()) -> dict:
         out = {c: 0 for c in CATEGORIES}
         for row in self.conn().execute(  # alleen de index (artnum, category): snel, ook bij veel nieuwe spots
                 "SELECT category, COUNT(*) n FROM spots INDEXED BY ix_spots_art WHERE artnum > ? GROUP BY category",
@@ -1213,24 +1252,38 @@ class DB:
                 "SELECT category, COUNT(*) n FROM spots INDEXED BY ix_spots_hidden WHERE hidden != 0 AND artnum > ? "
                 "GROUP BY category", (int(after),)):
             out[row["category"]] = out.get(row["category"], 0) - row["n"]
+        also = tuple(a for a in also if a <= after)[:LATE_ASK]  # (hoger dan de grens: hierboven al geteld)
+        if also:
+            for row in self.conn().execute(
+                    f"SELECT category, COUNT(*) n FROM spots WHERE artnum IN ({','.join('?' * len(also))}) "
+                    f"AND hidden = 0 GROUP BY category", also):
+                out[row["category"]] = out.get(row["category"], 0) + row["n"]
         return out
 
-    def new_id_floor(self, after: int) -> int | None:
+    def new_id_floor(self, after: int, also: tuple = ()) -> int | None:
         """Laagste id (datum) onder de nieuwe spots, hooguit een maand terug. None als er niets nieuw is."""
-        row = self.conn().execute("SELECT MIN(id) FROM spots INDEXED BY ix_spots_art WHERE artnum > ?",
-                                  (int(after),)).fetchone()
-        if row[0] is None:
+        low = self.conn().execute("SELECT MIN(id) FROM spots INDEXED BY ix_spots_art WHERE artnum > ?",
+                                  (int(after),)).fetchone()[0]
+        also = tuple(also)[:LATE_ASK]
+        if also:
+            late = self.conn().execute(
+                f"SELECT MIN(id) FROM spots WHERE artnum IN ({','.join('?' * len(also))})", also).fetchone()[0]
+            if late is not None:
+                low = late if low is None else min(low, late)
+        if low is None:
             return None
-        return max(row[0], (int(time.time()) - 31 * 86400) << ID_BITS)
+        return max(low, (int(time.time()) - 31 * 86400) << ID_BITS)
 
-    def new_show_keys(self, after: int) -> set[str]:
-        floor = self.new_id_floor(after)
+    def new_show_keys(self, after: int, also: tuple = ()) -> set[str]:
+        also = tuple(also)[:LATE_ASK]
+        floor = self.new_id_floor(after, also)
         if floor is None:
             return set()
+        new = f"(artnum > ? OR artnum IN ({','.join('?' * len(also))}))" if also else "artnum > ?"
         return {r[0] for r in self.conn().execute(
-            "SELECT DISTINCT namekey FROM spots WHERE id >= ? AND artnum > ? AND kind = 'serie' AND namekey != '' "
-            "AND hidden = 0",
-            (floor, int(after)))}
+            f"SELECT DISTINCT namekey FROM spots WHERE id >= ? AND {new} AND kind = 'serie' AND namekey != '' "
+            f"AND hidden = 0",
+            (floor, int(after), *also))}
 
     # --- Mijn filters (sinds 9.3b6, zie filters.py); mappen sinds 9.6 ---
     def list_filters(self) -> list[dict]:

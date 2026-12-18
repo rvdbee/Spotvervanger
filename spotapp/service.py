@@ -33,6 +33,7 @@ SWEEP_KEY = "withdraw_sweep"  # eenmalig opruimen van intrekberichten die als sp
 # Spotteridentiteit van oudere spots aanvullen (sinds 9.3b5, zie SpotService._backfill)
 BACKFILL_KEY = "id_backfill"        # voortgang; alleen het ophaalproces schrijft hierin
 BACKFILL_PAUSE = "id_backfill_pause"  # gepauzeerd (tot Hervatten of de volgende start); alleen de interface
+RECHECK = 500                       # zoveel artikelnummers onder de stand loopt elke ronde opnieuw na (sinds 9.6.2)
 SYNC_NOW = "sync_now"               # op Vernieuwen geklikt terwijl het aanvullen loopt: eerst nieuwe spots
 BACKFILL_FORWARD = 300              # ...en anders zo vaak (seconden) tussendoor kijken naar nieuwe spots
 # Reacties worden alleen op verzoek opgehaald, per spot: we zoeken in free.usenet naar berichten
@@ -287,9 +288,17 @@ class SpotService:
             with self.nntp() as n:
                 _, first, last = n.group(SPOT_GROUP)
                 done_upto = self.db.get_last(SPOT_GROUP)
+                if done_upto > last >= first and self._same_server(n, last):
+                    # De server meldt een lager nieuwste bericht dan waar we al waren. Dat doet dezelfde server
+                    # soms even (sinds 9.6.2 herkend): dan daar verder, zonder de hele geschiedenis opnieuw.
+                    log.warning("De server meldt %d als nieuwste bericht in %s, het ophalen stond al op %d: daar verder",
+                                last, SPOT_GROUP, done_upto)
+                    self.db.set_last(SPOT_GROUP, last)
+                    done_upto = last
                 if not done_upto or done_upto < first or done_upto > last:
                     # Eerste keer: vanaf de nieuwste spot achteruit werken. Ook als de stand niet bij deze
-                    # server past (hoger dan zijn nieuwste bericht): anders zou er nooit meer iets nieuws komen.
+                    # server past (hoger dan zijn nieuwste bericht, en onder onze nummers staan daar andere
+                    # berichten): anders zou er nooit meer iets nieuws komen.
                     self.db.set_last(SPOT_GROUP, last)
                     self.db.set_last(LOW_KEY, last + 1)
                     self.db.set_last(LOW_STAMP_KEY, 0)
@@ -364,17 +373,48 @@ class SpotService:
         except sqlite3.OperationalError as e:  # database even bezet: de volgende keer
             log.warning("Nieuwe afzenders bijwerken lukte niet: %s", e)
 
+    def _same_server(self, n: NNTP, upto: int) -> bool:
+        """Hoort de stand van het ophalen bij deze server? Ja als hij onder een artikelnummer dat wij kennen
+        hetzelfde bericht heeft (artikelnummers verschillen per server)."""
+        known = self.db.newest_known(upto)
+        heads = n.xover_each([num for num, _ in known]) if known else []
+        return any(h and strip_angle(h["messageid"]) == mid for (_, mid), h in zip(known, heads))
+
     def _forward(self, n: NNTP, done_upto: int, last: int, chunk: int):
+        # Eerst de laatste nummers onder de stand nog eens, ook als de server niets nieuws meldt (sinds 9.6.2):
+        # een server meldt soms al een nieuwste bericht terwijl hij de berichten zelf nog niet geeft.
+        upto = min(done_upto, last)
+        self.status.added += self._fetch_late(n, max(1, upto - RECHECK + 1), upto)
+        top = self.db.newest_artnum()
         start = done_upto + 1
         while start <= last:
             end = min(start + chunk - 1, last)
             self.status.update(msg=(N_("Nieuwe spots ophalen ({n} van {total})"), {"n": end - done_upto, "total": last - done_upto}))
-            self.status.added += self._fetch_range(n, start, end)
+            # Onder het hoogste nummer dat we al hebben (na een stap terug van de server): als laatkomers
+            self.status.added += (self._fetch_late if start <= top else self._fetch_range)(n, start, end)
             self.db.set_last(SPOT_GROUP, end)
             start = end + 1
 
     def _fetch_range(self, n: NNTP, start: int, end: int) -> int:
         added, _ = self._store(n.xover(start, end), n)
+        return added
+
+    def _fetch_late(self, n: NNTP, start: int, end: int) -> int:
+        """Een bereik dat we al gehad hebben nog eens nalopen. Wat er al staat, slaan we over; wat de server nu wel
+        geeft, komt er alsnog bij. Zo'n spot heeft een nummer onder dat van spots die je al zag: db.add_late
+        onthoudt hem, zodat hij toch als nieuw telt."""
+        if start > end:
+            return 0
+        hdrs = n.xover(start, end)
+        have = self.db.spots_by_messageid([strip_angle(h["messageid"]) for h in hdrs])
+        fresh = [h for h in hdrs if strip_angle(h["messageid"]) not in have]
+        if not fresh:
+            return 0
+        added, _ = self._store(fresh, n)
+        if added:
+            got = self.db.spots_by_messageid([strip_angle(h["messageid"]) for h in fresh])
+            self.db.add_late([r["artnum"] for r in got.values()])
+            log.info("%d spots alsnog opgehaald in %s (de server gaf ze eerder niet)", added, SPOT_GROUP)
         return added
 
     def _store(self, hdrs: list[dict], n: NNTP | None = None) -> tuple[int, int]:

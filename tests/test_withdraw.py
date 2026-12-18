@@ -318,8 +318,9 @@ def test_spot_titled_delete_is_a_spot(tmp_path):
                  spotnet.genre_of)
     db.set_last("free.pt", 100 + len(entries) - 1)
     db.set_last("free.pt:low", 100)
-    # De laatste twee staan niet meer op de server: dan beslist de titel
+    # De laatste twee staan niet meer op de server: dan beslist de titel. (Onder die nummers staat nu iets dat geen
+    # spot is: sinds 9.6.2 loopt het ophalen de laatste nummers nog eens na, en een spot zou er dan bijkomen.)
     for i in (2, 3):
-        srv.overview[i]["mid"] = "iets-anders@spot.net"
+        srv.overview[i].update(mid=f"iets-anders{i}@voorbeeld.nl", subject="iets anders", **{"from": "Iemand <a@b.nl>"})
     svc.sync()
     assert _visible(db) == ["h@spot.net", "r@spot.net"]

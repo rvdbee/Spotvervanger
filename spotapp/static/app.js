@@ -43,6 +43,7 @@ const state = {
   view: "list", category: "", q: "", days: 0, minRes: 0, nlsub: false, hideDl: false, group: true, onlyNew: false,
   groups: [], selected: new Set(), open: new Set(), lastMid: null, show: null, shows: [], status: null,
   newAfter: Infinity,  // spots met een hoger artikelnummer zijn nieuw (dikgedrukt); komt van de server
+  newAlso: new Set(),  // ...en deze nummers daaronder ook: spots die later binnenkwamen dan hun nummer (sinds 9.6.2)
   detail: null,        // de geopende spot: { mid, seq, cmts }
   desc: false,         // vinkje "Ook zoeken in omschrijvingen" (bewaard in de browser)
   filter: 0,           // open eigen filter (Mijn filters), 0 = geen
@@ -56,7 +57,7 @@ const DESC_KEY = "spotapp-q-desc";
 try { state.desc = localStorage.getItem(DESC_KEY) === "1"; } catch { /* leeg */ }
 // Alleen als zoeken in omschrijvingen in Instellingen aanstaat
 const descOn = () => !!(state.desc && state.status?.desc_search);
-const isNew = (s) => (s.artnum || 0) > state.newAfter;
+const isNew = (s) => (s.artnum || 0) > state.newAfter || state.newAlso.has(s.artnum);
 
 // ---------- Downloadprogramma ----------
 // Waar spots naartoe gaan, kies je bij Instellingen: SABnzbd (standaard), NZBGet of een map (sinds 9.5). De
@@ -1927,6 +1928,21 @@ function buildChanged(now) {
   } catch { /* geen opslag: dan zonder deze rem */ }
   return true;
 }
+// De balk met de voortgang van het ophalen blijft onder de bovenbalk staan, ook als je scrolt (sinds 9.6.2, zie
+// style.css). Daarvoor moet de opmaak weten hoe hoog de bovenbalk en de balk zelf zijn: die veranderen met de breedte
+// van het venster en met de tekst. Zonder ResizeObserver blijft het zoals het was.
+(function trackBars() {
+  if (!window.ResizeObserver) return;
+  const top = $("header.top"), bar = $("#syncbar");
+  const fit = () => {
+    document.documentElement.style.setProperty("--top-h", top.offsetHeight + "px");
+    document.documentElement.style.setProperty("--sync-h", bar.offsetHeight + "px");
+  };
+  const ro = new ResizeObserver(fit);
+  ro.observe(top);
+  ro.observe(bar);
+  fit();
+})();
 let lastRun = null;      // wanneer het ophalen voor het laatst klaar was, volgens de vorige status
 async function loadStatus(pending, background = false) {
   const st = await (pending || api("/api/status", { background }));
@@ -1943,9 +1959,12 @@ async function loadStatus(pending, background = false) {
     leaveFilter();
     if (state.view === "list") loadList().catch(() => {});
   } else if (state.filter) renderFilterBar();
-  if (st.new_after !== state.newAfter) {  // bijv. programma opnieuw gestart terwijl dit tabblad openstond
+  const also = st.new_also || [];  // alsnog binnengekomen spots die ook nieuw zijn (sinds 9.6.2)
+  const alsoChanged = also.length !== state.newAlso.size || also.some((a) => !state.newAlso.has(a));
+  if (st.new_after !== state.newAfter || alsoChanged) {  // bijv. programma opnieuw gestart terwijl dit tabblad openstond
     const first = state.newAfter === Infinity;
     state.newAfter = st.new_after;
+    state.newAlso = new Set(also);
     if (!first && state.view === "list") renderRows();
     else if (!first && state.view === "series") { renderShows(); if (state.show) renderShow(); }
   }
