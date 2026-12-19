@@ -2,6 +2,7 @@
 import fnmatch
 import socketserver
 import threading
+import time
 
 
 class FakeNNTPServer:
@@ -19,6 +20,9 @@ class FakeNNTPServer:
         self.post_reply: bytes | None = None  # antwoord op POST, bijv. b"440 posting not allowed"
         self.body_lines: dict[str, list[bytes]] = {}  # tekst van geplaatste berichten
         self.raw_heads: set[str] = set()  # geplaatste berichten: koppen byte voor byte terug (zoals een echte server)
+        self.hang: set[str] = set()       # message-id's waarop de server stil blijft (en daarna ophangt)
+        self.hang_seconds = 2.0
+        self.head_replies: dict[str, bytes] = {}  # message-id: een eigen antwoord op HEAD, bijv. b"503 busy"
         self.connections = 0
         self._handlers: list = []
         outer = self
@@ -94,6 +98,12 @@ class FakeNNTPServer:
                         mid = cmd.split()[1].strip("<>")
                         if mid.isdigit():  # artikelnummer in de gekozen groep
                             mid = next((o["mid"] for o in outer.groups[current] if o["num"] == int(mid)), "")
+                        if mid in outer.hang:
+                            time.sleep(outer.hang_seconds)
+                            return
+                        if verb == "HEAD" and mid in outer.head_replies:
+                            self.send(outer.head_replies[mid])
+                            continue
                         has_head, has_body = mid in outer.heads, mid in outer.bodies
                         if (verb == "HEAD" and not has_head) or (verb == "BODY" and not has_body) or \
                                 (verb == "ARTICLE" and not (has_head or has_body)):

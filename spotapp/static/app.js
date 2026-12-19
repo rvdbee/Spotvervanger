@@ -2517,6 +2517,9 @@ function renderDesc(st) {
     wait_sync: t("Wacht tot het ophalen van spots klaar is"),
     wait_sab: t("Wacht tot {app} klaar is met downloaden", { app: dlApp() }),
     done: t("Klaar. Nieuwe spots worden vanzelf meegenomen."),
+    // Sinds 9.6.3: pas klaar als er geen spots meer apart staan die de server (nog) niet gaf
+    waiting: t(st.waiting === 1 ? "Klaar, op {n} spot na: daarvan gaf je provider nog geen omschrijving. De app probeert het later vanzelf opnieuw."
+      : "Klaar, op {n} spots na: daarvan gaf je provider nog geen omschrijving. De app probeert het later vanzelf opnieuw.", { n: fmtNum(st.waiting) }),
     paused: t("Gepauzeerd. Ook na een herstart blijft het gepauzeerd tot je op Hervatten klikt."),
     error: t("Probleem: {err}. Het wordt later vanzelf opnieuw geprobeerd.", { err: st.error }),
     no_server: t("Vul eerst je Usenet-server en inloggegevens in bij Instellingen"),
@@ -2529,6 +2532,7 @@ function renderDesc(st) {
     t("{done} van {total} spots verwerkt ({pct}%)", { done: fmtNum(st.done), total: fmtNum(st.total), pct: fmtPct(st.pct) }),
     t("{n} doorzoekbaar", { n: fmtNum(st.indexed) }),
     ...(st.missing ? [t("{n} niet meer bij je provider", { n: fmtNum(st.missing) })] : []),
+    ...(st.waiting ? [t("{n} later opnieuw", { n: fmtNum(st.waiting) })] : []),
     t("zoekdatabase {size}", { size: fmtSize(st.size) || "0 MB" }),
   ].join(" · ") : "";
   const pause = $("#desc-pause");
