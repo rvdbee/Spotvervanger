@@ -12,9 +12,13 @@ Standaard uit; aan te zetten in Instellingen. Opzet:
 - Tabel done: welke spots verwerkt zijn (in de index, niet meer bij de provider, zonder leesbare omschrijving of
   ingetrokken). Wat er niet meer is, wordt onthouden en niet steeds opnieuw gevraagd.
 - Antwoordt de server bij één spot niet (te lang stil, verbinding weg of een vreemd antwoord), dan mag die ene
-  spot het ophalen niet stilzetten (sinds 9.6.3): de portie gaat dan spot voor spot, zo'n spot wordt deze ronde
-  overgeslagen en telt na TRIES keer als niet beschikbaar. Alleen als de server ook een spot die eerder wel
-  werkte niet geeft, ligt het aan de verbinding: dan wachten en later opnieuw, zonder iets over te slaan.
+  spot het ophalen niet stilzetten (sinds 9.6.3): de portie gaat dan spot voor spot en zo'n spot gaat apart
+  (Worker.waiting, bewaard in meta). Hij wordt later opnieuw gevraagd (RETRY) en telt pas als niet beschikbaar
+  als hij GIVE_UP lang geen antwoord gaf terwijl de server andere spots wel beantwoordde. Is niet te zeggen of
+  het aan de spot of aan de server ligt, dan wachten en later opnieuw, zonder iets te onthouden.
+- "Bestaat niet" (430) is bij een spot jonger dan FRESH nog niet definitief: een nieuw bericht staat niet meteen
+  op alle servers van een provider. Zo'n spot gaat ook apart en wordt later opnieuw gevraagd.
+- Klaar is het pas als er geen spots meer apart staan (anders toestand "waiting").
 - Ophalen gebeurt in een apart proces met lage prioriteit (processor en schijf), met eigen verbindingen met de
   Usenet-server (standaard 2), nieuwste spots eerst, in porties. Het wacht zolang het gewone ophalen van spots
   loopt of SABnzbd aan het downloaden is (dat bepaalt het hoofdproces, zie DescIndexer). Pauzeren wordt in de
@@ -35,6 +39,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -59,7 +64,13 @@ PROGRESS_STEPS = 20_000      # ...gecontroleerd na zoveel stappen van SQLite
 RECHECK = 6 * 3600           # ook zonder nieuwe spots af en toe nalopen of er iets ontbreekt
 ORPHANS_EVERY = 24 * 3600    # spots die uit de gewone database zijn verdwenen ook hier weghalen
 TIMEOUT = 30.0               # seconden wachten op de server voordat een verbinding als vastgelopen geldt
-TRIES = 2                    # zo vaak (in aparte rondes) mag één spot geen antwoord geven, daarna niet beschikbaar
+RETRY = (900, 3600, 6 * 3600, 86400)   # een spot die apart staat opnieuw vragen na 15 min, 1 uur, 6 uur, dan per dag
+GIVE_UP = 48 * 3600          # zo lang na de eerste keer zonder antwoord telt een spot als niet beschikbaar...
+MIN_FAILS = 4                # ...als hij minstens zo vaak geen antwoord gaf terwijl de server verder wel werkte
+FRESH = 24 * 3600            # een spot jonger dan dit kan nog onderweg zijn: "bestaat niet" is dan niet definitief
+STRIKES = 5                  # zo vaak achter elkaar onduidelijk of het aan de spot of de server ligt: dan apart
+PROBES = 3                   # hooguit zoveel andere spots vragen om te zien of de server wel antwoordt
+MAX_WAITING = 2000           # staan er meer spots apart, dan ligt het aan de server: wachten, niets erbij zetten
 LOGIN_CODES = (480, 481, 482, 502)   # inloggen geweigerd: geldt voor alles, nooit voor één spot
 ANSWERED = (221, 430, 423)   # de server gaf een gewoon antwoord (de koppen, of: bestaat niet)
 
@@ -216,8 +227,10 @@ class Store:
         return {r[0]: r[1] for r in self.c.execute(
             "SELECT status, COUNT(*) FROM done WHERE id >= ? GROUP BY status", (int(low),))}
 
-    def save(self, docs: list[tuple[int, str]], marks: list[tuple[int, int]], progress: dict | None = None):
-        """Eén portie: (spot-id, tekst) in de index, (spot-id, status) in done, en de voortgang erbij."""
+    def save(self, docs: list[tuple[int, str]], marks: list[tuple[int, int]], progress: dict | None = None,
+             meta: dict | None = None):
+        """Eén portie: (spot-id, tekst) in de index, (spot-id, status) in done, en de voortgang erbij
+        (en wat er verder in meta hoort, in één keer bewaard)."""
         with self.c:
             if docs:
                 self.c.executemany("INSERT OR REPLACE INTO desc_fts(rowid, body) VALUES (?, ?)", docs)
@@ -225,6 +238,8 @@ class Store:
                 self.c.executemany("INSERT OR REPLACE INTO done(id, status) VALUES (?, ?)", marks)
             if progress is not None:
                 self.put("progress", progress, commit=False)
+            for key, value in (meta or {}).items():
+                self.put(key, value, commit=False)
 
     def remove(self, ids: list[int], status: int | None = None) -> int:
         """Haalt spots uit de index; met status blijven ze als zodanig in done staan (bijv. ingetrokken),
@@ -320,6 +335,14 @@ def _desc_child(main_path: str, desc_path: str, stop_event, hold) -> None:
         w.close()
 
 
+class NoConnection(Exception):
+    """Verbinden of inloggen lukte niet. Dat ligt aan de server of het netwerk, nooit aan één spot."""
+
+    def __init__(self, error: Exception):
+        super().__init__(str(error))
+        self.error = error
+
+
 class _Connections:
     """Een paar eigen verbindingen met de Usenet-server, elk in een eigen thread."""
 
@@ -341,7 +364,10 @@ class _Connections:
     def _one(self, i: int, mids: list[str]):
         c = self.conns[i]
         if c is None:
-            c = self.conns[i] = self.factory().connect()
+            try:
+                c = self.conns[i] = self.factory().connect()
+            except (OSError, NNTPError) as e:
+                raise NoConnection(e) from e
         try:
             return c.heads(mids)
         except (OSError, NNTPError):
@@ -387,7 +413,13 @@ class Worker:
         self.orphans_at = float(self.store.get("orphans_at", 0) or 0)
         self.last_written = 0.0
         self.careful_low: int | None = None   # tot dit spot-id spot voor spot ophalen (zie _batch)
-        self.fails: dict[int, int] = {}       # spot-id: zo vaak gaf de server geen antwoord (zie _skip)
+        self.strikes = (0, 0)                 # (spot-id, zo vaak) onduidelijk: de spot of de server? (zie _batch)
+        # Spots die de server (nog) niet gaf en die later opnieuw gevraagd worden, per spot-id:
+        # first = begin van de klok: eerste keer geen antwoord terwijl de server verder werkte (0 = nog niet),
+        # fails = zo vaak, gone = eerste keer "bestaat niet" bij een nieuwe spot (0 = niet), tries = pogingen,
+        # next = volgende poging, last = vorige poging, sure = werkte de server toen verder wel (zie _park)
+        self.waiting_host, self.waiting = self._load_waiting()
+        self.waiting_dirty = False
 
     def close(self):
         if self.conns:
@@ -421,8 +453,8 @@ class Worker:
     def progress(self) -> dict:
         return {"state": self.state, "error": self.error, "total": self.total,
                 "indexed": self.counts.get(INDEXED, 0), "missing": self.counts.get(MISSING, 0),
-                "empty": self.counts.get(EMPTY, 0), "rate": round(self.rate, 1), "at": int(time.time()),
-                "pid": os.getpid()}
+                "empty": self.counts.get(EMPTY, 0), "waiting": len(self.waiting), "rate": round(self.rate, 1),
+                "at": int(time.time()), "pid": os.getpid()}
 
     def _set_state(self, state: str, error: str = ""):
         changed = (state, error) != (self.state, self.error)
@@ -452,7 +484,7 @@ class Worker:
             return self._start_pass(low)
         hold = self.hold()
         if hold != HOLD_NONE:
-            if self.state == "done":
+            if self.state in ("done", "waiting"):
                 return 10.0  # niets te doen: gewoon klaar blijven
             if not self.held_since:
                 self.held_since = time.monotonic()
@@ -468,6 +500,14 @@ class Worker:
         if not s.get("nntp_host") or not s.get("nntp_user"):
             self._set_state("error", N_("Vul eerst je Usenet-server en inloggegevens in bij Instellingen"))
             return 30.0
+        server = str(s.get("nntp_host") or "").lower()
+        if server != self.waiting_host:
+            # Een andere Usenet-server krijgt gewoon alles opnieuw gevraagd wat de vorige niet gaf
+            had, self.waiting, self.waiting_host = bool(self.waiting), {}, server
+            if had:
+                self._save_waiting()
+                self.hi = None   # nieuwe ronde: die spots staan nog open
+                return 0.0
         if key != self.conn_key or self.conns is None:
             if self.conns:
                 self.conns.shutdown()
@@ -494,6 +534,7 @@ class Worker:
         if removed > 50_000 or removed > 0.1 * max(self.counts.get(INDEXED, 0), 1):
             self._set_state("compacting")
             self.store.compact()
+        self._prune_waiting(low)
         self._recount(low)
         self.hi = 1 << 62
         self.pass_started = time.time()
@@ -533,11 +574,10 @@ class Worker:
         rows = self.store.c.execute(
             "SELECT s.id, s.messageid, s.title, s.poster, s.tag, s.hidden FROM m.spots s "
             "WHERE s.id < ? AND s.id >= ? AND NOT EXISTS (SELECT 1 FROM done d WHERE d.id = s.id) "
-            "ORDER BY s.id DESC LIMIT ?", (self.hi, low, size + 1 if careful else size)).fetchall()
+            "ORDER BY s.id DESC LIMIT ?", (self.hi, low, size + PROBES if careful else size)).fetchall()
         if not rows:
             return self._idle(low)
-        spare = rows[1]["messageid"] if careful and len(rows) > 1 else None  # om de server te toetsen
-        rows = rows[:size]
+        spares, rows = rows[size:], rows[:size]   # spares: de volgende in de rij, om de server te toetsen
         # Snelheid over de hele ronde (ophalen, verwerken, opslaan en rusten), zodat de resterende tijd klopt.
         # Na een langere pauze (sync of download ging voor) begint de meting opnieuw.
         now = time.monotonic()
@@ -545,10 +585,20 @@ class Worker:
             inst = self._tick_rows / (now - self._tick)
             self.rate = inst if not self.rate else 0.8 * self.rate + 0.2 * inst
         self._tick, self._tick_rows = now, len(rows)
-        fetch = [r for r in rows if not r["hidden"] & HIDE_WITHDRAWN]
+        wall = time.time()
         marks = [(r["id"], WITHDRAWN) for r in rows if r["hidden"] & HIDE_WITHDRAWN]
+        for sid, _ in marks:
+            self._unpark(sid)
+        # Een spot die apart staat komt pas weer mee als hij aan de beurt is
+        fetch = [r for r in rows if not r["hidden"] & HIDE_WITHDRAWN and not self._parked(r["id"], wall)]
+        if not fetch and not marks:
+            self._moved(rows[-1]["id"])
+            return 0.0
+        failure = None
         try:
             heads = self.conns.heads([r["messageid"] for r in fetch]) if fetch else []
+        except NoConnection as e:
+            return self._trouble(e.error)
         except (OSError, NNTPError) as e:
             if isinstance(e, NNTPError) and e.code in LOGIN_CODES:
                 return self._trouble(e)
@@ -557,28 +607,47 @@ class Worker:
                 # verbinding). Deze portie daarom spot voor spot, tot en met de oudste spot erin.
                 self.careful_low = rows[-1]["id"]
                 return self._trouble(e)
-            if fetch and self._server_answers(spare):
-                return self._skip(fetch[0], e)
-            return self._trouble(e)
-        odd = [code for code, headers in heads if headers is None and code not in (430, 423, 0)]
-        if odd and len(fetch) > 1 and len(odd) * 10 > len(fetch):
-            # Veel vreemde antwoorden (server even druk, geen rechten): niets onthouden, en deze portie straks
-            # spot voor spot, zodat één spot met een vreemd antwoord hem niet steeds tegenhoudt
-            self.careful_low = rows[-1]["id"]
-            return self._trouble(NNTPError(odd[0], N_("Onverwacht antwoord van de server")))
-        if odd and len(fetch) == 1 and not self._server_answers(spare):
-            return self._trouble(NNTPError(odd[0], N_("Onverwacht antwoord van de server")))
-        t1 = time.monotonic()
-        docs = []
+            heads, failure = [(-1, None)], e   # geen antwoord op deze ene spot
+        bad = [(r, code) for r, (code, headers) in zip(fetch, heads)
+               if headers is None and code not in (430, 423, 0)]
+        counted = True
+        if bad:
+            err = failure or NNTPError(bad[0][1], N_("Onverwacht antwoord van de server"))
+            if not any(code in ANSWERED for code, _ in heads) and not self._server_answers(spares):
+                # Niets in deze portie kreeg een gewoon antwoord, en een andere spot ook niet: dan is niet te
+                # zeggen of het aan deze spots ligt of aan de server. Wachten en opnieuw, zonder iets te
+                # onthouden. Blijft het zo bij dezelfde spot, dan gaat hij apart zonder dat het meetelt en
+                # gaat de rest door (een spot die al apart stond meteen).
+                key = fetch[0]["id"]
+                self.strikes = (key, self.strikes[1] + 1 if self.strikes[0] == key else 1)
+                if len(fetch) > 1:
+                    self.careful_low = rows[-1]["id"]
+                    return self._trouble(err)
+                if self.strikes[1] < STRIKES and key not in self.waiting:
+                    return self._trouble(err)
+                counted = False
+            if len(self.waiting) + sum(1 for r, _ in bad if r["id"] not in self.waiting) > MAX_WAITING:
+                return self._trouble(err)   # zoveel spots zonder antwoord: dat ligt aan de server
+        t1, wall = time.monotonic(), time.time()   # het wachten op de server kan lang geduurd hebben
+        docs, recovered = [], False
         for r, (code, headers) in zip(fetch, heads):
-            if headers is None:
-                if code in (430, 423, 0):   # bestaat niet (meer) bij deze provider, of ongeldig message-id
-                    marks.append((r["id"], MISSING))
-                    continue
-                # Een vreemd antwoord bij alleen deze spot: overslaan, en na TRIES keer niet beschikbaar
-                if self._failed(r, f"{code}"):
-                    marks.append((r["id"], MISSING))
+            sid = r["id"]
+            if headers is None and code not in (430, 423, 0):
+                why = str(failure) or type(failure).__name__ if code < 0 else str(code)
+                if self._park(r, wall, counted, why):
+                    marks.append((sid, MISSING))
                 continue
+            was = self.waiting.get(sid)
+            if was is not None and was["tries"] and (not was["gone"] or was["fails"]):
+                recovered = True   # een spot die eerst geen antwoord gaf, krijgt het nu wel
+            if headers is None:
+                # Ongeldig message-id (0), of bestaat niet (meer) bij deze provider. Dat laatste is bij een
+                # nieuwe spot nog niet definitief (zie _gone)
+                if code == 0 or self._gone(r, wall):
+                    self._unpark(sid)
+                    marks.append((sid, MISSING))
+                continue
+            self._unpark(sid)
             text = ""
             try:
                 xml = spotnet.extract_xml_from_headers(headers)
@@ -587,17 +656,31 @@ class Worker:
             except Exception:  # noqa: BLE001 - onleesbare spot: zonder omschrijving
                 text = ""
             if not text:
-                marks.append((r["id"], EMPTY))
+                marks.append((sid, EMPTY))
                 continue
-            docs.append((r["id"], clean_text(r["title"], r["poster"], r["tag"], text)))
-            marks.append((r["id"], INDEXED))
+            docs.append((sid, clean_text(r["title"], r["poster"], r["tag"], text)))
+            marks.append((sid, INDEXED))
+        if recovered:
+            # De server geeft weer antwoord: wat verder nog zonder antwoord apart staat meteen opnieuw vragen
+            # (de volgende ronde, zie _idle). Mislukt dat, dan telt die extra poging niet mee (zie _park).
+            for e in self.waiting.values():
+                if e["next"] > wall and (not e["gone"] or e["fails"]):
+                    e["rush"], e["next"] = e["next"], wall   # rush: wanneer hij eigenlijk aan de beurt was
+            self.waiting_dirty = True
+        self.strikes = (0, 0)
         for _, status in marks:
             self.counts[status] = self.counts.get(status, 0) + 1
         self._moved(rows[-1]["id"])
-        self.backoff = self.backoff_delay = 0.0
-        self.state, self.error = "running", ""
+        if counted:
+            self.backoff = self.backoff_delay = 0.0
+            self.state, self.error = "running", ""
         self.last_written = time.monotonic()
-        self.store.save(docs, marks, self.progress())
+        meta = {"waiting": self._waiting_doc()} if self.waiting_dirty else None
+        self.waiting_dirty = False
+        self.store.save(docs, marks, self.progress(), meta)
+        if not counted:
+            # De spot staat apart, maar de server gaf niets bruikbaars: eerst wachten, dan pas de volgende
+            return self._trouble(err)
         # Processor en schijf sparen: na het verwerken even rusten (het wachten op de server telt niet mee)
         work = time.monotonic() - t1
         return min(work * (1 - CPU_SHARE) / CPU_SHARE, 2.0)
@@ -608,59 +691,153 @@ class Worker:
         if self.careful_low is not None and spot_id <= self.careful_low:
             self.careful_low = None
 
-    def _server_answers(self, spare: str | None) -> bool:
-        """Geeft de server een gewoon antwoord op een andere spot? Liefst een spot die al eerder lukte, anders
-        de volgende in de rij. Zo niet, dan ligt het aan de verbinding en niet aan die ene spot."""
-        row = self.store.c.execute(
+    def _server_answers(self, spares) -> bool:
+        """Geeft de server een gewoon antwoord op een andere spot? Om en om een spot die eerder lukte en de
+        volgende in de rij, hooguit PROBES stuks: ook zo'n spot kan zelf stil blijven. Antwoordt er geen, dan
+        is niet te zeggen dat het aan die ene spot ligt."""
+        known = [r[0] for r in self.store.c.execute(
             f"SELECT s.messageid FROM done d JOIN m.spots s ON s.id = d.id WHERE d.status = {INDEXED} "
-            f"ORDER BY d.id DESC LIMIT 1").fetchone()
-        mid = row[0] if row else spare
-        if not mid:
-            return False
+            f"ORDER BY d.id DESC LIMIT 2")]
+        other = [r["messageid"] for r in spares
+                 if r["id"] not in self.waiting and not r["hidden"] & HIDE_WITHDRAWN][:2]
+        mids = [m for pair in zip_longest(known, other) for m in pair if m][:PROBES]
+        for mid in mids:
+            try:
+                if self.conns.heads([mid])[0][0] in ANSWERED:
+                    return True
+            except NoConnection:
+                return False   # niet eens verbinding: de server of het netwerk
+            except (OSError, NNTPError):
+                continue       # ook deze blijft stil: de volgende proberen
+        return False
+
+    # --- spots die apart staan: later opnieuw vragen ---
+    def _load_waiting(self) -> tuple[str, dict[int, dict]]:
+        raw = self.store.get("waiting")
+        out: dict[int, dict] = {}
         try:
-            return self.conns.heads([mid])[0][0] in ANSWERED
-        except (OSError, NNTPError):
-            return False
+            for sid, (first, fails, gone, tries, nxt, last, sure) in (raw.get("spots") or {}).items():
+                out[int(sid)] = {"first": float(first), "fails": int(fails), "gone": float(gone),
+                                 "tries": int(tries), "next": float(nxt), "last": float(last), "sure": bool(sure)}
+            return str(raw.get("host") or ""), out
+        except (AttributeError, TypeError, ValueError):   # er staat (nog) niets, of iets onleesbaars
+            return "", {}
 
-    def _failed(self, row, why: str) -> bool:
-        """De server gaf bij deze ene spot geen antwoord. True: nu als niet beschikbaar onthouden (TRIES keer,
-        in aparte rondes). Anders deze ronde overslaan; de volgende ronde vraagt hem nog eens."""
-        n = self.fails[row["id"]] = self.fails.get(row["id"], 0) + 1
-        log.warning("Omschrijvingen ophalen: geen antwoord op spot %s (%s), %d van %d keer",
-                    row["messageid"], why, n, TRIES)
-        if n < TRIES:
-            return False
-        del self.fails[row["id"]]
-        if len(self.fails) > 10_000:   # geheugen begrenzen
-            self.fails.clear()
-        return True
+    def _waiting_doc(self) -> dict:
+        return {"host": self.waiting_host,
+                "spots": {str(sid): [int(e["first"]), e["fails"], int(e["gone"]), e["tries"], int(e["next"]),
+                                     int(e["last"]), int(e["sure"])] for sid, e in self.waiting.items()}}
 
-    def _skip(self, row, e: Exception) -> float:
-        """Eén spot liet de verbinding vastlopen, terwijl de server verder gewoon antwoordt: verder met de rest."""
-        why = f"{e.code} {e.msg}" if isinstance(e, NNTPError) else (str(e) or type(e).__name__)
-        marks = [(row["id"], MISSING)] if self._failed(row, why) else []
-        for _, status in marks:
-            self.counts[status] = self.counts.get(status, 0) + 1
-        self._moved(row["id"])
-        self.backoff = self.backoff_delay = 0.0
-        self.state, self.error = "running", ""
-        self.last_written = time.monotonic()
-        self.store.save([], marks, self.progress())
-        return 0.0
+    def _save_waiting(self):
+        self.waiting_dirty = False
+        self.store.put("waiting", self._waiting_doc())
+
+    def _parked(self, sid: int, wall: float) -> bool:
+        """Staat deze spot apart en is hij nog niet aan de beurt?"""
+        e = self.waiting.get(sid)
+        return e is not None and e["next"] > wall
+
+    def _unpark(self, sid: int):
+        if self.waiting.pop(sid, None) is not None:
+            self.waiting_dirty = True
+
+    def _entry(self, sid: int) -> dict:
+        self.waiting_dirty = True
+        return self.waiting.setdefault(sid, {"first": 0.0, "fails": 0, "gone": 0.0, "tries": 0, "next": 0.0,
+                                             "last": 0.0, "sure": False})
+
+    def _park(self, row, wall: float, counted: bool, why: str) -> bool:
+        """De server gaf op deze spot geen antwoord (te lang stil, verbinding weg, een vreemd antwoord). De spot
+        gaat apart en wordt later opnieuw gevraagd: na 15 minuten, 1 uur, 6 uur en dan per dag (RETRY).
+        True: nu opgeven en als niet beschikbaar onthouden. Dat gebeurt pas als de klok op GIVE_UP staat, en na
+        minstens MIN_FAILS keer. Een poging telt alleen (counted) als de server op dat moment andere spots wel
+        beantwoordde, en de klok loopt alleen tussen twee pogingen die zo telden: bij een storing staat hij
+        stil, en er wordt dan niets afgeschreven."""
+        e = self._entry(row["id"])
+        if "rush" in e:
+            # Extra poging omdat een andere spot weer lukte: telt niet mee en verschuift niets
+            was = e.pop("rush")
+            e["next"] = was if was > wall else wall + RETRY[0]
+            return False
+        e["tries"] += 1
+        if e["first"] and not (counted and e["sure"]):
+            e["first"] += max(wall - e["last"], 0.0)   # deze tussentijd telt niet: de klok stond stil
+        e["last"], e["sure"] = wall, counted
+        if counted:
+            e["first"] = e["first"] or wall
+            e["fails"] += 1
+            if wall - e["first"] >= GIVE_UP and e["fails"] >= MIN_FAILS:
+                del self.waiting[row["id"]]
+                log.warning("Omschrijvingen ophalen: spot %s gaf %d keer geen antwoord (%s), ook na %d uur "
+                            "niet: niet beschikbaar", row["messageid"], e["fails"], why, GIVE_UP // 3600)
+                return True
+        e["next"] = wall + RETRY[min(e["tries"], len(RETRY)) - 1]
+        if e["first"] and e["first"] + GIVE_UP > wall:
+            e["next"] = min(e["next"], e["first"] + GIVE_UP)   # de laatste poging valt op het eindpunt
+        log.warning("Omschrijvingen ophalen: geen antwoord op spot %s (%s); later opnieuw (poging %d%s)",
+                    row["messageid"], why, e["tries"], "" if counted else ", telt niet mee")
+        return False
+
+    def _gone(self, row, wall: float) -> bool:
+        """De server zegt dat hij deze spot niet heeft (430). True: dat is definitief. Bij een spot jonger
+        dan FRESH nog niet: een nieuw bericht staat niet meteen op alle servers van een provider. Die gaat
+        apart en wordt opnieuw gevraagd (RETRY), voor het laatst als hij FRESH oud is. Bij een datum in de
+        toekomst telt de tijd vanaf de eerste keer dat de server dit zei."""
+        sid = row["id"]
+        e = self.waiting.get(sid)
+        since = (e["gone"] if e else 0.0) or wall
+        born = min(sid >> ID_BITS, since)
+        if wall - born >= FRESH or (e is None and len(self.waiting) >= MAX_WAITING):
+            return True
+        e = self._entry(sid)
+        e.pop("rush", None)
+        e["first"], e["fails"], e["sure"] = 0.0, 0, False   # de server gaf nu wel antwoord: die klok begint opnieuw
+        e["gone"], e["last"] = since, wall
+        e["tries"] += 1
+        e["next"] = min(wall + RETRY[min(e["tries"], len(RETRY)) - 1], born + FRESH)
+        log.info("Omschrijvingen ophalen: nieuwe spot %s staat nog niet bij de provider; later opnieuw",
+                 row["messageid"])
+        return False
+
+    def _prune_waiting(self, low: int):
+        """Aan het begin van een ronde: spots die apart staan maar er niet meer bij horen (buiten de periode,
+        ingetrokken, uit de gewone database verdwenen of intussen verwerkt) tellen niet langer mee."""
+        if not self.waiting:
+            return
+        ids, keep = list(self.waiting), set()
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            q = ",".join("?" * len(part))
+            keep.update(r[0] for r in self.store.c.execute(
+                f"SELECT s.id FROM m.spots s WHERE s.id IN ({q}) AND s.id >= ? AND s.hidden & {HIDE_WITHDRAWN} = 0 "
+                f"AND NOT EXISTS (SELECT 1 FROM done d WHERE d.id = s.id)", (*part, low)))
+        if len(keep) != len(ids):
+            self.waiting = {sid: e for sid, e in self.waiting.items() if sid in keep}
+            self._save_waiting()
 
     def _idle(self, low: int) -> float:
-        """Alles in de periode is verwerkt. Nieuwe ronde (vanaf de nieuwste spot) na het gewone ophalen,
-        na RECHECK, of als de periode verandert (zie step)."""
+        """Alles in de periode is langs geweest. Nieuwe ronde (vanaf de nieuwste spot) na het gewone ophalen,
+        na RECHECK, als de periode verandert (zie step), of als een spot die apart staat aan de beurt is.
+        Klaar is het pas als er niets meer apart staat; anders "waiting"."""
         self.careful_low = None
-        if self.state != "done":
+        wall = time.time()
+        # Was een spot voor deze ronde al aan de beurt en kwam hij toch niet langs, dan hoort hij er niet meer
+        # bij. Zo kan zo'n spot nooit steeds opnieuw een ronde starten.
+        stale = [sid for sid, e in self.waiting.items() if e["next"] < self.pass_started]
+        for sid in stale:
+            del self.waiting[sid]
+        if stale or self.waiting_dirty:
+            self._save_waiting()
+        state = "waiting" if self.waiting else "done"
+        if self.state != state:
             self._recount(low)
-            self._set_state("done")
-        if self.conns and time.time() - self.pass_started > 60:
+            self._set_state(state)
+        if self.conns and wall - self.pass_started > 60:
             self.conns.close()
-        if time.time() - self.pass_started > RECHECK:
+        if wall - self.pass_started > RECHECK or any(e["next"] <= wall for e in self.waiting.values()):
             self.hi = None
             return 0.0
-        self._set_state("done")
+        self._set_state(state)
         return 30.0
 
     def _trouble(self, e: Exception) -> float:
@@ -856,7 +1033,7 @@ class DescIndexer:
         days = norm_days(s.get("desc_days"))
         enabled, paused, running = self.enabled(s), bool(meta.get("paused")), self.running()
         total = int(prog.get("total") or 0)
-        indexed, missing, empty = (int(prog.get(k) or 0) for k in ("indexed", "missing", "empty"))
+        indexed, missing, empty, waiting = (int(prog.get(k) or 0) for k in ("indexed", "missing", "empty", "waiting"))
         done = indexed + missing + empty
         if total:
             done = min(done, total)
@@ -875,17 +1052,19 @@ class DescIndexer:
             state = "starting"   # de bewaking start het ophaalproces binnen een paar seconden
         else:
             state = str(prog.get("state") or "starting")
-            if state == "done" and norm_days(meta.get("days", days)) != days:
+            if state in ("done", "waiting") and norm_days(meta.get("days", days)) != days:
                 state = "cleanup"  # net een andere periode gekozen: wordt zo bijgewerkt
         left = max(total - done, 0)
         return {"available": self.available, "enabled": enabled, "paused": paused, "running": running,
                 "exists": self.path.exists(), "size": db_size(self.path), "days": days,
                 "connections": norm_connections(s.get("desc_connections")), "state": state,
-                "total": total, "indexed": indexed, "missing": missing, "empty": empty, "done": done,
+                "total": total, "indexed": indexed, "missing": missing, "empty": empty, "waiting": waiting,
+                "done": done,
                 "pct": round(100 * done / total, 1) if total else (100.0 if state == "done" else 0.0),
                 "rate": round(rate) if state == "running" else 0,
                 "eta": int(left / rate) if state == "running" and rate > 0 else 0,
-                "complete": state == "done" or (total > 0 and left == 0),
+                # Klaar is het pas als er ook geen spots meer apart staan die later opnieuw gevraagd worden
+                "complete": not waiting and (state == "done" or (total > 0 and left == 0)),
                 "error": tr_msg(prog.get("error") or "") if state == "error" else ""}
 
     # --- zoeken (zie DB.query_spots) ---
