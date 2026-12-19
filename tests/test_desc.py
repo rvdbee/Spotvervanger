@@ -360,3 +360,97 @@ def test_nntp_heads_codes(world):
         out = n.heads(["a1@spot.net", "a7@spot.net", "ongeldig"])
     assert out[0][0] == 221 and any(k == "X-XML" for k, _ in out[0][1])
     assert out[1] == (430, None) and out[2] == (0, None)
+
+
+# --- een spot waarbij de server niet antwoordt (sinds 9.6.3) ---
+
+def steps_until_done(w: Worker, steps: int = 100) -> bool:
+    """Stappen tot de ronde klaar is. Het wachten na een fout (backoff) slaan we hier over."""
+    for _ in range(steps):
+        w.backoff = 0.0
+        w.step()
+        if w.state == "done":
+            return True
+    return False
+
+
+def new_round(db: DB, w: Worker):
+    """Zoals na het gewone ophalen: het ophaalproces begint een nieuwe ronde bij de nieuwste spot."""
+    last = int((db.runtime_get("sync") or {}).get("last_run") or 0)
+    db.runtime_set("sync", {"running": False, "last_run": max(int(time.time()), last) + 1})
+    w.step()                       # ziet het nieuwe ophalen: de ronde begint opnieuw
+    w.step()                       # opruimen en tellen
+    assert w.state == "running"
+
+
+def counts(w: Worker) -> dict:
+    return w.store.counts(0)
+
+
+def test_a_spot_the_server_never_answers_does_not_stop_the_rest(world, monkeypatch):
+    db, srv, tmp = world
+    monkeypatch.setattr(descindex, "TIMEOUT", 0.3)
+    srv.hang = {"a3@spot.net"}   # de server blijft stil op deze ene spot, ook bij elke volgende poging
+    w = Worker(str(tmp / "spots.db"), str(tmp / descindex.FILE_NAME))
+    assert steps_until_done(w)
+    # De rest is gewoon opgehaald, ook de oudere spot na a3; a3 zelf wordt deze ronde overgeslagen
+    assert counts(w) == {descindex.INDEXED: 3, descindex.MISSING: 1, descindex.EMPTY: 1, descindex.WITHDRAWN: 1}
+    c = client_for(tmp)
+    assert mids(search(c, "polder")) == ["a4@spot.net"]
+    # De volgende ronde probeert a3 nog eens; geeft hij weer niets, dan telt hij als niet beschikbaar
+    new_round(db, w)
+    assert steps_until_done(w)
+    assert counts(w)[descindex.MISSING] == 2 and w.careful_low is None
+    st = c.get("/api/desc").json()
+    assert st["complete"] and st["missing"] == 2
+    w.close()
+
+
+def test_a_server_that_is_down_skips_nothing(world, monkeypatch):
+    db, srv, tmp = world
+    monkeypatch.setattr(descindex, "TIMEOUT", 0.2)
+    srv.hang_seconds = 1.0
+    srv.hang = {f"{mid}@spot.net" for mid, *_ in SPOTS}   # alles blijft stil: dat ligt aan de verbinding
+    w = Worker(str(tmp / "spots.db"), str(tmp / descindex.FILE_NAME))
+    assert not steps_until_done(w, steps=6)
+    assert w.state == "error" and counts(w) == {} and not w.fails
+    # Werkt de server weer, dan komt alles gewoon binnen: er is niets overgeslagen of als ontbrekend onthouden
+    srv.hang = set()
+    assert steps_until_done(w)
+    assert counts(w) == {descindex.INDEXED: 4, descindex.MISSING: 1, descindex.EMPTY: 1, descindex.WITHDRAWN: 1}
+    w.close()
+
+
+def test_an_odd_answer_for_one_spot_does_not_stop_the_rest(world):
+    db, srv, tmp = world
+    srv.head_replies = {"a2@spot.net": b"503 backend timeout"}
+    w = Worker(str(tmp / "spots.db"), str(tmp / descindex.FILE_NAME))
+    assert steps_until_done(w)
+    assert counts(w) == {descindex.INDEXED: 3, descindex.MISSING: 1, descindex.EMPTY: 1, descindex.WITHDRAWN: 1}
+    new_round(db, w)
+    assert steps_until_done(w)
+    assert counts(w)[descindex.MISSING] == 2
+    w.close()
+
+
+def test_an_odd_answer_for_everything_is_a_server_problem(world):
+    db, srv, tmp = world
+    srv.head_replies = {f"{mid}@spot.net": b"503 backend timeout" for mid, *_ in SPOTS}
+    w = run_worker(tmp)
+    assert w.state == "error" and "503" in w.error and counts(w) == {}
+    w.close()
+
+
+def test_one_odd_answer_in_a_large_batch_is_skipped_at_once(world):
+    db, srv, tmp = world
+    # Veel spots in één portie, waarvan er één een vreemd antwoord krijgt: de rest gaat gewoon door
+    many = [(f"m{i}", f"Kustfilm {i} 1080p", f"Film nummer {i} over de kust.", 10, "films") for i in range(30)]
+    for mid, title, desc, *_ in many:
+        xml = _xml(title, desc)
+        srv.heads[f"{mid}@spot.net"] = ["Subject: " + title, "X-XML: " + xml]
+    add(db, many, art=3000)
+    srv.head_replies = {"m7@spot.net": b"503 backend timeout"}
+    w = Worker(str(tmp / "spots.db"), str(tmp / descindex.FILE_NAME))
+    assert steps_until_done(w)
+    assert counts(w)[descindex.INDEXED] == 4 + 29 and w.careful_low is None and w.fails
+    w.close()

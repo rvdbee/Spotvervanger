@@ -11,6 +11,10 @@ Standaard uit; aan te zetten in Instellingen. Opzet:
   (chronologisch), dus "nieuwste eerst" is gewoon achteruit lezen, net als bij de gewone zoekindex.
 - Tabel done: welke spots verwerkt zijn (in de index, niet meer bij de provider, zonder leesbare omschrijving of
   ingetrokken). Wat er niet meer is, wordt onthouden en niet steeds opnieuw gevraagd.
+- Antwoordt de server bij één spot niet (te lang stil, verbinding weg of een vreemd antwoord), dan mag die ene
+  spot het ophalen niet stilzetten (sinds 9.6.3): de portie gaat dan spot voor spot, zo'n spot wordt deze ronde
+  overgeslagen en telt na TRIES keer als niet beschikbaar. Alleen als de server ook een spot die eerder wel
+  werkte niet geeft, ligt het aan de verbinding: dan wachten en later opnieuw, zonder iets over te slaan.
 - Ophalen gebeurt in een apart proces met lage prioriteit (processor en schijf), met eigen verbindingen met de
   Usenet-server (standaard 2), nieuwste spots eerst, in porties. Het wacht zolang het gewone ophalen van spots
   loopt of SABnzbd aan het downloaden is (dat bepaalt het hoofdproces, zie DescIndexer). Pauzeren wordt in de
@@ -54,6 +58,10 @@ SEARCH_SECONDS = 3.0         # langer mag een zoekopdracht in de omschrijvingen 
 PROGRESS_STEPS = 20_000      # ...gecontroleerd na zoveel stappen van SQLite
 RECHECK = 6 * 3600           # ook zonder nieuwe spots af en toe nalopen of er iets ontbreekt
 ORPHANS_EVERY = 24 * 3600    # spots die uit de gewone database zijn verdwenen ook hier weghalen
+TIMEOUT = 30.0               # seconden wachten op de server voordat een verbinding als vastgelopen geldt
+TRIES = 2                    # zo vaak (in aparte rondes) mag één spot geen antwoord geven, daarna niet beschikbaar
+LOGIN_CODES = (480, 481, 482, 502)   # inloggen geweigerd: geldt voor alles, nooit voor één spot
+ANSWERED = (221, 430, 423)   # de server gaf een gewoon antwoord (de koppen, of: bestaat niet)
 
 # Status per spot in tabel done
 INDEXED, MISSING, EMPTY, WITHDRAWN = 1, 2, 3, 4
@@ -378,6 +386,8 @@ class Worker:
         self.counted_at = 0.0
         self.orphans_at = float(self.store.get("orphans_at", 0) or 0)
         self.last_written = 0.0
+        self.careful_low: int | None = None   # tot dit spot-id spot voor spot ophalen (zie _batch)
+        self.fails: dict[int, int] = {}       # spot-id: zo vaak gaf de server geen antwoord (zie _skip)
 
     def close(self):
         if self.conns:
@@ -462,7 +472,8 @@ class Worker:
             if self.conns:
                 self.conns.shutdown()
             host, port, ssl, user, password, size = key
-            self.conns = _Connections(lambda: NNTP(host, int(port), bool(ssl), user, password), size)
+            self.conns = _Connections(lambda: NNTP(host, int(port), bool(ssl), user, password, timeout=TIMEOUT),
+                                      size)
             self.conn_key = key
         if self._sync_run() != self.last_sync:
             self.hi = None  # er is net opgehaald: opnieuw vanaf de nieuwste spot, dan verder waar hij was
@@ -516,13 +527,17 @@ class Worker:
         return self.store.remove(ids)
 
     def _batch(self, low: int) -> float:
-        size = self.conns.size * BATCH_PER_CONNECTION
+        # Spot voor spot na een portie die vastliep; anders een portie per verbinding
+        careful = self.careful_low is not None
+        size = 1 if careful else self.conns.size * BATCH_PER_CONNECTION
         rows = self.store.c.execute(
             "SELECT s.id, s.messageid, s.title, s.poster, s.tag, s.hidden FROM m.spots s "
             "WHERE s.id < ? AND s.id >= ? AND NOT EXISTS (SELECT 1 FROM done d WHERE d.id = s.id) "
-            "ORDER BY s.id DESC LIMIT ?", (self.hi, low, size)).fetchall()
+            "ORDER BY s.id DESC LIMIT ?", (self.hi, low, size + 1 if careful else size)).fetchall()
         if not rows:
             return self._idle(low)
+        spare = rows[1]["messageid"] if careful and len(rows) > 1 else None  # om de server te toetsen
+        rows = rows[:size]
         # Snelheid over de hele ronde (ophalen, verwerken, opslaan en rusten), zodat de resterende tijd klopt.
         # Na een langere pauze (sync of download ging voor) begint de meting opnieuw.
         now = time.monotonic()
@@ -535,7 +550,24 @@ class Worker:
         try:
             heads = self.conns.heads([r["messageid"] for r in fetch]) if fetch else []
         except (OSError, NNTPError) as e:
+            if isinstance(e, NNTPError) and e.code in LOGIN_CODES:
+                return self._trouble(e)
+            if len(fetch) > 1:
+                # Eén spot kan een hele portie laten vastlopen (de server blijft stil of verbreekt de
+                # verbinding). Deze portie daarom spot voor spot, tot en met de oudste spot erin.
+                self.careful_low = rows[-1]["id"]
+                return self._trouble(e)
+            if fetch and self._server_answers(spare):
+                return self._skip(fetch[0], e)
             return self._trouble(e)
+        odd = [code for code, headers in heads if headers is None and code not in (430, 423, 0)]
+        if odd and len(fetch) > 1 and len(odd) * 10 > len(fetch):
+            # Veel vreemde antwoorden (server even druk, geen rechten): niets onthouden, en deze portie straks
+            # spot voor spot, zodat één spot met een vreemd antwoord hem niet steeds tegenhoudt
+            self.careful_low = rows[-1]["id"]
+            return self._trouble(NNTPError(odd[0], N_("Onverwacht antwoord van de server")))
+        if odd and len(fetch) == 1 and not self._server_answers(spare):
+            return self._trouble(NNTPError(odd[0], N_("Onverwacht antwoord van de server")))
         t1 = time.monotonic()
         docs = []
         for r, (code, headers) in zip(fetch, heads):
@@ -543,8 +575,10 @@ class Worker:
                 if code in (430, 423, 0):   # bestaat niet (meer) bij deze provider, of ongeldig message-id
                     marks.append((r["id"], MISSING))
                     continue
-                # Iets anders (server even druk, geen rechten): niet onthouden, straks opnieuw
-                return self._trouble(NNTPError(code, N_("Onverwacht antwoord van de server")))
+                # Een vreemd antwoord bij alleen deze spot: overslaan, en na TRIES keer niet beschikbaar
+                if self._failed(r, f"{code}"):
+                    marks.append((r["id"], MISSING))
+                continue
             text = ""
             try:
                 xml = spotnet.extract_xml_from_headers(headers)
@@ -559,7 +593,7 @@ class Worker:
             marks.append((r["id"], INDEXED))
         for _, status in marks:
             self.counts[status] = self.counts.get(status, 0) + 1
-        self.hi = rows[-1]["id"]
+        self._moved(rows[-1]["id"])
         self.backoff = self.backoff_delay = 0.0
         self.state, self.error = "running", ""
         self.last_written = time.monotonic()
@@ -568,9 +602,56 @@ class Worker:
         work = time.monotonic() - t1
         return min(work * (1 - CPU_SHARE) / CPU_SHARE, 2.0)
 
+    def _moved(self, spot_id: int):
+        """De ronde gaat verder onder spot_id; voorbij de portie die vastliep weer in gewone porties."""
+        self.hi = spot_id
+        if self.careful_low is not None and spot_id <= self.careful_low:
+            self.careful_low = None
+
+    def _server_answers(self, spare: str | None) -> bool:
+        """Geeft de server een gewoon antwoord op een andere spot? Liefst een spot die al eerder lukte, anders
+        de volgende in de rij. Zo niet, dan ligt het aan de verbinding en niet aan die ene spot."""
+        row = self.store.c.execute(
+            f"SELECT s.messageid FROM done d JOIN m.spots s ON s.id = d.id WHERE d.status = {INDEXED} "
+            f"ORDER BY d.id DESC LIMIT 1").fetchone()
+        mid = row[0] if row else spare
+        if not mid:
+            return False
+        try:
+            return self.conns.heads([mid])[0][0] in ANSWERED
+        except (OSError, NNTPError):
+            return False
+
+    def _failed(self, row, why: str) -> bool:
+        """De server gaf bij deze ene spot geen antwoord. True: nu als niet beschikbaar onthouden (TRIES keer,
+        in aparte rondes). Anders deze ronde overslaan; de volgende ronde vraagt hem nog eens."""
+        n = self.fails[row["id"]] = self.fails.get(row["id"], 0) + 1
+        log.warning("Omschrijvingen ophalen: geen antwoord op spot %s (%s), %d van %d keer",
+                    row["messageid"], why, n, TRIES)
+        if n < TRIES:
+            return False
+        del self.fails[row["id"]]
+        if len(self.fails) > 10_000:   # geheugen begrenzen
+            self.fails.clear()
+        return True
+
+    def _skip(self, row, e: Exception) -> float:
+        """Eén spot liet de verbinding vastlopen, terwijl de server verder gewoon antwoordt: verder met de rest."""
+        why = f"{e.code} {e.msg}" if isinstance(e, NNTPError) else (str(e) or type(e).__name__)
+        marks = [(row["id"], MISSING)] if self._failed(row, why) else []
+        for _, status in marks:
+            self.counts[status] = self.counts.get(status, 0) + 1
+        self._moved(row["id"])
+        self.backoff = self.backoff_delay = 0.0
+        self.state, self.error = "running", ""
+        self.last_written = time.monotonic()
+        self.store.save([], marks, self.progress())
+        return 0.0
+
     def _idle(self, low: int) -> float:
         """Alles in de periode is verwerkt. Nieuwe ronde (vanaf de nieuwste spot) na het gewone ophalen,
         na RECHECK, of als de periode verandert (zie step)."""
+        self.careful_low = None
         if self.state != "done":
             self._recount(low)
             self._set_state("done")
@@ -588,7 +669,7 @@ class Worker:
         if self.conns:
             self.conns.close()
         delay = min(max(self.backoff_delay * 2, 5.0), 300.0)
-        if isinstance(e, NNTPError) and e.code in (480, 481, 482, 502):  # inloggen geweigerd: niet blijven proberen
+        if isinstance(e, NNTPError) and e.code in LOGIN_CODES:  # inloggen geweigerd: niet blijven proberen
             delay = 300.0
         self.backoff_delay = delay
         self.backoff = time.monotonic() + delay
