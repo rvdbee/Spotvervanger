@@ -14,8 +14,10 @@ Standaard uit; aan te zetten in Instellingen. Opzet:
 - Antwoordt de server bij één spot niet (te lang stil, verbinding weg of een vreemd antwoord), dan mag die ene
   spot het ophalen niet stilzetten (sinds 9.6.3): de portie gaat dan spot voor spot en zo'n spot gaat apart
   (Worker.waiting, bewaard in meta). Hij wordt later opnieuw gevraagd (RETRY) en telt pas als niet beschikbaar
-  als hij GIVE_UP lang geen antwoord gaf terwijl de server andere spots wel beantwoordde. Is niet te zeggen of
-  het aan de spot of aan de server ligt, dan wachten en later opnieuw, zonder iets te onthouden.
+  als hij GIVE_UP lang geen antwoord gaf terwijl de server andere spots wel beantwoordde. Alleen wachttijd
+  tussen twee pogingen waarbij dat zo was telt mee; een storing, een onbereikbare server of een app die uit
+  stond niet (zie _park). Is niet te zeggen of het aan de spot of aan de server ligt, dan wachten en later
+  opnieuw, zonder iets te onthouden.
 - "Bestaat niet" (430) is bij een spot jonger dan FRESH nog niet definitief: een nieuw bericht staat niet meteen
   op alle servers van een provider. Zo'n spot gaat ook apart en wordt later opnieuw gevraagd.
 - Klaar is het pas als er geen spots meer apart staan (anders toestand "waiting").
@@ -64,14 +66,14 @@ PROGRESS_STEPS = 20_000      # ...gecontroleerd na zoveel stappen van SQLite
 RECHECK = 6 * 3600           # ook zonder nieuwe spots af en toe nalopen of er iets ontbreekt
 ORPHANS_EVERY = 24 * 3600    # spots die uit de gewone database zijn verdwenen ook hier weghalen
 TIMEOUT = 30.0               # seconden wachten op de server voordat een verbinding als vastgelopen geldt
-RETRY = (900, 3600, 6 * 3600, 86400)   # een spot die apart staat opnieuw vragen na 15 min, 1 uur, 6 uur, dan per dag
-GIVE_UP = 48 * 3600          # zo lang na de eerste keer zonder antwoord telt een spot als niet beschikbaar...
-MIN_FAILS = 4                # ...als hij minstens zo vaak geen antwoord gaf terwijl de server verder wel werkte
+RETRY = (900, 3600, 6 * 3600)   # een spot die apart staat opnieuw vragen na 15 min, 1 uur, en dan elke 6 uur
+GIVE_UP = 48 * 3600          # zoveel getelde wachttijd zonder antwoord: dan pas niet beschikbaar (zie _park)
 FRESH = 24 * 3600            # een spot jonger dan dit kan nog onderweg zijn: "bestaat niet" is dan niet definitief
 STRIKES = 5                  # zo vaak achter elkaar onduidelijk of het aan de spot of de server ligt: dan apart
 PROBES = 3                   # hooguit zoveel andere spots vragen om te zien of de server wel antwoordt
 MAX_WAITING = 2000           # staan er meer spots apart, dan ligt het aan de server: wachten, niets erbij zetten
 LOGIN_CODES = (480, 481, 482, 502)   # inloggen geweigerd: geldt voor alles, nooit voor één spot
+SESSION_CODES = LOGIN_CODES + (400, 483)   # ook als antwoord op één spot gaat dit over de verbinding zelf
 ANSWERED = (221, 430, 423)   # de server gaf een gewoon antwoord (de koppen, of: bestaat niet)
 
 # Status per spot in tabel done
@@ -415,11 +417,13 @@ class Worker:
         self.careful_low: int | None = None   # tot dit spot-id spot voor spot ophalen (zie _batch)
         self.strikes = (0, 0)                 # (spot-id, zo vaak) onduidelijk: de spot of de server? (zie _batch)
         # Spots die de server (nog) niet gaf en die later opnieuw gevraagd worden, per spot-id:
-        # first = begin van de klok: eerste keer geen antwoord terwijl de server verder werkte (0 = nog niet),
-        # fails = zo vaak, gone = eerste keer "bestaat niet" bij een nieuwe spot (0 = niet), tries = pogingen,
-        # next = volgende poging, last = vorige poging, sure = werkte de server toen verder wel (zie _park)
+        # clock = getelde wachttijd zonder antwoord in seconden, fails = zo vaak geen antwoord terwijl de server
+        # verder werkte, gone = eerste keer "bestaat niet" bij een nieuwe spot (0 = niet), tries = pogingen,
+        # next = volgende poging, last = vorige poging, wait = wachttijd die bij de volgende poging mag
+        # meetellen (0 = geen: de vorige poging telde niet, of de server had sindsdien een storing; zie _park)
         self.waiting_host, self.waiting = self._load_waiting()
         self.waiting_dirty = False
+        self.open = 0   # deze ronde opengelaten zonder apart te zetten (wachtlijst vol, zie _gone)
 
     def close(self):
         if self.conns:
@@ -453,7 +457,8 @@ class Worker:
     def progress(self) -> dict:
         return {"state": self.state, "error": self.error, "total": self.total,
                 "indexed": self.counts.get(INDEXED, 0), "missing": self.counts.get(MISSING, 0),
-                "empty": self.counts.get(EMPTY, 0), "waiting": len(self.waiting), "rate": round(self.rate, 1),
+                "empty": self.counts.get(EMPTY, 0), "waiting": len(self.waiting) + self.open,
+                "rate": round(self.rate, 1),
                 "at": int(time.time()), "pid": os.getpid()}
 
     def _set_state(self, state: str, error: str = ""):
@@ -536,6 +541,7 @@ class Worker:
             self.store.compact()
         self._prune_waiting(low)
         self._recount(low)
+        self.open = 0
         self.hi = 1 << 62
         self.pass_started = time.time()
         self.last_sync = self._sync_run()
@@ -598,16 +604,21 @@ class Worker:
         try:
             heads = self.conns.heads([r["messageid"] for r in fetch]) if fetch else []
         except NoConnection as e:
-            return self._trouble(e.error)
+            return self._trouble(e.error, down=True)
         except (OSError, NNTPError) as e:
-            if isinstance(e, NNTPError) and e.code in LOGIN_CODES:
-                return self._trouble(e)
+            if isinstance(e, NNTPError) and e.code in SESSION_CODES:
+                return self._trouble(e, down=True)
             if len(fetch) > 1:
                 # Eén spot kan een hele portie laten vastlopen (de server blijft stil of verbreekt de
                 # verbinding). Deze portie daarom spot voor spot, tot en met de oudste spot erin.
                 self.careful_low = rows[-1]["id"]
                 return self._trouble(e)
             heads, failure = [(-1, None)], e   # geen antwoord op deze ene spot
+        session = [code for code, headers in heads if headers is None and code in SESSION_CODES]
+        if session:
+            # "Eerst inloggen", "geen toegang", "dienst niet beschikbaar": dat zegt de server over de verbinding,
+            # ook als het het antwoord op één spot is. Wachten en opnieuw, niets onthouden (zoals 9.6.2)
+            return self._trouble(NNTPError(session[0], N_("Onverwacht antwoord van de server")), down=True)
         bad = [(r, code) for r, (code, headers) in zip(fetch, heads)
                if headers is None and code not in (430, 423, 0)]
         counted = True
@@ -622,12 +633,12 @@ class Worker:
                 self.strikes = (key, self.strikes[1] + 1 if self.strikes[0] == key else 1)
                 if len(fetch) > 1:
                     self.careful_low = rows[-1]["id"]
-                    return self._trouble(err)
+                    return self._trouble(err, down=True)
                 if self.strikes[1] < STRIKES and key not in self.waiting:
-                    return self._trouble(err)
+                    return self._trouble(err, down=True)
                 counted = False
             if len(self.waiting) + sum(1 for r, _ in bad if r["id"] not in self.waiting) > MAX_WAITING:
-                return self._trouble(err)   # zoveel spots zonder antwoord: dat ligt aan de server
+                return self._trouble(err, down=True)   # zoveel spots zonder antwoord: dat ligt aan de server
         t1, wall = time.monotonic(), time.time()   # het wachten op de server kan lang geduurd hebben
         docs, recovered = [], False
         for r, (code, headers) in zip(fetch, heads):
@@ -680,7 +691,7 @@ class Worker:
         self.store.save(docs, marks, self.progress(), meta)
         if not counted:
             # De spot staat apart, maar de server gaf niets bruikbaars: eerst wachten, dan pas de volgende
-            return self._trouble(err)
+            return self._trouble(err, down=True)
         # Processor en schijf sparen: na het verwerken even rusten (het wachten op de server telt niet mee)
         work = time.monotonic() - t1
         return min(work * (1 - CPU_SHARE) / CPU_SHARE, 2.0)
@@ -716,17 +727,17 @@ class Worker:
         raw = self.store.get("waiting")
         out: dict[int, dict] = {}
         try:
-            for sid, (first, fails, gone, tries, nxt, last, sure) in (raw.get("spots") or {}).items():
-                out[int(sid)] = {"first": float(first), "fails": int(fails), "gone": float(gone),
-                                 "tries": int(tries), "next": float(nxt), "last": float(last), "sure": bool(sure)}
+            for sid, (clock, fails, gone, tries, nxt, last, wait) in (raw.get("spots") or {}).items():
+                out[int(sid)] = {"clock": int(clock), "fails": int(fails), "gone": float(gone),
+                                 "tries": int(tries), "next": float(nxt), "last": float(last), "wait": int(wait)}
             return str(raw.get("host") or ""), out
         except (AttributeError, TypeError, ValueError):   # er staat (nog) niets, of iets onleesbaars
             return "", {}
 
     def _waiting_doc(self) -> dict:
         return {"host": self.waiting_host,
-                "spots": {str(sid): [int(e["first"]), e["fails"], int(e["gone"]), e["tries"], int(e["next"]),
-                                     int(e["last"]), int(e["sure"])] for sid, e in self.waiting.items()}}
+                "spots": {str(sid): [e["clock"], e["fails"], int(e["gone"]), e["tries"], int(e["next"]),
+                                     int(e["last"]), e["wait"]] for sid, e in self.waiting.items()}}
 
     def _save_waiting(self):
         self.waiting_dirty = False
@@ -743,16 +754,20 @@ class Worker:
 
     def _entry(self, sid: int) -> dict:
         self.waiting_dirty = True
-        return self.waiting.setdefault(sid, {"first": 0.0, "fails": 0, "gone": 0.0, "tries": 0, "next": 0.0,
-                                             "last": 0.0, "sure": False})
+        return self.waiting.setdefault(sid, {"clock": 0, "fails": 0, "gone": 0.0, "tries": 0, "next": 0.0,
+                                             "last": 0.0, "wait": 0})
 
     def _park(self, row, wall: float, counted: bool, why: str) -> bool:
         """De server gaf op deze spot geen antwoord (te lang stil, verbinding weg, een vreemd antwoord). De spot
-        gaat apart en wordt later opnieuw gevraagd: na 15 minuten, 1 uur, 6 uur en dan per dag (RETRY).
-        True: nu opgeven en als niet beschikbaar onthouden. Dat gebeurt pas als de klok op GIVE_UP staat, en na
-        minstens MIN_FAILS keer. Een poging telt alleen (counted) als de server op dat moment andere spots wel
-        beantwoordde, en de klok loopt alleen tussen twee pogingen die zo telden: bij een storing staat hij
-        stil, en er wordt dan niets afgeschreven."""
+        gaat apart en wordt later opnieuw gevraagd: na 15 minuten, 1 uur en dan elke 6 uur (RETRY).
+        True: nu opgeven en als niet beschikbaar onthouden. Dat gebeurt pas als de klok van de spot op GIVE_UP
+        staat. Die klok telt alleen wachttijd waarvan we weten dat het aan de spot lag:
+        - een poging telt alleen (counted) als de server op dat moment andere spots wel beantwoordde;
+        - meetellen mag alleen de wachttijd tussen twee pogingen die allebei zo telden;
+        - en nooit meer dan gepland was (wait). Kwam de poging later, omdat de app uit stond of de server
+          onbereikbaar was, dan telt die extra tijd dus niet;
+        - liet de server in de tussentijd een storing zien, dan telt die wachttijd helemaal niet (_trouble).
+        Zo schrijft een storing, hoe lang ook, nooit een spot af."""
         e = self._entry(row["id"])
         if "rush" in e:
             # Extra poging omdat een andere spot weer lukte: telt niet mee en verschuift niets
@@ -760,20 +775,18 @@ class Worker:
             e["next"] = was if was > wall else wall + RETRY[0]
             return False
         e["tries"] += 1
-        if e["first"] and not (counted and e["sure"]):
-            e["first"] += max(wall - e["last"], 0.0)   # deze tussentijd telt niet: de klok stond stil
-        e["last"], e["sure"] = wall, counted
+        delay = RETRY[min(e["tries"], len(RETRY)) - 1]
         if counted:
-            e["first"] = e["first"] or wall
+            e["clock"] += int(min(max(wall - e["last"], 0), e["wait"]))
             e["fails"] += 1
-            if wall - e["first"] >= GIVE_UP and e["fails"] >= MIN_FAILS:
+            if e["clock"] >= GIVE_UP:
                 del self.waiting[row["id"]]
-                log.warning("Omschrijvingen ophalen: spot %s gaf %d keer geen antwoord (%s), ook na %d uur "
-                            "niet: niet beschikbaar", row["messageid"], e["fails"], why, GIVE_UP // 3600)
+                log.warning("Omschrijvingen ophalen: spot %s gaf %d keer geen antwoord (%s), verspreid over "
+                            "%d uur waarin de server verder wel werkte: niet beschikbaar",
+                            row["messageid"], e["fails"], why, GIVE_UP // 3600)
                 return True
-        e["next"] = wall + RETRY[min(e["tries"], len(RETRY)) - 1]
-        if e["first"] and e["first"] + GIVE_UP > wall:
-            e["next"] = min(e["next"], e["first"] + GIVE_UP)   # de laatste poging valt op het eindpunt
+            delay = min(delay, max(GIVE_UP - e["clock"], 60))   # de laatste poging valt op het eindpunt
+        e["last"], e["wait"], e["next"] = wall, (delay if counted else 0), wall + delay
         log.warning("Omschrijvingen ophalen: geen antwoord op spot %s (%s); later opnieuw (poging %d%s)",
                     row["messageid"], why, e["tries"], "" if counted else ", telt niet mee")
         return False
@@ -782,16 +795,20 @@ class Worker:
         """De server zegt dat hij deze spot niet heeft (430). True: dat is definitief. Bij een spot jonger
         dan FRESH nog niet: een nieuw bericht staat niet meteen op alle servers van een provider. Die gaat
         apart en wordt opnieuw gevraagd (RETRY), voor het laatst als hij FRESH oud is. Bij een datum in de
-        toekomst telt de tijd vanaf de eerste keer dat de server dit zei."""
+        toekomst telt de tijd vanaf de eerste keer dat de server dit zei. Is de wachtlijst vol, dan blijft
+        zo'n spot gewoon open staan: de volgende ronde vraagt hem opnieuw (zie _idle)."""
         sid = row["id"]
         e = self.waiting.get(sid)
         since = (e["gone"] if e else 0.0) or wall
         born = min(sid >> ID_BITS, since)
-        if wall - born >= FRESH or (e is None and len(self.waiting) >= MAX_WAITING):
+        if wall - born >= FRESH:
             return True
+        if e is None and len(self.waiting) >= MAX_WAITING:
+            self.open += 1
+            return False
         e = self._entry(sid)
         e.pop("rush", None)
-        e["first"], e["fails"], e["sure"] = 0.0, 0, False   # de server gaf nu wel antwoord: die klok begint opnieuw
+        e["clock"], e["fails"], e["wait"] = 0, 0, 0   # de server gaf nu wel antwoord: die klok begint opnieuw
         e["gone"], e["last"] = since, wall
         e["tries"] += 1
         e["next"] = min(wall + RETRY[min(e["tries"], len(RETRY)) - 1], born + FRESH)
@@ -828,21 +845,28 @@ class Worker:
             del self.waiting[sid]
         if stale or self.waiting_dirty:
             self._save_waiting()
-        state = "waiting" if self.waiting else "done"
+        state = "waiting" if self.waiting or self.open else "done"
         if self.state != state:
             self._recount(low)
             self._set_state(state)
         if self.conns and wall - self.pass_started > 60:
             self.conns.close()
-        if wall - self.pass_started > RECHECK or any(e["next"] <= wall for e in self.waiting.values()):
+        if wall - self.pass_started > RECHECK or any(e["next"] <= wall for e in self.waiting.values()) \
+                or (self.open and wall - self.pass_started >= RETRY[0]):
             self.hi = None
             return 0.0
         self._set_state(state)
         return 30.0
 
-    def _trouble(self, e: Exception) -> float:
-        """Verbinding weg of een fout van de server: later opnieuw, steeds iets langer wachten (tot 5 minuten)."""
+    def _trouble(self, e: Exception, down: bool = False) -> float:
+        """Verbinding weg of een fout van de server: later opnieuw, steeds iets langer wachten (tot 5 minuten).
+        down: het ligt aan de server zelf (geen verbinding, inloggen geweigerd, geen bruikbaar antwoord). Voor
+        wat apart staat telt de lopende wachttijd dan niet mee (zie _park)."""
         log.warning("Omschrijvingen ophalen: %s", e)
+        if down and any(x["wait"] for x in self.waiting.values()):
+            for x in self.waiting.values():
+                x["wait"] = 0
+            self._save_waiting()
         if self.conns:
             self.conns.close()
         delay = min(max(self.backoff_delay * 2, 5.0), 300.0)
@@ -1055,16 +1079,21 @@ class DescIndexer:
             if state in ("done", "waiting") and norm_days(meta.get("days", days)) != days:
                 state = "cleanup"  # net een andere periode gekozen: wordt zo bijgewerkt
         left = max(total - done, 0)
+        # Klaar is het pas als er ook geen spots meer apart staan die later opnieuw gevraagd worden
+        complete = not waiting and (state == "done" or (total > 0 and left == 0))
+        # Naar beneden afgerond, en nooit 100 zolang het niet klaar is (7.499 van 7.500 is 99,9%)
+        pct = (1000 * done // total) / 10 if total else (100.0 if state == "done" else 0.0)
+        if not complete:
+            pct = min(pct, 99.9)
         return {"available": self.available, "enabled": enabled, "paused": paused, "running": running,
                 "exists": self.path.exists(), "size": db_size(self.path), "days": days,
                 "connections": norm_connections(s.get("desc_connections")), "state": state,
                 "total": total, "indexed": indexed, "missing": missing, "empty": empty, "waiting": waiting,
                 "done": done,
-                "pct": round(100 * done / total, 1) if total else (100.0 if state == "done" else 0.0),
+                "pct": pct,
                 "rate": round(rate) if state == "running" else 0,
                 "eta": int(left / rate) if state == "running" and rate > 0 else 0,
-                # Klaar is het pas als er ook geen spots meer apart staan die later opnieuw gevraagd worden
-                "complete": not waiting and (state == "done" or (total > 0 and left == 0)),
+                "complete": complete,
                 "error": tr_msg(prog.get("error") or "") if state == "error" else ""}
 
     # --- zoeken (zie DB.query_spots) ---

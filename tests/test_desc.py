@@ -362,10 +362,29 @@ def test_nntp_heads_codes(world):
     assert out[1] == (430, None) and out[2] == (0, None)
 
 
-
-
 # --- spots waarop de server geen antwoord geeft, en nieuwe spots die er nog niet zijn (sinds 9.6.3) ---
 HOUR = 3600
+
+
+class FakeClock:
+    """De klok van het ophaalproces, vooruit te zetten. De rest (de nep-server, de gewone database) merkt er
+    niets van."""
+
+    def __init__(self):
+        self.offset = 0.0
+
+    def time(self) -> float:
+        return time.time() + self.offset
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    c = FakeClock()
+    monkeypatch.setattr(descindex, "time", c)
+    return c
 
 
 def settle(w: Worker, steps: int = 200) -> bool:
@@ -375,27 +394,27 @@ def settle(w: Worker, steps: int = 200) -> bool:
         w.backoff = 0.0
         w.step()
         if w.hi is not None and w.state in ("done", "waiting") \
-                and not any(e["next"] <= time.time() for e in w.waiting.values()):
+                and not any(e["next"] <= descindex.time.time() for e in w.waiting.values()):
             return True
     return False
+
+
+def later(clock: FakeClock, w: Worker, hours: float, step: float = 0.5) -> bool:
+    """Zoveel uur verder, in stappen van een half uur. Het ophaalproces loopt steeds door, zoals in het echt.
+    False als het aan het eind niet tot rust is gekomen (de server werkt niet)."""
+    ok, left = True, hours
+    while left > 1e-9:
+        d = min(step, left)
+        clock.offset += d * HOUR
+        left -= d
+        ok = settle(w, 30)
+    return ok
 
 
 def new_round(db: DB, w: Worker) -> bool:
     """Zoals na het gewone ophalen: het ophaalproces begint een nieuwe ronde bij de nieuwste spot."""
     last = int((db.runtime_get("sync") or {}).get("last_run") or 0)
     db.runtime_set("sync", {"running": False, "last_run": max(int(time.time()), last) + 1})
-    return settle(w)
-
-
-def retry(w: Worker, hours: float = 0.0) -> bool:
-    """Alsof de wachttijd voorbij is: alles wat apart staat is aan de beurt. Met hours is ook de eerste keer
-    zonder antwoord (of zonder bericht) zoveel uur geleden."""
-    w.pass_started -= 10
-    for e in w.waiting.values():
-        e["next"] = time.time() - 1
-        for k in ("first", "gone"):
-            if e[k]:
-                e[k] -= hours * HOUR
     return settle(w)
 
 
@@ -417,6 +436,15 @@ def status_while_running(db: DB, tmp) -> dict:
     return d.status()
 
 
+def closed_port() -> int:
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port   # daar luistert niets: verbinden lukt niet
+
+
 @pytest.fixture
 def twenty(tmp_path):
     """Twintig spots van een paar dagen oud, p00 (de nieuwste) tot en met p19, elk met een omschrijving."""
@@ -436,12 +464,17 @@ def more(db: DB, srv: FakeNNTPServer, prefix: str, n: int, age: float, art: int 
         if on_server:
             srv.heads[mid] = ["Subject: " + title, "X-XML: " + _xml(title, f"Tekst met kenwoord{prefix}{i:02d} erin.")]
         headers.append(SpotHeader(messageid=mid, title=title, tag="", poster="Zeemeeuw", hcat=0,
-                                  subcats={"a": [9], "z": [0]}, size=1 << 30, stamp=int(NOW - age - i * 60),
-                                  artnum=art + n - i))
+                                  subcats={"a": [9], "z": [0]}, size=1 << 30,
+                                  stamp=int(descindex.time.time() - age - i * 60), artnum=art + n - i))
     db.add_spots(headers, genre_of)
 
 
-def test_a_spot_the_server_never_answers_does_not_stop_the_rest(world, monkeypatch):
+def fault(n: int = 20, first: int = 5, reply: bytes = b"503 backend timeout") -> dict:
+    """De server geeft op p05 tot en met p19 een fout, op p00 tot en met p04 gewoon antwoord."""
+    return {f"p{i:02d}@spot.net": reply for i in range(first, n)}
+
+
+def test_a_spot_the_server_never_answers_does_not_stop_the_rest(world, monkeypatch, clock):
     db, srv, tmp = world
     monkeypatch.setattr(descindex, "TIMEOUT", 0.5)
     srv.hang = {"a3@spot.net"}   # de server blijft stil op deze ene spot, ook bij elke volgende poging
@@ -450,7 +483,7 @@ def test_a_spot_the_server_never_answers_does_not_stop_the_rest(world, monkeypat
     # De rest is gewoon opgehaald, ook de oudere spot na a3. a3 zelf staat apart, niet als "niet beschikbaar"
     assert counts(w) == {INDEXED: 3, MISSING: 1, EMPTY: 1, WITHDRAWN: 1}
     e = apart(w, db, "a3")
-    assert e["fails"] == 1 and e["first"] and e["next"] > time.time() + 600 and w.state == "waiting"
+    assert e["fails"] == 1 and e["clock"] == 0 and e["next"] > clock.time() + 600 and w.state == "waiting"
     c = client_for(tmp)
     assert mids(search(c, "polder")) == ["a4@spot.net"]
     # Eerlijk over de stand: nog niet klaar, ook niet in de zoekregel
@@ -461,91 +494,116 @@ def test_a_spot_the_server_never_answers_does_not_stop_the_rest(world, monkeypat
     srv.commands.clear()
     assert new_round(db, w) and w.state == "waiting"
     assert not any("a3@spot.net" in cmd for cmd in srv.commands)
-    # Is hij aan de beurt en blijft de server stil, dan blijft hij apart staan, hoe vaak ook
-    for n in (2, 3):
-        assert retry(w)
-        assert apart(w, db, "a3")["fails"] == n and counts(w)[MISSING] == 1 and w.state == "waiting"
-    # Pas 48 uur na de eerste keer telt hij als niet beschikbaar; dan is het ook echt klaar
-    assert retry(w, hours=49)
-    assert w.state == "done" and not w.waiting and counts(w)[MISSING] == 2 and w.careful_low is None
-    st = status_while_running(db, tmp)
-    assert st["state"] == "done" and st["complete"] and st["waiting"] == 0 and st["missing"] == 2
-    w.close()
-
-
-def test_the_clock_stands_still_while_the_server_is_down(world, monkeypatch):
-    db, srv, tmp = world
-    monkeypatch.setattr(descindex, "TIMEOUT", 0.5)
-    srv.hang_seconds = 1.0
-    srv.hang = {"a3@spot.net"}
-    w = worker(tmp)
-    assert settle(w)
-    for _ in range(3):
-        assert retry(w)
-    e = apart(w, db, "a3")
-    assert e["fails"] == 4 and e["sure"]
-    # Dan ligt de hele server er drie dagen uit: ook de spots die eerder lukten blijven stil. Die pogingen
-    # tellen niet mee en de klok loopt niet door
-    srv.hang = {f"{mid}@spot.net" for mid, *_ in SPOTS}
-    e["last"] -= 72 * HOUR
-    e["first"] -= 72 * HOUR
-    assert retry(w)
-    e = apart(w, db, "a3")
-    assert e["fails"] == 4 and not e["sure"] and counts(w)[MISSING] == 1
-    # Een dag later werkt de server weer, maar deze spot blijft stil. Hij wordt niet meteen afgeschreven: de
-    # klok gaat verder waar hij stond (ook de tijd tot deze poging telt niet, want wanneer de storing voorbij
-    # was is niet bekend)
-    srv.hang = {"a3@spot.net"}
-    e["last"] -= 24 * HOUR
-    e["first"] -= 24 * HOUR
-    assert retry(w)
-    e = apart(w, db, "a3")
-    assert e["fails"] == 5 and e["sure"] and time.time() - e["first"] < HOUR and counts(w)[MISSING] == 1
-    # Pas na 48 uur waarin de server verder wel werkte telt hij als niet beschikbaar
-    assert retry(w, hours=49)
-    assert w.state == "done" and not w.waiting and counts(w)[MISSING] == 2
-    w.close()
-
-
-def test_a_silent_spot_that_answers_later_is_indexed(world, monkeypatch):
-    db, srv, tmp = world
-    monkeypatch.setattr(descindex, "TIMEOUT", 0.5)
-    srv.hang = {"a3@spot.net"}
-    w = worker(tmp)
-    assert settle(w) and apart(w, db, "a3")
+    # Na een kwartier en na een uur wel, en hij blijft apart staan zolang de server stil blijft
+    assert later(clock, w, 0.3) and apart(w, db, "a3")["fails"] == 2
+    assert later(clock, w, 1.1) and apart(w, db, "a3")["fails"] == 3
+    assert counts(w)[MISSING] == 1 and w.state == "waiting" and w.careful_low is None
+    # Geeft de server hem later alsnog, dan komt hij er gewoon bij
     srv.hang = set()
-    assert retry(w, hours=49)   # ook na lange tijd: geeft de server hem alsnog, dan komt hij er gewoon bij
+    assert later(clock, w, 6.1)
     assert w.state == "done" and not w.waiting and counts(w)[INDEXED] == 4 and counts(w)[MISSING] == 1
-    assert mids(search(client_for(tmp), "tweede aflevering")) == ["a3@spot.net"]
+    assert mids(search(c, "tweede aflevering")) == ["a3@spot.net"]
+    st = status_while_running(db, tmp)
+    assert st["state"] == "done" and st["complete"] and st["waiting"] == 0 and st["pct"] == 100.0
     w.close()
 
 
-def test_temporary_server_errors_never_drop_descriptions(twenty):
+def test_only_after_48_hours_without_an_answer_a_spot_counts_as_missing(twenty, clock):
+    db, srv, tmp = twenty
+    srv.head_replies = {"p07@spot.net": b"503 backend timeout"}   # blijft zo, terwijl de server verder werkt
+    w = worker(tmp)
+    assert settle(w) and counts(w) == {INDEXED: 19}
+    assert later(clock, w, 47.5)
+    e = apart(w, db, "p07")
+    assert e["fails"] >= 10 and e["clock"] >= 43 * HOUR and counts(w) == {INDEXED: 19} and w.state == "waiting"
+    assert later(clock, w, 1)
+    assert counts(w) == {INDEXED: 19, MISSING: 1} and not w.waiting and w.state == "done"
+    assert status_while_running(db, tmp)["complete"]
+    w.close()
+
+
+def test_temporary_server_errors_never_drop_descriptions(twenty, clock):
     db, srv, tmp = twenty
     # De server geeft op 15 van de 20 spots tijdelijk een fout, op de andere 5 gewoon antwoord
-    srv.head_replies = {f"p{i:02d}@spot.net": b"503 backend timeout" for i in range(5, 20)}
+    srv.head_replies = fault()
     w = worker(tmp)
     assert settle(w)
     assert counts(w) == {INDEXED: 5} and len(w.waiting) == 15 and w.state == "waiting"
     st = status_while_running(db, tmp)
     assert not st["complete"] and st["pct"] == 25.0 and st["waiting"] == 15 and st["missing"] == 0
-    # Hoeveel rondes de storing ook duurt: er wordt niets als "niet beschikbaar" onthouden
+    # Hoeveel rondes er ook komen (na elk ophalen van spots): er wordt niets als "niet beschikbaar" onthouden
     for _ in range(4):
-        assert new_round(db, w) and retry(w)
+        assert new_round(db, w)
+    assert later(clock, w, 30)
     assert counts(w) == {INDEXED: 5} and len(w.waiting) == 15
     # Ook na een herstart staan ze nog apart, met dezelfde klok
-    first = {sid: int(e["first"]) for sid, e in w.waiting.items()}
+    clocks = {sid: e["clock"] for sid, e in w.waiting.items()}
     w.close()
     w = worker(tmp)
-    assert {sid: int(e["first"]) for sid, e in w.waiting.items()} == first and all(first.values())
+    assert {sid: e["clock"] for sid, e in w.waiting.items()} == clocks and min(clocks.values()) > 20 * HOUR
     assert settle(w) and w.state == "waiting" and counts(w) == {INDEXED: 5}
     # Werkt de server weer, dan komt alles alsnog binnen
     srv.head_replies = {}
-    assert retry(w)
+    assert later(clock, w, 6.1)
     assert counts(w) == {INDEXED: 20} and not w.waiting and w.state == "done"
     st = status_while_running(db, tmp)
     assert st["complete"] and st["pct"] == 100.0
     assert mids(search(client_for(tmp), "kenwoordp17")) == ["p17@spot.net"]
+    w.close()
+
+
+def test_an_unreachable_server_does_not_run_the_clock(twenty, monkeypatch, clock):
+    db, srv, tmp = twenty
+    monkeypatch.setattr(descindex, "TIMEOUT", 0.5)
+    srv.head_replies = fault()
+    w = worker(tmp)
+    assert settle(w) and later(clock, w, 0.3) and later(clock, w, 1.1)
+    assert {e["fails"] for e in w.waiting.values()} == {3}
+    assert later(clock, w, 5.5)   # vlak voor de vierde poging...
+    # ...is de server 42 uur helemaal onbereikbaar
+    db.save_settings({"nntp_port": closed_port()})
+    assert not later(clock, w, 42, step=3)
+    assert w.state == "error" and counts(w) == {INDEXED: 5} and len(w.waiting) == 15
+    # Daarna geven die 15 nog één keer een fout. De storing telde niet mee: er wordt niets afgeschreven
+    db.save_settings({"nntp_port": srv.port})
+    assert settle(w)
+    assert counts(w) == {INDEXED: 5} and len(w.waiting) == 15 and w.state == "waiting"
+    assert max(e["clock"] for e in w.waiting.values()) < 2 * HOUR
+    # En als alles weer werkt, komen ze gewoon binnen, ook na een herstart
+    srv.head_replies = {}
+    assert later(clock, w, 6.1)
+    assert counts(w) == {INDEXED: 20} and not w.waiting and w.state == "done"
+    w.close()
+    w = worker(tmp)
+    assert settle(w) and counts(w) == {INDEXED: 20} and w.state == "done"
+    w.close()
+
+
+def test_an_app_that_was_off_does_not_run_the_clock(twenty, clock):
+    db, srv, tmp = twenty
+    srv.head_replies = fault()
+    w = worker(tmp)
+    assert settle(w) and later(clock, w, 0.3) and later(clock, w, 1.1)
+    w.close()
+    clock.offset += 60 * HOUR   # de app staat ruim twee dagen uit
+    w = worker(tmp)
+    assert settle(w)
+    # Alleen de wachttijd die gepland was (6 uur) telt, niet de tijd dat de app uit stond
+    assert counts(w) == {INDEXED: 5} and len(w.waiting) == 15
+    assert {e["clock"] for e in w.waiting.values()} == {int(1.25 * HOUR) + 6 * HOUR}
+    w.close()
+
+
+def test_login_answers_are_about_the_server_not_the_spot(twenty, clock):
+    db, srv, tmp = twenty
+    # De verbinding lukt, maar op 15 spots zegt de server "eerst inloggen" (480)
+    srv.head_replies = fault(reply=b"480 authentication required")
+    w = worker(tmp)
+    assert not later(clock, w, 50, step=5)
+    # Dat ligt aan de verbinding: wachten en opnieuw, niets apart en niets onthouden (zoals 9.6.2)
+    assert w.state == "error" and "480" in w.error and counts(w) == {} and not w.waiting
+    srv.head_replies = {}
+    assert settle(w) and counts(w) == {INDEXED: 20} and w.state == "done"
     w.close()
 
 
@@ -576,7 +634,7 @@ def test_a_silent_spot_goes_apart_when_the_spot_used_as_a_check_is_silent_too(tw
 
 def test_a_server_that_is_down_drops_nothing(world, monkeypatch):
     db, srv, tmp = world
-    monkeypatch.setattr(descindex, "TIMEOUT", 0.2)
+    monkeypatch.setattr(descindex, "TIMEOUT", 0.3)
     srv.hang_seconds = 1.0
     srv.hang = {f"{mid}@spot.net" for mid, *_ in SPOTS}   # alles blijft stil: dat ligt aan de server
     w = worker(tmp)
@@ -589,7 +647,7 @@ def test_a_server_that_is_down_drops_nothing(world, monkeypatch):
     w.close()
 
 
-def test_when_it_stays_unclear_a_spot_goes_apart_without_counting(world, monkeypatch):
+def test_when_it_stays_unclear_a_spot_goes_apart_without_counting(world, monkeypatch, clock):
     db, srv, tmp = world
     monkeypatch.setattr(descindex, "TIMEOUT", 0.2)
     srv.hang_seconds = 0.6
@@ -602,26 +660,47 @@ def test_when_it_stays_unclear_a_spot_goes_apart_without_counting(world, monkeyp
             break
     # De nieuwste spot gaat apart zodat de rest verder kan, maar het telt niet: de klok loopt niet
     e = apart(w, db, "a1")
-    assert len(w.waiting) == 1 and e["fails"] == 0 and e["first"] == 0 and counts(w) == {}
+    assert len(w.waiting) == 1 and e["fails"] == 0 and e["clock"] == 0 and e["wait"] == 0 and counts(w) == {}
     # Ook als dat dagen zo blijft, telt hij nooit als niet beschikbaar
-    e["next"], w.hi = 0, None
-    for _ in range(2):
-        w.backoff = 0.0
-        w.step()
+    for _ in range(3):
+        clock.offset += 30 * HOUR
+        w.hi = None
+        for _ in range(2):
+            w.backoff = 0.0
+            w.step()
     e = apart(w, db, "a1")
-    assert e["fails"] == 0 and e["first"] == 0 and e["tries"] == 2 and counts(w) == {}
+    assert e["fails"] == 0 and e["clock"] == 0 and e["tries"] == 4 and counts(w) == {}
+    w.close()
+
+
+def test_a_silent_spot_is_not_dropped_while_the_whole_server_is_silent(world, monkeypatch, clock):
+    db, srv, tmp = world
+    monkeypatch.setattr(descindex, "TIMEOUT", 0.3)
+    srv.hang_seconds = 1.0
+    srv.hang = {"a3@spot.net"}
+    w = worker(tmp)
+    assert settle(w) and later(clock, w, 0.3) and later(clock, w, 1.1)
+    e = apart(w, db, "a3")
+    assert e["fails"] == 3 and e["clock"] == int(1.25 * HOUR) and e["wait"] == 6 * HOUR
+    # Dan blijft de hele server stil, ook op de spots die eerder lukten: die poging telt niet mee...
+    srv.hang = {f"{mid}@spot.net" for mid, *_ in SPOTS}
+    later(clock, w, 6.1, step=6.1)
+    e = apart(w, db, "a3")
+    assert e["fails"] == 3 and e["clock"] == int(1.25 * HOUR) and e["wait"] == 0 and counts(w)[MISSING] == 1
+    # ...en de wachttijd erna ook niet: pas tussen twee pogingen waarbij de server verder werkte loopt de klok
+    srv.hang = {"a3@spot.net"}
+    assert later(clock, w, 6.1, step=6.1)
+    e = apart(w, db, "a3")
+    assert e["fails"] == 4 and e["clock"] == int(1.25 * HOUR) and e["wait"] == 6 * HOUR
+    assert later(clock, w, 6.1, step=6.1)
+    assert apart(w, db, "a3")["clock"] == int(7.25 * HOUR) and counts(w)[MISSING] == 1
     w.close()
 
 
 def test_no_connection_is_never_blamed_on_a_spot(world, monkeypatch):
     db, srv, tmp = world
     monkeypatch.setattr(descindex, "TIMEOUT", 0.5)   # Windows wacht anders seconden op een poort waar niets luistert
-    import socket
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    closed_port = s.getsockname()[1]
-    s.close()
-    db.save_settings({"nntp_port": closed_port})   # daar luistert niets: verbinden lukt niet
+    db.save_settings({"nntp_port": closed_port()})
     w = worker(tmp)
     assert not settle(w, steps=descindex.STRIKES + 2)
     assert w.state == "error" and counts(w) == {} and not w.waiting and w.strikes == (0, 0)
@@ -662,7 +741,7 @@ def test_one_odd_answer_in_a_large_batch_goes_apart_at_once(world):
 def test_too_many_spots_without_an_answer_is_a_server_problem(twenty, monkeypatch):
     db, srv, tmp = twenty
     monkeypatch.setattr(descindex, "MAX_WAITING", 3)
-    srv.head_replies = {f"p{i:02d}@spot.net": b"503 backend timeout" for i in range(5, 20)}
+    srv.head_replies = fault()
     w = run_worker(tmp)
     # Zoveel spots apart zetten doet de app niet: wachten en later opnieuw, zonder iets te onthouden
     assert w.state == "error" and "503" in w.error and counts(w) == {} and not w.waiting
@@ -671,25 +750,45 @@ def test_too_many_spots_without_an_answer_is_a_server_problem(twenty, monkeypatc
     w.close()
 
 
-def test_when_one_spot_answers_again_the_others_are_asked_at_once(twenty):
+def test_a_full_waiting_list_does_not_write_off_a_new_spot(twenty, monkeypatch, clock):
+    db, srv, tmp = twenty
+    monkeypatch.setattr(descindex, "MAX_WAITING", 3)
+    srv.head_replies = fault(first=17)   # drie spots zonder antwoord: de wachtlijst is vol
+    w = worker(tmp)
+    assert settle(w) and len(w.waiting) == 3 and counts(w) == {INDEXED: 17}
+    # Een spot van twee minuten oud die de server nog niet heeft (430) past er niet meer bij. Hij wordt niet
+    # afgeschreven: hij blijft open staan en telt mee als "later opnieuw"
+    more(db, srv, "n", 1, age=120, art=5000, on_server=False)
+    assert new_round(db, w)
+    assert counts(w) == {INDEXED: 17} and w.state == "waiting" and w.open == 1
+    st = status_while_running(db, tmp)
+    assert st["waiting"] == 4 and not st["complete"]
+    # Heeft de server hem later wel, dan komt hij er gewoon bij
+    srv.heads["n00@spot.net"] = ["X-XML: " + _xml("Kustlijn 2026", "Over een vuurtoren op een eiland.")]
+    assert later(clock, w, 0.5)
+    assert counts(w) == {INDEXED: 18} and mids(search(client_for(tmp), "vuurtoren")) == ["n00@spot.net"]
+    w.close()
+
+
+def test_when_one_spot_answers_again_the_others_are_asked_at_once(twenty, clock):
     db, srv, tmp = twenty
     srv.head_replies = {"p05@spot.net": b"503 backend timeout", "p06@spot.net": b"503 backend timeout"}
     w = worker(tmp)
     assert settle(w) and len(w.waiting) == 2
     # p05 is aan de beurt en lukt nu; p06 is nog lang niet aan de beurt, maar wordt dan meteen ook gevraagd
     del srv.head_replies["p05@spot.net"]
+    before = dict(apart(w, db, "p06"))
     w.pass_started -= 10
-    apart(w, db, "p05")["next"] = time.time() - 1
+    apart(w, db, "p05")["next"] = clock.time() - 1
     srv.commands.clear()
     assert settle(w)
     assert "HEAD <p06@spot.net>" in srv.commands and apart(w, db, "p05") is None
     # Die extra poging telt niet mee en verschuift niets: p06 staat nog net zo apart
-    e = apart(w, db, "p06")
-    assert e["fails"] == 1 and e["tries"] == 1 and e["next"] > time.time() + 600 and w.state == "waiting"
+    assert apart(w, db, "p06") == before and w.state == "waiting"
     w.close()
 
 
-def test_a_new_spot_the_server_does_not_have_yet_is_asked_again(world):
+def test_a_new_spot_the_server_does_not_have_yet_is_asked_again(world, clock):
     db, srv, tmp = world
     w = worker(tmp)
     assert settle(w) and w.state == "done"
@@ -699,30 +798,29 @@ def test_a_new_spot_the_server_does_not_have_yet_is_asked_again(world):
     more(db, srv, "b", 1, age=120, art=5000, on_server=False)
     assert new_round(db, w)
     e = apart(w, db, "b00")
-    assert e["gone"] and e["fails"] == 0 and e["next"] > time.time() + 600 and counts(w)[MISSING] == 1
+    assert e["gone"] and e["fails"] == 0 and e["next"] > clock.time() + 600 and counts(w)[MISSING] == 1
     assert w.state == "waiting" and not status_while_running(db, tmp)["complete"]
     # Later staat hij er wel: dan komt hij gewoon in de zoekdatabase
     srv.heads["b00@spot.net"] = ["X-XML: " + _xml("Kustlijn 2026", "Over een vuurtoren op een eiland.")]
-    assert retry(w)
+    assert later(clock, w, 0.3)
     assert w.state == "done" and not w.waiting and mids(search(client_for(tmp), "vuurtoren")) == ["b00@spot.net"]
     w.close()
 
 
-def test_a_new_spot_that_stays_away_counts_as_missing_after_a_day(world):
+def test_a_new_spot_that_stays_away_counts_as_missing_after_a_day(world, clock):
     db, srv, tmp = world
     w = worker(tmp)
     assert settle(w)
     more(db, srv, "b", 1, age=120, art=5000, on_server=False)
     assert new_round(db, w) and apart(w, db, "b00")
     # Opnieuw gevraagd en nog steeds niet: zolang de spot jonger is dan een dag blijft hij apart staan
-    assert retry(w, hours=5)
+    assert later(clock, w, 23.5)
     e = apart(w, db, "b00")
-    assert e["tries"] == 2 and counts(w)[MISSING] == 1 and w.state == "waiting"
-    # De laatste poging valt als de spot een dag oud is
+    assert e["tries"] >= 5 and counts(w)[MISSING] == 1 and w.state == "waiting"
+    # De laatste poging valt als de spot een dag oud is: dan telt "bestaat niet" wel
     born = db.get_spot("b00@spot.net")["id"] >> descindex.ID_BITS
     assert e["next"] <= born + descindex.FRESH
-    # Een dag na de eerste keer: nu telt "bestaat niet" wel
-    assert retry(w, hours=20)
+    assert later(clock, w, 1)
     assert w.state == "done" and not w.waiting and counts(w)[MISSING] == 2
     w.close()
 
@@ -730,7 +828,7 @@ def test_a_new_spot_that_stays_away_counts_as_missing_after_a_day(world):
 def test_another_usenet_server_is_asked_everything_again(twenty):
     db, srv, tmp = twenty
     good = dict(srv.heads)
-    srv.head_replies = {f"p{i:02d}@spot.net": b"503 backend timeout" for i in range(5, 20)}
+    srv.head_replies = fault()
     w = worker(tmp)
     assert settle(w) and len(w.waiting) == 15
     other = FakeNNTPServer("free.pt", [], good, {})
@@ -764,3 +862,22 @@ def test_a_spot_that_leaves_the_period_no_longer_waits(world, monkeypatch):
     assert settle(w)
     assert not w.waiting and w.state == "done" and status_while_running(db, tmp)["complete"]
     w.close()
+
+
+def test_percentage_is_never_100_before_it_is_done(tmp_path):
+    db = DB(tmp_path / "spots.db")
+    db.save_settings({"nntp_host": "news.example", "nntp_user": "u", "desc_search": True})
+    st = Store(tmp_path / descindex.FILE_NAME)
+    st.put("progress", {"state": "waiting", "total": 7500, "indexed": 7499, "missing": 0, "empty": 0, "waiting": 1})
+    st.close()
+    out = status_while_running(db, tmp_path)
+    assert out["pct"] == 99.9 and not out["complete"] and out["done"] == 7499
+    st = Store(tmp_path / descindex.FILE_NAME)
+    st.put("progress", {"state": "running", "total": 3, "indexed": 2, "missing": 0, "empty": 0})
+    st.close()
+    assert status_while_running(db, tmp_path)["pct"] == 66.6   # naar beneden, niet 66,7
+    st = Store(tmp_path / descindex.FILE_NAME)
+    st.put("progress", {"state": "done", "total": 7500, "indexed": 7400, "missing": 90, "empty": 10})
+    st.close()
+    out = status_while_running(db, tmp_path)
+    assert out["pct"] == 100.0 and out["complete"]
