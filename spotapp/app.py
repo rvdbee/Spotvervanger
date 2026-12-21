@@ -604,7 +604,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         baseline = 1 << 62  # lege database (eerste keer): nog niets 'nieuw'
     # 'since' is het moment waarop je voor het laatst keek (sinds 9.6.2): een spot die daarna alsnog binnenkwam
     # met een artikelnummer onder de grens (de server gaf hem eerst niet, zie SpotService._fetch_late) is ook nieuw.
-    seen = {"baseline": baseline, "stored": None, "stored_at": 0, "since": int(db.runtime_get("last_seen_at") or 0)}
+    seen = {"baseline": baseline, "stored": None, "stored_at": 0, "stored_late": (),
+            "since": int(db.runtime_get("last_seen_at") or 0)}
     cache: dict = {}
 
     def late_new() -> tuple:
@@ -675,13 +676,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             return out
         return cached("filters", build)
 
-    def remember_seen(newest: int):
+    def remember_seen(newest: int, late: tuple = ()):
+        """Onthoudt tot waar de geopende interface de spots heeft gezien, en wanneer. Het moment hooguit eens per
+        minuut, behalve als er intussen een laatkomer bij is gekomen (sinds 9.6.4): die verandert het hoogste nummer
+        niet, en zou na een herstart binnen die minuut anders nog een keer als nieuw tellen."""
         now = int(time.time())
-        if newest and (newest != seen["stored"] or now - seen["stored_at"] >= 60):  # het moment: hooguit eens per minuut
+        if newest and (newest != seen["stored"] or late != seen["stored_late"] or now - seen["stored_at"] >= 60):
             try:
                 db.runtime_set("last_seen", newest)
                 db.runtime_set("last_seen_at", now)
-                seen["stored"], seen["stored_at"] = newest, now
+                seen["stored"], seen["stored_at"], seen["stored_late"] = newest, now, late
             except sqlite3.OperationalError:
                 pass  # database even bezet door het ophalen: de volgende keer opnieuw
 
@@ -893,12 +897,13 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.get("/api/status")
     def status(request: Request):
         s = db.settings()
-        remember_seen(db.newest_artnum())  # de interface staat open: alles tot hier is gezien
+        late = late_new()
+        remember_seen(db.newest_artnum(), late)  # de interface staat open: alles tot hier is gezien
         return {
             "total": db.count(),
             "counts": db.category_counts(),
             "new_after": seen["baseline"],
-            "new_also": list(late_new()),
+            "new_also": list(late),
             "new_counts": new_counts(),
             "hidden": cached("hidden", lambda *_: db.hidden_counts()["total"]),
             "labels": CATEGORY_LABELS,

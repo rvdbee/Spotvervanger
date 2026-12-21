@@ -175,7 +175,20 @@ const screens = [
     await page.mouse.wheel(0, 600);
     await page.waitForTimeout(400);
     const far = await look();
-    out.push({ screen: s.name, little, far, errors });
+    // Sinds 9.6.4: verder dan één schermhoogte. Daar lieten de bovenbalk en de voortgangsbalk op de pc alsnog los.
+    await page.evaluate((y) => window.scrollTo(0, y), 2 * s.height + 300);
+    await page.waitForTimeout(400);
+    const deep = await look();
+    deep.searchTop = await page.evaluate(() => Math.round(document.querySelector("#q").getBoundingClientRect().top));
+    // Het inlogscherm (zonder zijn script, dat hier meteen zou doorsturen): het kader hoort midden op het scherm
+    await page.route("**/login.js*", (route) => route.abort());
+    await page.goto(url + "static/login.html");
+    const login = await page.evaluate(() => {
+      document.body.classList.remove("i18n-wait");
+      const card = document.querySelector(".login-card").getBoundingClientRect();
+      return { above: Math.round(card.top), below: Math.round(innerHeight - card.bottom) };
+    });
+    out.push({ screen: s.name, little, far, deep, login, errors });
     await ctx.close();
   }
   await browser.close();
@@ -194,9 +207,14 @@ def test_progress_bar_stays_in_view_and_late_spot_is_bold(demo_url, tmp_path):
     pc, phone = json.loads(res.stdout.strip().splitlines()[-1])
     assert (pc["screen"], phone["screen"]) == ("pc", "telefoon")
     assert not pc["errors"] and not phone["errors"], (pc["errors"], phone["errors"])
-    for where in (pc["little"], pc["far"]):  # pc: de balk staat direct onder de bovenbalk, wat je ook scrolt
+    for where in (pc["little"], pc["far"], pc["deep"]):  # pc: de balk staat direct onder de bovenbalk, wat je ook scrolt
         assert where["sticky"] == "sticky" and where["seen"], where
         assert where["barTop"] == where["headerBottom"], where
+    # Verder dan één scherm gescrold: de bovenbalk met het zoekveld staat er nog, het menu links ook
+    assert pc["deep"]["scrollY"] > 800 and pc["deep"]["headerBottom"] > 40 and pc["deep"]["searchTop"] >= 0, pc["deep"]
+    assert pc["deep"]["sideTop"] >= pc["deep"]["barBottom"] - 1, pc["deep"]
     assert pc["far"]["scrollY"] > 300 and pc["far"]["sideTop"] >= pc["far"]["barBottom"] - 1, pc["far"]  # menu eronder
     assert pc["little"]["bold"] and phone["little"]["bold"]  # de laatkomer is dikgedrukt
+    for screen in (pc, phone):  # het inlogkader staat midden op het scherm
+        assert screen["login"]["above"] > 100 and abs(screen["login"]["above"] - screen["login"]["below"]) <= 2, screen
     assert phone["little"]["sticky"] != "sticky" and not phone["far"]["seen"], phone  # telefoon: zoals het was

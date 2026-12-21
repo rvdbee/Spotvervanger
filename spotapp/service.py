@@ -34,6 +34,14 @@ SWEEP_KEY = "withdraw_sweep"  # eenmalig opruimen van intrekberichten die als sp
 BACKFILL_KEY = "id_backfill"        # voortgang; alleen het ophaalproces schrijft hierin
 BACKFILL_PAUSE = "id_backfill_pause"  # gepauzeerd (tot Hervatten of de volgende start); alleen de interface
 RECHECK = 500                       # zoveel artikelnummers onder de stand loopt elke ronde opnieuw na (sinds 9.6.2)
+# De server meldt een lager nieuwste bericht dan waar het ophalen stond: dezelfde server die even achterloopt, of een
+# andere server? (zie SpotService._same_server; sinds 9.6.4 met een derde uitkomst: niet te zeggen)
+SAME, OTHER, UNSURE = "same", "other", "unsure"
+CHECK_BACK = (500, 5000, 50000)     # behalve de nieuwste ook een spot zoveel nummers lager: die houdt een server
+                                    # die achterloopt niet achter, en op een andere server staat daar iets anders
+UNSURE_KEY = "sync_unsure"          # runtime: {"since": tijdstip, "rounds": n} zolang de server het antwoord schuldig blijft
+UNSURE_ROUNDS = 3                   # na zoveel rondes zonder antwoord...
+UNSURE_SECONDS = 3600               # ...en minstens zo lang: toch opnieuw beginnen (anders blijft het ophalen hangen)
 SYNC_NOW = "sync_now"               # op Vernieuwen geklikt terwijl het aanvullen loopt: eerst nieuwe spots
 BACKFILL_FORWARD = 300              # ...en anders zo vaak (seconden) tussendoor kijken naar nieuwe spots
 # Reacties worden alleen op verzoek opgehaald, per spot: we zoeken in free.usenet naar berichten
@@ -288,13 +296,26 @@ class SpotService:
             with self.nntp() as n:
                 _, first, last = n.group(SPOT_GROUP)
                 done_upto = self.db.get_last(SPOT_GROUP)
-                if done_upto > last >= first and self._same_server(n, last):
+                unsure = self.db.runtime_get(UNSURE_KEY)
+                if done_upto > last >= first:
                     # De server meldt een lager nieuwste bericht dan waar we al waren. Dat doet dezelfde server
                     # soms even (sinds 9.6.2 herkend): dan daar verder, zonder de hele geschiedenis opnieuw.
-                    log.warning("De server meldt %d als nieuwste bericht in %s, het ophalen stond al op %d: daar verder",
-                                last, SPOT_GROUP, done_upto)
-                    self.db.set_last(SPOT_GROUP, last)
-                    done_upto = last
+                    which = self._same_server(n, last, first)
+                    if which == UNSURE and not self._waited_enough(unsure):
+                        # Geen van de controleberichten gaf antwoord (sinds 9.6.4): dat zegt niets over de server.
+                        # Er valt deze ronde toch niets nieuws te halen, dus de volgende ronde opnieuw kijken.
+                        log.warning("De server meldt %d als nieuwste bericht in %s, het ophalen stond al op %d, en hij "
+                                    "geeft geen van de controleberichten: de volgende ronde opnieuw", last, SPOT_GROUP,
+                                    done_upto)
+                        st.update(msg=(N_("De Usenet-server loopt even achter: straks opnieuw"), {}))
+                        return 0
+                    if which == SAME:
+                        log.warning("De server meldt %d als nieuwste bericht in %s, het ophalen stond al op %d: daar "
+                                    "verder", last, SPOT_GROUP, done_upto)
+                        self.db.set_last(SPOT_GROUP, last)
+                        done_upto = last
+                if unsure:
+                    self.db.runtime_set(UNSURE_KEY, None)
                 if not done_upto or done_upto < first or done_upto > last:
                     # Eerste keer: vanaf de nieuwste spot achteruit werken. Ook als de stand niet bij deze
                     # server past (hoger dan zijn nieuwste bericht, en onder onze nummers staan daar andere
@@ -373,12 +394,31 @@ class SpotService:
         except sqlite3.OperationalError as e:  # database even bezet: de volgende keer
             log.warning("Nieuwe afzenders bijwerken lukte niet: %s", e)
 
-    def _same_server(self, n: NNTP, upto: int) -> bool:
-        """Hoort de stand van het ophalen bij deze server? Ja als hij onder een artikelnummer dat wij kennen
-        hetzelfde bericht heeft (artikelnummers verschillen per server)."""
+    def _same_server(self, n: NNTP, upto: int, first: int = 1) -> str:
+        """Hoort de stand van het ophalen bij deze server? SAME als hij onder een artikelnummer dat wij kennen
+        hetzelfde bericht heeft (artikelnummers verschillen per server), OTHER als daar andere berichten staan, en
+        UNSURE als hij op geen van die nummers antwoord geeft. We vragen de nieuwste spots die we hebben, en een paar
+        veel lagere nummers erbij: een server die achterloopt, houdt juist de nieuwste nog even achter."""
         known = self.db.newest_known(upto)
+        for back in CHECK_BACK:
+            if upto - back >= first:
+                known += self.db.newest_known(upto - back, limit=2)
+        known = list(dict.fromkeys(known))
         heads = n.xover_each([num for num, _ in known]) if known else []
-        return any(h and strip_angle(h["messageid"]) == mid for (_, mid), h in zip(known, heads))
+        answers = [strip_angle(h["messageid"]) == mid for (_, mid), h in zip(known, heads) if h]
+        return SAME if any(answers) else OTHER if answers else UNSURE
+
+    def _waited_enough(self, unsure) -> bool:
+        """Telt een ronde waarin niet te zeggen was of dit dezelfde server is. True als dat al zo vaak en zo lang
+        zo is dat we er niet meer op wachten: dan begint het ophalen op deze server opnieuw, zoals bij een andere
+        server. Zonder die grens zou er op een echt andere server nooit meer iets nieuws komen."""
+        now = int(time.time())
+        ok = isinstance(unsure, dict) and isinstance(unsure.get("since"), int) and isinstance(unsure.get("rounds"), int)
+        since, rounds = (unsure["since"], unsure["rounds"] + 1) if ok and unsure["since"] <= now else (now, 1)
+        if rounds >= UNSURE_ROUNDS and now - since >= UNSURE_SECONDS:
+            return True
+        self.db.runtime_set(UNSURE_KEY, {"since": since, "rounds": rounds})
+        return False
 
     def _forward(self, n: NNTP, done_upto: int, last: int, chunk: int):
         # Eerst de laatste nummers onder de stand nog eens, ook als de server niets nieuws meldt (sinds 9.6.2):

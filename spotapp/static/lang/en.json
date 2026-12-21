@@ -218,6 +218,7 @@
  "Synchroniseren mislukt: {err}": "Sync failed: {err}",
  "Bezig met starten...": "Starting...",
  "Geschiedenis ophalen: terug tot {date} · {n} spots erbij · {pct}%": "Fetching history: back to {date} · {n} spots added · {pct}%",
+ "De Usenet-server loopt even achter: straks opnieuw": "The Usenet server is lagging behind for a moment: trying again later",
  "NZB kon niet worden uitgepakt": "The NZB could not be unpacked",
  "Afbeelding heeft een onbekend formaat": "The image has an unknown format",
  "Films": "Movies",
