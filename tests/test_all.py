@@ -1561,8 +1561,11 @@ def _needed_keys() -> set[str]:
                 if isinstance(a, ast.Constant) and isinstance(a.value, str):
                     keys.add(a.value)
     keys.update(spotnet.CATEGORY_LABELS.values())
-    for table in (spotnet.GENRE_D, spotnet.GENRE_D_MUSIC, spotnet.GENRE_D_GAMES):
+    for table in (spotnet.GENRE_D, spotnet.GENRE_D_MUSIC, spotnet.GENRE_D_GAMES, spotnet.GENRE_B_APPS):
         keys.update(table.values())
+    for extra in spotnet.FILTER_EXTRA.values():  # keuzes die er alleen voor een filter bij zijn (9.6.4)
+        for options in extra.values():
+            keys.update(options.values())
     keys.add("Compleet")  # serie zonder seizoen (series.ep_label)
     for _, _, label, fields in spotnet.POST_KINDS.values():  # spot plaatsen (app.post_kinds)
         keys.add(label)

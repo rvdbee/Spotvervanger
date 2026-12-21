@@ -474,6 +474,15 @@ def sorted_groups(groups: list[dict], sort: str) -> list[dict]:
     return sorted(groups, key=lambda g: pos[g["variants"][0]["messageid"]])
 
 
+def _quietly(job, *args):
+    """Achtergrondwerk dat de app niet mag onderbreken: een fout gaat naar het logboek, en het werk komt bij de
+    volgende start opnieuw aan de beurt."""
+    try:
+        job(*args)
+    except Exception:
+        log.exception("Achtergrondtaak mislukt")
+
+
 def post_kinds() -> list[dict]:
     """Wat je bij een eigen spot kunt kiezen (zie spotnet.POST_KINDS), vertaald voor deze aanvraag.
     Genres op alfabet; de andere lijsten in de volgorde van Spotnet."""
@@ -529,6 +538,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     async def lifespan(_app):
         if start_scheduler:
             threading.Thread(target=svc.drop_old_cache_files, name="cache-opruimen", daemon=True).start()
+            # Eenmalig na het bijwerken (sinds 9.6.4): op de achtergrond, de app werkt intussen gewoon
+            threading.Thread(target=_quietly, args=(db.rederive, 0.05), name="categorie-bijwerken", daemon=True).start()
             svc.start_scheduler()
             desc.start()
             if not demo:

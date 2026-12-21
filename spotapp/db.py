@@ -12,6 +12,7 @@ Ontworpen voor miljoenen spots:
 from __future__ import annotations
 
 import base64
+import functools
 import json
 import logging
 import os
@@ -26,7 +27,7 @@ from pathlib import Path
 from .i18n import tr
 from .releases import clean_rel, parse_release, normalize_key
 from .runtime import keep_private
-from .spotnet import (SpotHeader, CATEGORIES, categorize, Withdrawal, key_fingerprint, spotter_id,
+from .spotnet import (SpotHeader, CATEGORIES, categorize, Withdrawal, dutch_of, genre_of, key_fingerprint, spotter_id,
                       withdrawal_applies)
 
 SCHEMA_VERSION = 5
@@ -64,6 +65,11 @@ def sort_rows(rows: list[dict], sort: str) -> list[dict]:
     return rows
 ID_MASK = (1 << ID_BITS) - 1
 POSTED_ARTNUM = 1 << 62  # eigen reactie die we nog niet op de server zagen (staat dan onderaan)
+# Sinds 9.6.4 leidt de app meer af uit de categorie-codes van een spot (Nederlands, genre van spellen en applicaties).
+# Voor de spots die er al waren gebeurt dat één keer, op de achtergrond (DB.rederive); dit onthoudt dat het gedaan is.
+DERIVED_KEY = "derived"     # runtime: het nummer hieronder zodra deze database is doorgerekend
+DERIVED_VERSION = 1
+DERIVED_SPAN = 30 * 86400   # zoveel tijd aan spots per stap: kort, zodat ophalen en de lijst gewoon doorgaan
 LATE_KEY = "late_spots"     # runtime: [[artikelnummer, tijdstip], ...] van alsnog binnengekomen spots (sinds 9.6.2)
 LATE_KEEP = 31 * 86400      # zo lang onthouden (nieuw gaat hooguit een maand terug)
 LATE_MAX = 2000             # en hooguit zoveel
@@ -691,7 +697,8 @@ class DB:
             spot_id(stamp, s.messageid), s.messageid, s.artnum, s.title, s.tag, s.poster, s.hcat, cat,
             json.dumps(s.subcats, separators=(",", ":")), genre_fn(s.hcat, s.subcats), s.size, stamp,
             r.name, r.key, r.year, kind, r.season, r.season_end, r.episode, r.episode_end,
-            int(r.is_pack), r.resolution, int(r.nlsub or r.dutch),
+            # Nederlands: uit de titel, of (sinds 9.6.4) uit de categorie
+            int(r.is_pack), r.resolution, int(r.nlsub or r.dutch or any(dutch_of(s.hcat, s.subcats))),
             # vars(r): de velden zelf. to_dict() maakt eerst een diepe kopie, en dit loopt over elke opgehaalde spot.
             json.dumps(_compact_rel(vars(r)), separators=(",", ":")),
         )
@@ -722,6 +729,42 @@ class DB:
                         added += 1
                         break
         return added
+
+    def rederive(self, pause: float = 0.0) -> int:
+        """Eén keer na het bijwerken naar 9.6.4 (en na het importeren van een database): bij de spots die er al
+        waren opnieuw uitrekenen wat de app uit de categorie-codes afleidt en bewaart. Dat is het vinkje voor
+        Nederlands (nlsub: nu ook volgens de categorie) en het genre van spellen en applicaties (waarop de lijst
+        sorteert). In korte stappen, zodat het op de achtergrond kan terwijl de app gewoon werkt; alleen spots
+        waar iets verandert worden aangeraakt. Geeft het aantal gewijzigde spots."""
+        if self.runtime_get(DERIVED_KEY) == DERIVED_VERSION:
+            return 0
+        c = self.conn()
+
+        @functools.lru_cache(maxsize=50_000)  # veel spots delen dezelfde codes
+        def codes(raw):
+            try:
+                return clean_subcats(json.loads(raw or "{}"))
+            except (TypeError, ValueError):
+                return {}
+
+        c.create_function("spot_dutch", 1, lambda raw: int(any(dutch_of(0, codes(raw)))), deterministic=True)
+        c.create_function("spot_genre", 2, lambda hcat, raw: genre_of(hcat, codes(raw)), deterministic=True)
+        changed = 0
+        lo = c.execute("SELECT MIN(id) FROM spots").fetchone()[0]
+        while lo is not None:
+            hi = lo + (DERIVED_SPAN << ID_BITS)
+            with c:
+                changed += c.execute("UPDATE spots SET nlsub = 1 WHERE id >= ? AND id < ? AND nlsub = 0 AND hcat = 0 "
+                                     "AND spot_dutch(subcats)", (lo, hi)).rowcount
+                changed += c.execute("UPDATE spots SET genre = spot_genre(hcat, subcats) WHERE id >= ? AND id < ? "
+                                     "AND hcat IN (2, 3) AND genre IS NOT spot_genre(hcat, subcats)", (lo, hi)).rowcount
+            lo = c.execute("SELECT MIN(id) FROM spots WHERE id >= ?", (hi,)).fetchone()[0]
+            if pause:
+                time.sleep(pause)
+        self.runtime_set(DERIVED_KEY, DERIVED_VERSION)
+        if changed:
+            log.info(tr("Categorieën van eerder opgehaalde spots bijgewerkt: {n}", n=changed))
+        return changed
 
     def add_spots(self, spots: list[SpotHeader], genre_fn) -> int:
         c = self.conn()
@@ -1644,4 +1687,12 @@ def row_to_dict(row: sqlite3.Row) -> dict:
                 d[k] = clean(json.loads(d[k]))
             except Exception:
                 d[k] = {}
+    if d.get("hcat") == 0 and isinstance(d.get("subcats"), dict) and isinstance(d.get("rel"), dict):
+        # Nederlands volgens de categorie (sinds 9.6.4) telt net zo als Nederlands in de titel: voor het label in de
+        # lijst en voor de voorkeur bij het kiezen van een versie
+        subs, spoken = dutch_of(0, d["subcats"])
+        if subs:
+            d["rel"]["nlsub"] = True
+        if spoken:
+            d["rel"]["dutch"] = True
     return d
