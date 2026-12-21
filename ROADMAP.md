@@ -214,7 +214,7 @@ Uit een doorlichting van de code op snelheid. De app was niet traag, maar bij la
 Gepland, na 9.6 en vóór 10.0. Kleine wensen van gebruikers.
 
 **Docker**
-- [ ] Een logo voor de container op je NAS-dashboard. CasaOS haalt het uit het compose-bestand (`x-casaos`), Unraid uit een label in het image. Gewone Docker slaat die regels over. Het pictogram komt ook als groter plaatje (256 pixels) in de repository, en de Docker-uitleg zegt hoe je het bij CasaOS en Unraid instelt.
+- [x] Een logo voor de container op je NAS-dashboard (al uitgebracht in 9.6.4). CasaOS haalt het uit het compose-bestand (`x-casaos`), Unraid uit een label in het image. Gewone Docker slaat die regels over. Het pictogram staat ook als groter plaatje (256 pixels) in de repository, en de Docker-uitleg zegt hoe je het bij CasaOS en Unraid instelt.
 
 ## Versie 10.0 – Native Linux-ondersteuning en een Mac-pakket
 Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS komt er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs.
@@ -283,7 +283,7 @@ Releasevolgorde:
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
 5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Eerst de bèta's 9.6b2 en 9.6b4 (9.6b1 en 9.6b3 waren interne testversies), daarna 9.6 stabiel.
-6. 9.7: kleine verbeteringen, zoals een logo voor de container op je NAS-dashboard.
+6. 9.7: kleine verbeteringen. Het logo voor de container op je NAS-dashboard zit al in 9.6.4.
 7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen).
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
@@ -528,7 +528,7 @@ From a review of the code for speed. The app was not slow, but there was somethi
 Planned, after 9.6 and before 10.0. Small wishes from users.
 
 **Docker**
-- [ ] A logo for the container on your NAS dashboard. CasaOS takes it from the compose file (`x-casaos`), Unraid from a label in the image. Plain Docker skips those lines. The icon also goes into the repository as a larger picture (256 pixels), and the Docker guide explains how to set it in CasaOS and Unraid.
+- [x] A logo for the container on your NAS dashboard (already released in 9.6.4). CasaOS takes it from the compose file (`x-casaos`), Unraid from a label in the image. Plain Docker skips those lines. The icon is also in the repository as a larger picture (256 pixels), and the Docker guide explains how to set it in CasaOS and Unraid.
 
 ### Version 10.0 – Native Linux support and a Mac package
 Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). For macOS there will be a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs.
@@ -597,7 +597,7 @@ Release order:
 3. 9.4 stable: all parts fully tested.
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
 5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Betas 9.6b2 and 9.6b4 first (9.6b1 and 9.6b3 were internal test versions), then 9.6 stable.
-6. 9.7: small improvements, such as a logo for the container on your NAS dashboard.
+6. 9.7: small improvements. The logo for the container on your NAS dashboard is already in 9.6.4.
 7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it).
 
 Further development stays dependent on user feedback and interest.
