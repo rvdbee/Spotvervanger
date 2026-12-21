@@ -463,6 +463,12 @@ def test_image_files():
     for item in ("ghcr.io/rvdbee/spotvervanger", "/data", "stop_grace_period: 30s", "read_only: true",
                  "no-new-privileges", "cap_drop"):
         assert item in compose, item
+    # Het logo voor een NAS-dashboard: CasaOS leest het compose-bestand, Unraid het label, en het plaatje bestaat
+    icon = "https://raw.githubusercontent.com/rvdbee/Spotvervanger/main/docs/assets/icon-256.png"
+    assert f"  icon: {icon}\n" in compose.split("\nx-casaos:\n")[1] and "  main: spotvervanger\n" in compose
+    assert f'net.unraid.docker.icon="{icon}"' in docker_file
+    png = (ROOT / "docs" / "assets" / "icon-256.png").read_bytes()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[16:24] == (256).to_bytes(4, "big") * 2
 
 
 # ---------- workflow en tags (release.yml, docker-publish.yml, docker/tags.py) ----------

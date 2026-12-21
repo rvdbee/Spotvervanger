@@ -67,6 +67,10 @@ On a Synology, create a project in *Container Manager* with this compose file. P
 `/volume1/docker/spotvervanger`), put the `data` folder in it, and see [Permissions](#permissions-on-the-data-folder)
 for the user number you need.
 
+CasaOS and ZimaOS show a logo on your dashboard by themselves (from the `x-casaos` block at the bottom of the compose
+file), and so does Unraid (from a label in the image, from 9.6.4). If your NAS or dashboard asks for an icon itself,
+enter this address: `https://raw.githubusercontent.com/rvdbee/Spotvervanger/main/docs/assets/icon-256.png`.
+
 ## The first password
 
 As long as there is no password, the app only shows the login page. There are three ways to set one:

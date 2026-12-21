@@ -39,3 +39,24 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+# Alleen voor CasaOS en ZimaOS: naam en logo van de tegel op je dashboard. Docker zelf slaat dit blok over.
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: spotvervanger
+  author: rvdbee
+  category: Downloader
+  icon: https://raw.githubusercontent.com/rvdbee/Spotvervanger/main/docs/assets/icon-256.png
+  title:
+    en_US: Spotvervanger
+  tagline:
+    en_US: Spotnet client with a web interface
+    nl_NL: Spotnet-client met webinterface
+  description:
+    en_US: Shows the spots from Usenet in your browser and sends downloads to SABnzbd or NZBGet.
+    nl_NL: Toont de spots van Usenet in je browser en stuurt downloads naar SABnzbd of NZBGet.
+  scheme: http
+  port_map: "8765"
+  index: /

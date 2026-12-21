@@ -67,6 +67,10 @@ Op een Synology maak je in *Container Manager* een project aan met dit compose-b
 volume (zoals `/volume1/docker/spotvervanger`), zet de map `data` erin, en kijk bij
 [Rechten](#rechten-op-de-map-data) welk gebruikersnummer je nodig hebt.
 
+Een logo op je dashboard krijg je vanzelf bij CasaOS en ZimaOS (uit het blok `x-casaos` onderaan het compose-bestand)
+en bij Unraid (uit een label in het image, vanaf 9.6.4). Vraagt je NAS of dashboard zelf om een pictogram, vul dan dit
+adres in: `https://raw.githubusercontent.com/rvdbee/Spotvervanger/main/docs/assets/icon-256.png`.
+
 ## Het eerste wachtwoord
 
 Zolang er geen wachtwoord is, laat de app alleen de inlogpagina zien. Er zijn drie manieren om er een in te stellen:
