@@ -58,7 +58,8 @@ env:
   # "false" publiek, op dezelfde manier als 9.6b2: Actions > Release > Run workflow (op main).
   # 9.6.1b1 is eerst een concept om op de iPhone te testen: weer "true". 9.6.1b2 t/m 9.6.1b4 ook (interne
   # testversies). De stabiele 9.6.1 (zelfde code als 9.6.1b4) weer "false": samenvoegen is publiceren.
-  RELEASE_AS_DRAFT: "false"
+  # 9.6.4b1 is eerst een concept om op de iPhone te testen: weer "true".
+  RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}
