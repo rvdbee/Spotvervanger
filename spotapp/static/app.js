@@ -1846,7 +1846,32 @@ function fitView() {
   // van het te verschuiven, en dan is er geen --kb.
   const h = Math.round(vv.height);
   if (h !== view.height) { view.height = h; moved = true; }
+  stickPost();
   if (moved) keepField();
+}
+// Heeft iOS het beeld kleiner gemaakt voor het schermtoetsenbord? Vergeleken met het hoogste beeld dat we bij deze
+// breedte zagen (bij kantelen begint dat opnieuw), dus het werkt of iOS nu het beeld verschuift of het scherm zelf
+// kleiner maakt.
+let tall = { w: 0, h: 0 };
+function kbOpen(vv) {
+  const w = Math.round(vv.width);
+  if (w !== tall.w) tall = { w, h: 0 };
+  tall.h = Math.max(tall.h, vv.height);
+  return tall.h - vv.height > 160;
+}
+// Sinds 9.6.4: typ je een reactie en staat het toetsenbord open, dan staat het hele reactievak (tekst, naam en
+// Plaatsen) vast tegen de onderrand van het spotvenster, dus direct boven het toetsenbord (kb-stick in style.css).
+// Tot 9.6.3 schoof keepField het vak daarheen, maar iOS schuift na ons zelf ook nog: in de app op het beginscherm
+// bleef alleen de bovenrand van het vak in beeld, in Safari vielen de naam en Plaatsen onder het toetsenbord. Nu maakt
+// het niet meer uit hoe ver het venster gescrold is. --stick: steekt het venster nog onder het zichtbare beeld uit
+// (iOS meldt niet elke verandering), dan zoveel hoger.
+function stickPost() {
+  const vv = window.visualViewport, box = $("#drawer"), post = $("#d-post");
+  const open = IOS && !!vv && kbOpen(vv);  // altijd meten, ook als je niet typt: zo kennen we het beeld zonder toetsenbord
+  const on = open && !!post && post.contains(document.activeElement);
+  if (on) box.style.setProperty("--stick", Math.max(0, Math.round(box.getBoundingClientRect().bottom - vv.offsetTop - vv.height)) + "px");
+  box.classList.toggle("kb-stick", on);
+  return on;
 }
 // Het veld waarin je typt boven het schermtoetsenbord houden, in een venster dat zelf scrolt. Met het label erbij, en
 // bij het reactievak ook de knop Plaatsen, als dat past. Gerekend met het deel van het venster dat je ziet (binnen
@@ -1860,7 +1885,7 @@ function keepField() {
   const vv = window.visualViewport, el = document.activeElement;
   if (!IOS || !vv || !el || !el.matches("input, textarea, select")) return;
   const box = el.closest(".drawer, .modal, .side");
-  if (!box) return;
+  if (!box || stickPost()) return;  // het reactievak staat al vast boven het toetsenbord
   box.classList.add("kb-room");
   const b = box.getBoundingClientRect();
   const top = Math.max(b.top, vv.offsetTop) + 8;
@@ -1891,10 +1916,16 @@ if (IOS) {
   document.addEventListener("touchend", fitSoon, { passive: true });
   // Een veld aangetikt. Stond het toetsenbord al open, dan verandert het beeld niet en komt er geen melding: zelf
   // kijken. Gaat het nu pas open, dan nog eens als het er staat (iOS schuift zelf ook, en meldt dat niet altijd).
+  // Sinds 9.6.4 blijven we een paar seconden kijken: het toetsenbord van iOS 26 staat er soms pas na een seconde, en
+  // in de app op het beginscherm komt daar geen melding van. Scrol je intussen zelf, dan schuiven we het veld niet
+  // meer terug; de maten van het beeld blijven we wel volgen.
+  let kbTimers = [], handsOff = false;
   document.addEventListener("focusin", () => {
-    setTimeout(keepField, 60);
-    for (const ms of [400, 800]) setTimeout(() => { fitView(); keepField(); }, ms);
+    kbTimers.forEach(clearTimeout);
+    handsOff = false;
+    kbTimers = [60, 400, 800, 1300, 2000, 3000].map((ms) => setTimeout(() => { fitView(); if (!handsOff) keepField(); }, ms));
   });
+  document.addEventListener("touchmove", () => { handsOff = true; }, { passive: true });
   document.addEventListener("focusout", () => setTimeout(() => {  // na het schermtoetsenbord
     const el = document.activeElement;
     for (const box of document.querySelectorAll(".kb-room")) {

@@ -304,3 +304,86 @@ def test_description_shows_markup_and_lost_connection_finds_the_comments(demo_ur
     assert "verbinding met Spotvervanger viel weg" in out["broken"]["err"], out["broken"]
     assert "fetch" not in out["broken"]["err"].lower() and out["posts"] == 2, out
 
+
+# Sinds 9.6.4: typ je op een iPhone een reactie, dan staat het hele reactievak (tekst, naam, Plaatsen) vast boven het
+# schermtoetsenbord, hoe ver het spotvenster ook gescrold is. Chromium heeft geen schermtoetsenbord: hier krijgt de
+# pagina een nagemaakt visualViewport dat we zelf kleiner maken en verschuiven, zoals iOS dat doet. Het scherm waar de
+# opmaak mee rekent is hoger (891) dan wat je ziet (812), zoals in de app op het beginscherm. Of het op een echte
+# iPhone goed gaat, is alleen daar te zien.
+KEYBOARD_JS = r"""
+const url = process.argv[2];
+let pw;
+try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
+const exe = process.env.SPOTAPP_TEST_CHROME;
+const FULL = 891, SEEN = 812;
+(async () => {
+  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const out = [];
+  // naam, hoe ver iOS het beeld verschuift, zichtbare hoogte met toetsenbord, meldt iOS de verandering?
+  for (const [name, top, height, told] of [["bovenaan", 0, 477, true], ["verschoven", 240, 477, true], ["zonder melding", 0, 403, false]]) {
+    const ctx = await browser.newContext({ viewport: { width: 402, height: FULL }, hasTouch: true, isMobile: true });
+    await ctx.addInitScript((seen) => {
+      const real = CSS.supports.bind(CSS);
+      CSS.supports = (a, b) => (a === "-webkit-touch-callout" ? true : b === undefined ? real(a) : real(a, b));
+      const vv = new EventTarget();
+      Object.assign(vv, { offsetTop: 0, offsetLeft: 0, height: seen, width: 402, scale: 1 });
+      Object.defineProperty(window, "visualViewport", { value: vv });
+      window.__vv = (o, told) => { Object.assign(vv, o); if (told) vv.dispatchEvent(new Event("resize")); };
+    }, SEEN);
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid] .t-title");
+    await page.click("#rows tr[data-mid] .t-title");
+    await page.waitForSelector("#d-post textarea");
+    await page.waitForTimeout(500);
+    const look = () => page.evaluate(() => {
+      const r = (sel) => { const b = document.querySelector(sel).getBoundingClientRect(); return [Math.round(b.top), Math.round(b.bottom)]; };
+      const d = document.querySelector("#drawer");
+      return { drawer: r("#drawer"), parts: [r("#d-post"), r("#d-post textarea"), r('#d-post [name="name"]'), r("#d-post [data-post-send]")],
+               stick: d.classList.contains("kb-stick"), room: d.classList.contains("kb-room"), pad: getComputedStyle(d).paddingBottom };
+    });
+    await page.focus("#d-post textarea");
+    await page.waitForTimeout(150);
+    await page.evaluate(({ top, height, told }) => window.__vv({ offsetTop: top, height }, told), { top, height, told });
+    await page.waitForTimeout(told ? 400 : 1200);
+    const seen = [];
+    for (const y of [null, 0, 99999, 120]) {     // daarna scrolt iOS (of jij) het venster nog: het vak blijft staan
+      if (y !== null) await page.evaluate((y) => { document.querySelector("#drawer").scrollTop = y; }, y);
+      await page.waitForTimeout(80);
+      seen.push(await look());
+    }
+    await page.focus('#d-post [name="name"]');
+    await page.waitForTimeout(300);
+    seen.push(await look());
+    await page.evaluate(() => { document.activeElement.blur(); window.__vv({ offsetTop: 0, height: 812 }, true); });
+    await page.waitForTimeout(700);
+    out.push({ name, top, bottom: top + height, seen, after: await look(), errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_comment_box_stays_above_the_keyboard_on_an_iphone(demo_url, tmp_path):
+    node = _node_with_playwright()
+    script = tmp_path / "toetsenbord.js"
+    script.write_text(KEYBOARD_JS, encoding="utf-8")
+    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
+                         env={**os.environ, "NO_COLOR": "1"})
+    assert res.returncode == 0, res.stderr[-2000:]
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert [s["name"] for s in out] == ["bovenaan", "verschoven", "zonder melding"]
+    for s in out:
+        assert not s["errors"], s
+        for look in s["seen"]:
+            assert look["stick"] and look["drawer"] == [s["top"], s["bottom"]], (s["name"], look)
+            for top, bottom in look["parts"]:  # tekst, naam en Plaatsen: alles binnen wat je boven het toetsenbord ziet
+                assert s["top"] <= top and bottom <= s["bottom"], (s["name"], look)
+        # Toetsenbord weg: het venster is weer zoals het was
+        assert not s["after"]["stick"] and not s["after"]["room"] and s["after"]["pad"] != "0px", s["after"]
+        assert s["after"]["drawer"] == [0, 891], s["after"]
+

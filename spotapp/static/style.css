@@ -461,6 +461,13 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
 .drawer.kb-room::after, .side.kb-room::after { content: ""; display: block; height: 50vh; }
 .modal.kb-room { flex-wrap: wrap; }
 .modal.kb-room::after { content: ""; flex: 0 0 100%; height: 50vh; }
+/* iPhone en iPad, sinds 9.6.4: typ je een reactie en staat het toetsenbord open, dan staat het hele reactievak (tekst,
+   naam en Plaatsen) vast tegen de onderrand van het spotvenster, direct boven het toetsenbord; de reacties scrollen
+   erachter langs. app.js zet kb-stick (stickPost). Het venster zelf heeft dan onderaan geen ruimte meer nodig. */
+.drawer.kb-stick { padding-bottom: 0; }
+.drawer.kb-stick::after { display: none; }
+.drawer.kb-stick .cmt-post { position: sticky; bottom: var(--stick, 0px); z-index: 2; margin-top: 0; padding-bottom: 10px;
+  background: var(--panel); box-shadow: 0 -8px 12px -8px rgba(0, 0, 0, .35); }
 @media (max-width: 560px) {
   .d-top { grid-template-columns: 120px 1fr; }
   /* Het spotvenster vult hier het hele scherm: de lijst erachter staat stil zolang het open is (app.js zet
