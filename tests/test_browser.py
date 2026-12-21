@@ -233,7 +233,8 @@ const TEXT = 'Mooi [b]vet[/b] en [url=https://example.org/a?b=1&c=2]een link[/ur
   + '<img src=x onerror="window.hacked=1"> [url=https://example.org/"onmouseover="window.hacked=2]x[/url]';
 (async () => {
   const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  // De meldingen worden in het Nederlands nagekeken, dus de taal van de browser staat vast
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" })).newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.route("**/api/spot/**", async (route) => {
