@@ -15,10 +15,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from spotapp import db as db_mod
 from spotapp import signing, spotnet, transfer
 from spotapp.app import create_app
 from spotapp.auth import Auth
-from spotapp.db import HIDE_WITHDRAWN, SCHEMA_VERSION
+from spotapp.db import DEFAULT_SETTINGS, HIDE_WITHDRAWN, SCHEMA_VERSION
 from spotapp.spotnet import Withdrawal
 from spotapp.transfer import TransferError
 
@@ -349,13 +350,108 @@ def test_import_on_new_device_takes_server_but_no_login(tmp_path, source):
     b = make_app(folder)
     st = upload(b, data)
     assert st["checked"]["configured"] is False and st["checked"]["same_server"] is True
-    TestClient(b).post("/api/transfer/import", json={"backup": False})
+    assert (st["checked"]["server"], st["checked"]["port"], st["checked"]["ssl"]) == ("news.example.org", 563, True)
+    TestClient(b).post("/api/transfer/import", json={"backup": False, "server": True})  # aangevinkt (sinds 9.6.4)
     wait(b)
     b2 = restart(b, folder)
     s = b2.state.db.settings()
     assert (s["nntp_host"], s["nntp_port"], s["nntp_ssl"]) == ("news.example.org", 563, True)
     assert s["nntp_user"] == "" and s["nntp_pass"] == ""
+    assert b2.state.db.get_last(spotnet.SPOT_GROUP) == 12345  # het ophalen sluit aan op de geïmporteerde spots
     assert b2.state.db.history() == [] and not (folder / "backup").exists()
+
+
+def test_import_on_new_device_keeps_its_own_server_unless_asked(tmp_path, source):
+    """Sinds 9.6.4: het adres van de Usenet-server komt uit het bestand, dus het wordt alleen ingesteld als je dat
+    bij het importeren aanvinkt. Zonder vinkje blijft de server van dit apparaat, en de stand van het ophalen (die
+    hoort bij de server uit het bestand) komt dan ook niet mee."""
+    a, _ = source
+    folder = tmp_path / "b"
+    b = make_app(folder)
+    upload(b, export_zip(a, history=False))
+    TestClient(b).post("/api/transfer/import", json={"backup": False})
+    wait(b)
+    b2 = restart(b, folder)
+    s = b2.state.db.settings()
+    assert s["nntp_host"] == DEFAULT_SETTINGS["nntp_host"] and s["nntp_user"] == ""
+    assert b2.state.db.conn().execute("SELECT COUNT(*) FROM sync_state").fetchone()[0] == 0
+    total = a.state.db.conn().execute("SELECT COUNT(*) FROM spots").fetchone()[0]
+    assert b2.state.db.conn().execute("SELECT COUNT(*) FROM spots").fetchone()[0] == total
+
+
+def test_import_keeps_the_app_working_whatever_the_file_holds(tmp_path, source):
+    """Sinds 9.6.4: een exportbestand komt van een ander apparaat. Staat er in de kolommen met JSON of bij de
+    voorkeuren iets wat er niet hoort, dan werken de lijst, de filters en de instellingen daarna nog gewoon."""
+    a, _ = source
+    a.state.db.save_settings({"images": "usenet", "theme": "dark"})
+
+    def mess(c):
+        ids = [r[0] for r in c.execute("SELECT id FROM spots ORDER BY id LIMIT 8")]
+        odd = ['geen json', '[1, 2]', '"tekst"', '{"hdr": "<b>x</b>", "resolution": "<i>", "source": 5, "nlsub": "ja"}',
+               '{"hdr": "dv", "resolution": 2160, "tags": [1, "proper"], "extra": {"a": 1}}', '12', 'null', '{"d": 5}']
+        for i, text in zip(ids, odd):
+            c.execute("UPDATE spots SET rel = ?, subcats = ? WHERE id = ?", (text, text, i))
+        c.execute("UPDATE spots SET subcats = ? WHERE id = ?", ('{"a": [9], "d": ["x", 7, true], "zz": [1], "c": 4}', ids[0]))
+        for key, value in (("history_days", '"veel"'), ("sync_interval_min", "-5"), ("pref_resolution", "123"),
+                           ("hide_erotiek", '"misschien"'), ("theme", '"<script>"'), ("language", '"../../x"'),
+                           ("images", '"all"'), ("pref_hdr", "[1]"), ("pref_nlsub", '"' + "x" * 5000 + '"')):
+            c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)", (key, value))
+    b = make_app(tmp_path / "b")
+    b.state.db.save_settings({"images": "none"})
+    st = upload(b, rezip(export_zip(a), db=mess))
+    assert st["job"]["state"] == "done", st["job"]
+    TestClient(b).post("/api/transfer/import", json={})
+    wait(b)
+    b2 = restart(b, tmp_path / "b")
+    c = TestClient(b2)
+    # De lijst, een filter op subcategorie en een spot openen: alles geeft gewoon antwoord
+    r = c.get("/api/spots", params={"limit": 500})
+    assert r.status_code == 200, r.text
+    spots = r.json()["groups"] if "groups" in r.json() else r.json()
+    assert spots
+    spec = json.dumps({"category": "films", "sub": {"d": {"in": [7]}}})
+    assert c.get("/api/filters/preview", params={"spec": spec}).status_code == 200
+    rows = [db_mod.row_to_dict(r) for r in b2.state.db.conn().execute("SELECT subcats, rel FROM spots ORDER BY id LIMIT 8")]
+    assert rows[0]["subcats"] == {"a": [9], "d": [7]} and rows[0]["rel"] == {}
+    assert rows[3]["rel"] == {} and rows[4]["rel"] == {"resolution": 2160, "hdr": "dv", "tags": ["proper"]}
+    assert all(isinstance(r["subcats"], dict) and isinstance(r["rel"], dict) for r in rows)
+    # Voorkeuren: wat niet klopt wordt de standaardwaarde; wat bij dit apparaat hoort, blijft van dit apparaat
+    s = b2.state.db.settings()
+    for key in ("history_days", "sync_interval_min", "pref_resolution", "hide_erotiek", "theme", "language", "pref_hdr",
+                "pref_nlsub"):
+        assert s[key] == DEFAULT_SETTINGS[key], key
+    assert s["images"] == "none"
+    assert c.get("/api/settings").status_code == 200 and c.get("/api/status").status_code == 200
+
+
+def test_database_files_are_for_the_own_user_only(tmp_path, source):
+    """Sinds 9.6.4 (Linux, Docker, NAS): de database, een reservekopie en de map met exports zijn alleen voor de
+    gebruiker van de app, net als data/auth.db. Onder Windows regelt de map dat zelf."""
+    if os.name == "nt":
+        pytest.skip("Windows kent deze rechten niet")
+    a, _ = source
+    folder = tmp_path / "b"
+    b = make_app(folder)
+
+    def mode(path):
+        return path.stat().st_mode & 0o777
+    assert mode(folder / "spots.db") == 0o600
+    upload(b, export_zip(a))
+    TestClient(b).post("/api/transfer/import", json={"backup": True})
+    wait(b)
+    assert mode(folder / "transfer") == 0o700
+    restart(b, folder)
+    backups = list((folder / "backup").glob("*.db"))
+    assert backups and all(mode(p) == 0o600 for p in backups) and mode(folder / "backup") == 0o700
+    assert mode(folder / "spots.db") == 0o600
+    assert mode(tmp_path / "a" / "transfer") == 0o700
+    # Een map die de app zelf aanmaakt, is ook alleen van de eigen gebruiker; een bestaande map blijft zoals hij is
+    new, there = tmp_path / "nieuw" / "data", tmp_path / "bestaand"
+    there.mkdir()
+    there.chmod(0o755)
+    make_app(new)
+    make_app(there)
+    assert mode(new) == 0o700 and mode(there) == 0o755 and mode(there / "spots.db") == 0o600
 
 
 def test_other_server_does_not_take_sync_position(tmp_path, source):

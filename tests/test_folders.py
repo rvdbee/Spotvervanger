@@ -20,7 +20,7 @@ SPOTWEB = b"""<?xml version="1.0" encoding="utf-8"?>
  <filter><id>1</id><title>Beeld</title><icon>film</icon><parent>0</parent><order>0</order><enablenotify>0</enablenotify>
   <tree><item type="include">cat0_z0</item></tree></filter>
  <filter><id>2</id><title>HD</title><icon>hd</icon><parent>1</parent><order>1</order><enablenotify>1</enablenotify>
-  <tree><item type="include">cat0_z0_a4</item><item type="include">cat0_z0_a6</item><item type="include">cat0_z0_a9</item></tree></filter>
+  <tree><item type="include">cat0_z0_a4</item><item type="include">cat0_z0_a6</item><item type="include">cat0_z0_a7</item><item type="include">cat0_z0_a9</item></tree></filter>
  <filter><id>3</id><title>NL Series 4K</title><icon>tv</icon><parent>1</parent><order>2</order><enablenotify>0</enablenotify>
   <tree><item type="include">cat0_z1_a15</item><item type="strongnot">cat0_z1_b0</item></tree>
   <values>
@@ -152,8 +152,10 @@ def test_spotweb_filters():
     # Een filter met filters eronder wordt een map; alleen een categorie staat al links: niet aangevinkt
     assert got["Beeld"]["folder"] == {"name": "Beeld", "icon": "🎬"} and got["Beeld"]["on"] is False
     assert got["HD"]["folder"]["name"] == "Beeld" and got["HD"]["icon"] == "🍿" and got["HD"]["on"]
-    assert short(got["HD"]) == {"category": "films", "sub": {"a": {"in": [6, 9], "out": []}}}
-    assert ("Subcategorie {code} kent Spotvervanger niet; overgeslagen", {"code": "a4"}) in got["HD"]["notes"]
+    # 'HD overig' (a4) komt sinds 9.6.4 mee: een filter kan hem kiezen. HD-DVD (a7) kent de app niet.
+    assert short(got["HD"]) == {"category": "films", "sub": {"a": {"in": [4, 6, 9], "out": []}}}
+    assert [n for n in got["HD"]["notes"] if n[0].startswith("Subcategorie")] == [
+        ("Subcategorie {code} kent Spotvervanger niet; overgeslagen", {"code": "a7"})]
     assert ("Melding overgeslagen", {}) in got["HD"]["notes"]
     nl = got["NL Series 4K"]
     assert short(nl) == {"category": "series", "sub": {"a": {"in": [15], "out": []}, "b": {"in": [], "out": [0]}},
@@ -199,7 +201,7 @@ def test_import_preview_and_apply_api(app):
     assert r.status_code == 200 and r.json()["source"] == "spotweb"
     items = r.json()["items"]
     hd = next(i for i in items if i["name"] == "HD")
-    assert "Subcategory a4 is not known in Spotvervanger; skipped" in hd["notes"]
+    assert "Subcategory a7 is not known in Spotvervanger; skipped" in hd["notes"]
     assert c.get("/api/status").json()["filters"] == []  # nog niets toegevoegd
     chosen = [i for i in items if i["on"]]
     r = c.post("/api/filters/import/apply", json={"items": chosen})

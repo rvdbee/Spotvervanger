@@ -74,7 +74,16 @@ GENRE_D_GAMES = {i: n for i, n in enumerate(
     ["Actie", "Avontuur", "Strategie", "Rollenspel", "Simulatie", "Race",
      "Vliegen", "Shooter", "Platform", "Sport", "Kinder/jeugd", "Puzzel",
      "Overig", "Bordspel", "Kaarten", "Educatie", "Muziek", "Familie"])}
+# Applicaties: het genre staat in b (bij spellen in c). Alle nummers, ook die bij nieuwe spots niet meer te kiezen zijn.
+GENRE_B_APPS = {i: n for i, n in enumerate(
+    ["Audio", "Video", "Grafisch", "Cd/dvd-tools", "Mediaspelers", "Rippers en encoders", "Plug-ins", "Databases",
+     "E-mail", "Foto", "Schermbeveiligingen", "Skins", "Drivers", "Browsers", "Downloadmanagers", "Download",
+     "Usenet", "RSS-lezers", "FTP", "Firewalls", "Antivirus", "Antispyware", "Optimalisatie", "Beveiliging",
+     "Systeem", "Overig", "Educatief", "Kantoor", "Internet", "Communicatie", "Ontwikkeling", "Spotnet"])}
 TYPE_Z = {0: "Film", 1: "Serie", 2: "Boek", 3: "Erotiek", 4: "Afbeelding"}
+# Beeld, letter c: Nederlandse ondertitels (los, ingebakken, in te schakelen) en Nederlands gesproken of geschreven
+NL_SUBS_C = frozenset({1, 2, 6})
+NL_SPOKEN_C = 11
 
 # Categorie zoals de oude Spotnet-client ze toont
 CATEGORIES = ["films", "series", "boeken", "muziek", "spellen", "applicaties", "erotiek"]
@@ -804,17 +813,31 @@ def strip_angle(mid: str) -> str:
     return mid[1:-1] if mid.startswith("<") and mid.endswith(">") else mid
 
 
+# Waar het genre staat, per hoofdcategorie: bij beeld en geluid in d, bij spellen in c en bij applicaties in b
+_GENRE_FROM = {0: ("d", GENRE_D), 1: ("d", GENRE_D_MUSIC), 2: ("c", GENRE_D_GAMES), 3: ("b", GENRE_B_APPS)}
+
+
 def genre_of(hcat: int, subcats: dict[str, list[int]]) -> str:
-    d = subcats.get("d", [])
-    if not d:
-        return ""
-    table = {0: GENRE_D, 1: GENRE_D_MUSIC, 2: GENRE_D_GAMES}.get(hcat, {})
+    letter, table = _GENRE_FROM.get(hcat, ("d", {}))
     names = []
-    for v in d:
+    for v in subcats.get(letter, []):
         n = table.get(v)
         if n and n not in names:
             names.append(n)
     return ", ".join(names[:2])
+
+
+def dutch_of(hcat: int, subcats: dict[str, list[int]]) -> tuple[bool, bool]:
+    """(Nederlandse ondertitels, Nederlands gesproken of geschreven) volgens de categorie van een spot. Alleen bij
+    beeld: daar is c de taal. Bij een boek betekent ook een code voor ondertitels 'Nederlandstalig': zo plaatst
+    Spotnet een Nederlands boek (c2), en zo leest Spotweb het."""
+    if hcat != 0:
+        return False, False
+    c = subcats.get("c") or ()
+    subs, spoken = any(x in NL_SUBS_C for x in c), NL_SPOKEN_C in c
+    if subs and categorize(hcat, subcats) == "boeken":
+        return False, True
+    return subs, spoken
 
 
 # --- Spots plaatsen en eigen spots intrekken (sinds 9.1) ---
@@ -891,6 +914,28 @@ POST_KINDS = {
 }
 
 
+# Mijn filters (sinds 9.6.4). Wat je bij een nieuwe spot niet (meer) kunt kiezen maar wat wel gebruikt wordt, kan een
+# filter erbij kiezen: soort -> letter -> {nummer: naam}.
+FILTER_EXTRA = {
+    "film": {"a": {4: "HD overig"}, "d": {32: GENRE_D[32], 33: GENRE_D[33]}},
+    "serie": {"a": {4: "HD overig"}, "d": {32: GENRE_D[32], 33: GENRE_D[33]}},
+    "erotiek": {"a": {4: "HD overig"}},
+    "boek": {"d": {54: GENRE_D[54]}},
+    "applicatie": {"b": {9: GENRE_B_APPS[9]}},
+}
+# Andere nummers die hetzelfde betekenen als een keuze; een filter telt ze mee, zoals Spotweb ze bij het inlezen omzet.
+# Boeken: Spotnet plaatst een Nederlands boek als c2 en een Engels als c4 (bij films de codes voor ondertitels).
+# Erotiek: de vier oude genres van vóór het eigen type erotiek.
+FILTER_ALSO = {
+    "boek": {"c": {11: (1, 2, 6), 10: (3, 4, 7)}},
+    "erotiek": {"d": {75: (23,), 74: (24,), 73: (25,), 72: (26,)}},
+}
+# Een spot zonder deze letter telt als deze keuze: muziek zonder soort is een album (zo telt Spotweb het ook)
+FILTER_IF_NONE = {"muziek": {"z": 0}}
+# Bij het plaatsen: het nummer dat Spotnet zelf gebruikt (en waar zijn filters op zoeken), in plaats van onze keuze
+_POST_AS = {"boek": {"c": {11: 2, 10: 4}}}
+
+
 def subcat_code(kind: str, chosen: dict) -> tuple[int, str]:
     """(hoofdcategorie, subcategorieën zoals in de From-header, bijv. 'a09b11c02d07z01') uit de gekozen nummers
     per letter. ValueError als er iets ontbreekt of niet bestaat."""
@@ -910,7 +955,7 @@ def subcat_code(kind: str, chosen: dict) -> tuple[int, str]:
             value = -1
         if value not in options:
             raise ValueError(N_("Ongeldige keuze bij {veld}").replace("{veld}", label))
-        parts[letter] = value
+        parts[letter] = _POST_AS.get(kind, {}).get(letter, {}).get(value, value)
     if z is not None:
         parts["z"] = z
     return hcat, "".join(f"{k}{parts[k]:02d}" for k in "abcdz" if k in parts)

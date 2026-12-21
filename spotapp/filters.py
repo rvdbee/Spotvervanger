@@ -51,12 +51,28 @@ class FilterError(ValueError):
         self.values = values
 
 
-def sub_fields(category: str) -> list[tuple[str, str, dict[int, str]]]:
-    """(letter, naam, keuzes) van de subcategorieën die bij een categorie horen (leeg bij Alles)."""
+def _fields(category: str) -> list[tuple[str, str, dict[int, str], bool, dict[int, str]]]:
+    """(letter, naam, keuzes, namen vertalen, keuzes die er alleen voor een filter bij zijn) per subcategorie van een
+    categorie. De keuzes zijn die van het plaatsen, plus wat niet meer te plaatsen is maar wel voorkomt (sinds
+    9.6.4, spotnet.FILTER_EXTRA)."""
     kind = CATEGORY_KIND.get(category)
     if not kind:
         return []
-    return [(letter, label, options) for letter, label, options, _, _ in spotnet.POST_KINDS[kind][3]]
+    extra = spotnet.FILTER_EXTRA.get(kind, {})
+    return [(letter, label, {**options, **extra.get(letter, {})}, translate, extra.get(letter, {}))
+            for letter, label, options, _, translate in spotnet.POST_KINDS[kind][3]]
+
+
+def sub_fields(category: str) -> list[tuple[str, str, dict[int, str]]]:
+    """(letter, naam, keuzes) van de subcategorieën die bij een categorie horen (leeg bij Alles)."""
+    return [(letter, label, options) for letter, label, options, _, _ in _fields(category)]
+
+
+def choice_for(category: str, letter: str, value: int) -> int:
+    """De keuze waar een nummer onder valt: een oud nummer dat hetzelfde betekent wordt de keuze van nu (voor filters
+    uit Spotnet en Spotweb, zie spotnet.FILTER_ALSO); elk ander nummer blijft zichzelf."""
+    also = spotnet.FILTER_ALSO.get(CATEGORY_KIND.get(category, ""), {}).get(letter, {})
+    return next((choice for choice, old in also.items() if value in old), value)
 
 
 def options() -> dict:
@@ -65,9 +81,8 @@ def options() -> dict:
     sub = {}
     for c in spotnet.CATEGORIES:
         rows = []
-        kind = CATEGORY_KIND.get(c)
-        for letter, name, opts, _, translate in (spotnet.POST_KINDS[kind][3] if kind else []):
-            o = [[k, tr(v) if translate else v] for k, v in opts.items()]
+        for letter, name, opts, translate, extra in _fields(c):
+            o = [[k, tr(v) if translate or k in extra else v] for k, v in opts.items()]
             if name == "Genre":
                 o.sort(key=lambda x: x[1].casefold())
             rows.append({"letter": letter, "label": tr(name), "options": o, "genre": name == "Genre"})
@@ -218,17 +233,27 @@ def clean_folder(raw: dict) -> dict:
 
 def spec_where(spec: dict) -> tuple[list[str], list]:
     """Extra voorwaarden (op de spots-tabel als s) voor alles wat niet al een eigen parameter van de lijst is:
-    subcategorieën, afzenders, spotter-ID's en grootte."""
+    subcategorieën, afzenders, spotter-ID's en grootte.
+    Sinds 9.6.4 telt bij een keuze ook mee wat hetzelfde betekent: de oude nummers (spotnet.FILTER_ALSO) en, waar
+    dat zo is, een spot die de letter helemaal niet heeft (spotnet.FILTER_IF_NONE)."""
     where: list[str] = []
     args: list = []
+    kind = CATEGORY_KIND.get(spec.get("category") or "", "")
     for letter, sel in sorted(spec.get("sub", {}).items()):
         path = f"$.{letter}"  # letter komt uit sub_fields (a-z), en gaat toch als parameter mee
-        if sel.get("in"):
-            where.append(f"EXISTS (SELECT 1 FROM json_each(s.subcats, ?) WHERE value IN ({','.join('?' * len(sel['in']))}))")
-            args += [path, *sel["in"]]
-        if sel.get("out"):
-            where.append(f"NOT EXISTS (SELECT 1 FROM json_each(s.subcats, ?) WHERE value IN ({','.join('?' * len(sel['out']))}))")
-            args += [path, *sel["out"]]
+        also = spotnet.FILTER_ALSO.get(kind, {}).get(letter, {})
+        if_none = spotnet.FILTER_IF_NONE.get(kind, {}).get(letter)
+        has = "EXISTS (SELECT 1 FROM json_each(s.subcats, ?))"
+        for key, test in (("in", "EXISTS"), ("out", "NOT EXISTS")):
+            values = [x for v in sel.get(key) or [] for x in (v, *also.get(v, ()))]
+            if not values:
+                continue
+            cond = f"{test} (SELECT 1 FROM json_each(s.subcats, ?) WHERE value IN ({','.join('?' * len(values))}))"
+            args += [path, *values]
+            if if_none in values:  # geen waarde = deze keuze: erbij als hij gekozen is, eraf als hij uitgesloten is
+                cond = f"({cond} OR NOT {has})" if key == "in" else f"({cond} AND {has})"
+                args.append(path)
+            where.append(cond)
     if spec.get("posters"):
         where.append(f"s.poster COLLATE NOCASE IN ({','.join('?' * len(spec['posters']))})")
         args += spec["posters"]

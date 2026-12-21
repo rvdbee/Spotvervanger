@@ -77,8 +77,8 @@ def seed(db) -> int:
     i += 1
     spots.append(_hdr("Dijkwachters S01-S03 2160p NLsubs", 0, {"a": [9], "d": [20], "z": [1]}, "Serieman", now - 86400 * 9, i, 180 * 1024 ** 3))
     for t, h, sub in [("DJ Zeewind - Live op het Strand 2026", 1, {"a": [0], "d": [3]}), ("De Grachtengordels - Goud (2026) FLAC", 1, {"a": [2], "d": [13]}),
-                      ("Polderbouwer 2026-KLOMP", 2, {"a": [0], "d": [2]}), ("Fotobewerker Pro 2026 v27.1", 3, {"a": [0]}),
-                      ("Het Dagblad 02-12-2026", 0, {"a": [11], "z": [2]})]:
+                      ("Polderbouwer 2026-KLOMP", 2, {"a": [0], "c": [2]}), ("Fotobewerker Pro 2026 v27.1", 3, {"a": [0], "b": [2]}),
+                      ("Het Dagblad 02-12-2026", 0, {"a": [11], "c": [2], "d": [43], "z": [2]})]:
         i += 1
         spots.append(_hdr(t, h, sub, "Duinvos", now - i * 900, i, random.randint(1, 20) * 1024 ** 3 // 4))
     # Spotteridentiteit (sinds 9.3b5): elke afzender een eigen (nagemaakte) sleutel; de handtekening klopt

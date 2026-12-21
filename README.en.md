@@ -326,8 +326,10 @@ the PC itself, or over the network after logging in.
   is in it. It then replaces the spot database and restarts itself. What belongs to the device stays: your Usenet
   and SABnzbd details, the app's password, the search database for descriptions and your spotter identity (unless
   you choose the one from the file). To keep the current database, tick *First make a backup*; it goes to
-  `data\backup`. If nothing has been set up on this device yet, the app also takes over the Usenet server (without
-  user name and password). After that it simply fetches the newest spots.
+  `data\backup`. If nothing has been set up on this device yet, you can tick that the app also sets the Usenet server
+  from the file (without user name and password); fetching then continues from the imported spots. After that it
+  simply fetches the newest spots. Only import an export file you made yourself: the app takes the spots and
+  preferences as they are in the file.
 - **Export spotter identity** creates a small file with your spotter name, your spotter ID and your key pair, plus
   your own spots from the last 5 days (so you can withdraw them on the other device too). Always encrypted with a
   password you choose. With that file and the password someone can comment and post spots under your name, so keep

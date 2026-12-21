@@ -225,13 +225,45 @@ def parse_release(title: str) -> Release:
     return r
 
 
+# Wat er per spot aan kwaliteit bewaard wordt (kolom rel, zie db._compact_rel): elk veld met zijn soort waarde.
+_REL_FLAGS = ("nlsub", "dutch", "is_3d")
+_REL_WORDS = ("source", "codec", "hdr", "audio")
+_REL_WORD = re.compile(r"[a-z0-9+.\-]{1,12}")
+HDR_LABELS = {"dv": "DV", "hdr10+": "HDR10+", "hdr": "HDR"}
+
+
+def clean_rel(rel) -> dict:
+    """Sinds 9.6.4: de bewaarde kwaliteit van een spot zoals de rest van de app hem verwacht, wat er ook in de
+    database staat (een geïmporteerde database komt van een ander apparaat): alleen de bekende velden, elk met de
+    juiste soort waarde. Al het andere valt weg."""
+    if not isinstance(rel, dict):
+        return {}
+    out = {}
+    res = rel.get("resolution")
+    if type(res) is int and 0 < res <= 10000:
+        out["resolution"] = res
+    for k in _REL_FLAGS:
+        if rel.get(k) is True or rel.get(k) == 1:
+            out[k] = True
+    for k in _REL_WORDS:
+        v = rel.get(k)
+        if isinstance(v, str) and _REL_WORD.fullmatch(v) and (k != "hdr" or v in HDR_LABELS):
+            out[k] = v
+    tags = rel.get("tags")
+    if isinstance(tags, list):
+        tags = [t for t in tags[:20] if isinstance(t, str) and len(t) <= 40]
+        if tags:
+            out["tags"] = tags
+    return out
+
+
 def quality_label(r: Release | dict) -> str:
     d = r if isinstance(r, dict) else r.to_dict()
     parts = []
     if d.get("resolution"):
         parts.append({2160: "2160p", 1080: "1080p", 720: "720p", 480: "SD"}.get(d["resolution"], ""))
     if d.get("hdr"):
-        parts.append({"dv": "DV", "hdr10+": "HDR10+", "hdr": "HDR"}[d["hdr"]])
+        parts.append(HDR_LABELS.get(d["hdr"], ""))
     if d.get("source"):
         parts.append(d["source"].upper() if d["source"] != "bluray" else "BluRay")
     if d.get("nlsub"):

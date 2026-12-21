@@ -77,9 +77,9 @@ class Draft:
                                         code=f"{letter}{value}"))
             self.cat(cat)
             return
+        code, value = f"{letter}{value}", myfilters.choice_for(cat, letter, value)  # een oud nummer telt als de keuze van nu
         if value not in fields[letter]:
-            self.notes.append(_note(N_("Subcategorie {code} kent Spotvervanger niet; overgeslagen"),
-                                    code=f"{letter}{value}"))
+            self.notes.append(_note(N_("Subcategorie {code} kent Spotvervanger niet; overgeslagen"), code=code))
             self.cat(cat)
             return
         sel = self.cat(cat).setdefault(letter, {"in": [], "out": []})

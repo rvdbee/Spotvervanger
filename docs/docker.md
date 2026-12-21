@@ -67,6 +67,10 @@ Op een Synology maak je in *Container Manager* een project aan met dit compose-b
 volume (zoals `/volume1/docker/spotvervanger`), zet de map `data` erin, en kijk bij
 [Rechten](#rechten-op-de-map-data) welk gebruikersnummer je nodig hebt.
 
+Een logo op je dashboard krijg je vanzelf bij CasaOS en ZimaOS (uit het blok `x-casaos` onderaan het compose-bestand)
+en bij Unraid (uit een label in het image, vanaf 9.6.4). Vraagt je NAS of dashboard zelf om een pictogram, vul dan dit
+adres in: `https://raw.githubusercontent.com/rvdbee/Spotvervanger/main/docs/assets/icon-256.png`.
+
 ## Het eerste wachtwoord
 
 Zolang er geen wachtwoord is, laat de app alleen de inlogpagina zien. Er zijn drie manieren om er een in te stellen:
@@ -229,8 +233,9 @@ Zo neem je je spots mee en hoef je de geschiedenis niet opnieuw op te halen:
    ongeveer 290 MB).
 2. Start Spotvervanger in Docker zoals hierboven en stel het wachtwoord van de app in.
 3. Instellingen → *Overzetten naar een ander apparaat* → **Database importeren**: kies het bestand. De app
-   controleert het, laat zien wat erin zit, zet de database neer en start zichzelf opnieuw (de container blijft
-   draaien). Daarna haalt hij de nieuwste spots op.
+   controleert het en laat zien wat erin zit. Vink *Ook de Usenet-server uit het bestand instellen* aan als het
+   adres klopt (sinds 9.6.4 een vinkje): het ophalen sluit dan aan op wat je al had. De app zet de database neer en
+   start zichzelf opnieuw (de container blijft draaien). Daarna haalt hij de nieuwste spots op.
 4. Vul je Usenet-wachtwoord en de SABnzbd-gegevens opnieuw in: die gaan nooit mee in een export. Gebruik bij SABnzbd
    het IP-adres in plaats van `localhost` (zie [SABnzbd](#sabnzbd)).
 

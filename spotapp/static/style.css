@@ -89,6 +89,11 @@ a.btn { display: inline-block; text-decoration: none; }
    bovenaan de pagina staan: daar is hij twee regels hoog en zou hij steeds een stuk van de lijst afdekken. */
 @media (min-width: 601px) {
   .syncbar { position: sticky; top: var(--top-h, 56px); z-index: 19; }
+  /* Sinds 9.6.4: de pagina is zo hoog als haar inhoud. Met een vaste hoogte van precies één scherm (zoals het sinds
+     9.0 was) liet alles wat vast hoort te staan los zodra je verder dan één scherm scrolde: de bovenbalk met het
+     zoekveld en de balk met de voortgang schoven dan alsnog uit beeld. Het inlogscherm vult zelf het scherm: zie
+     .login verderop. */
+  body { height: auto; min-height: 100%; }
 }
 
 .layout { display: grid; grid-template-columns: 230px 1fr; min-height: calc(100vh - 56px); }
@@ -223,6 +228,8 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
   overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .drawer h3 { margin-top: 0; padding-right: 30px; word-break: break-word; }
 .drawer pre { white-space: pre-wrap; font: inherit; background: var(--bg); padding: 12px; border-radius: 8px; }
+/* De omschrijving van een spot: als de <pre> hierboven, maar met opmaak erin (sinds 9.6.4) */
+.d-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 12px; border-radius: 8px; margin: 14px 0; }
 .d-top { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: start; margin-top: 10px; }
 .d-top.noimg { grid-template-columns: 1fr; }
 .d-top.noimg .d-img { display: none; }
@@ -454,6 +461,13 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
 .drawer.kb-room::after, .side.kb-room::after { content: ""; display: block; height: 50vh; }
 .modal.kb-room { flex-wrap: wrap; }
 .modal.kb-room::after { content: ""; flex: 0 0 100%; height: 50vh; }
+/* iPhone en iPad, sinds 9.6.4: typ je een reactie en staat het toetsenbord open, dan staat het hele reactievak (tekst,
+   naam en Plaatsen) vast tegen de onderrand van het spotvenster, direct boven het toetsenbord; de reacties scrollen
+   erachter langs. app.js zet kb-stick (stickPost). Het venster zelf heeft dan onderaan geen ruimte meer nodig. */
+.drawer.kb-stick { padding-bottom: 0; }
+.drawer.kb-stick::after { display: none; }
+.drawer.kb-stick .cmt-post { position: sticky; bottom: var(--stick, 0px); z-index: 2; margin-top: 0; padding-bottom: 10px;
+  background: var(--panel); box-shadow: 0 -8px 12px -8px rgba(0, 0, 0, .35); }
 @media (max-width: 560px) {
   .d-top { grid-template-columns: 120px 1fr; }
   /* Het spotvenster vult hier het hele scherm: de lijst erachter staat stil zolang het open is (app.js zet
@@ -473,6 +487,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
 .sec-mono { overflow-wrap: anywhere; }
 .queue.down { color: var(--warn); }
 .login { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 16px; }
+@media (min-width: 601px) { .login { min-height: 100vh; } }  /* de pagina zelf heeft hier geen vaste hoogte meer */
 .login-card { background: var(--panel); border-radius: 12px; padding: 24px 28px; width: min(380px, 100%); box-shadow: var(--shadow); }
 .login-card .brand { display: block; font-size: 22px; margin-bottom: 14px; }
 .login-card label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0; }

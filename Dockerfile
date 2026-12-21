@@ -51,4 +51,5 @@ LABEL org.opencontainers.image.title="Spotvervanger" \
       org.opencontainers.image.source="https://github.com/rvdbee/Spotvervanger" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.revision="${REVISION}"
+      org.opencontainers.image.revision="${REVISION}" \
+      net.unraid.docker.icon="https://raw.githubusercontent.com/rvdbee/Spotvervanger/main/docs/assets/icon-256.png"

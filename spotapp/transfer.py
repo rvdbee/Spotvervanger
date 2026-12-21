@@ -58,6 +58,7 @@ from . import filters as myfilters
 from . import signing, spotnet
 from .db import DB, DEFAULT_SETTINGS, HIDE_KEY, HIDE_MASK, SCHEMA_VERSION, SECRET_KEYS, parse_settings
 from .i18n import N_
+from .runtime import keep_private
 
 log = logging.getLogger("spotapp")
 
@@ -90,7 +91,9 @@ DEVICE_SETTINGS = {"nntp_host", "nntp_port", "nntp_ssl", "nntp_user", "nntp_pass
                    "nzbget_cat_series", "nzbget_cat_other", "nzb_dir", "nzb_dir_films",
                    "nzb_dir_series",
                    # Sinds 9.6: de Newznab-API (met zijn eigen API-key) zet je per apparaat aan
-                   "newznab_enabled", "newznab_ids"} | SECRET_KEYS
+                   "newznab_enabled", "newznab_ids",
+                   # Sinds 9.6.4: of afbeeldingen ook van andere websites mogen komen, kies je per apparaat zelf
+                   "images"} | SECRET_KEYS
 IDENTITY_SETTINGS = ("spot_name", "comment_name")   # horen bij de spotteridentiteit
 DEVICE_RUNTIME = ("notice_snooze", "notice_major_seen")
 DATA_RUNTIME = ("withdraw_sweep",)                  # zegt iets over de spots zelf: gaat mee
@@ -386,6 +389,27 @@ def _unlink(*paths: Path) -> None:
                 log.warning("Kon %s niet weghalen: %s", q, e)
 
 
+MAX_SETTING = 4000                     # tekens per voorkeur in een geïmporteerd bestand
+_PREF_CHOICES = {"theme": ("auto", "light", "dark"), "pref_resolution": (480, 720, 1080, 2160),
+                 "pref_max_resolution": (480, 720, 1080, 2160)}
+_PREF_RANGES = {"history_days": (0, 36500), "sync_interval_min": (0, 10080)}
+
+
+def _clean_prefs(prefs: dict) -> dict:
+    """Voorkeuren uit een geïmporteerd bestand (sinds 9.6.4): de soort waarde klopt al (db.parse_settings); hier
+    ook de waarde zelf. Een keuze die de app niet kent of een getal buiten de grenzen wordt de standaardwaarde."""
+    out = dict(prefs)
+    for k, choices in _PREF_CHOICES.items():
+        if out.get(k) not in choices:
+            out[k] = DEFAULT_SETTINGS[k]
+    for k, (low, high) in _PREF_RANGES.items():
+        if not low <= out.get(k, low) <= high:
+            out[k] = DEFAULT_SETTINGS[k]
+    if not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?", out.get("language") or "xx"):
+        out["language"] = ""
+    return out
+
+
 def _select(table: str, src: str, extra: dict | None = None) -> str:
     """SELECT met een vast type per kolom (zie TABLES): wat er ook in het bestand staat, de app krijgt
     getallen waar getallen horen en tekst waar tekst hoort."""
@@ -482,10 +506,12 @@ def apply_pending(data: Path, db_file: Path | None = None) -> dict | None:
                 c.close()
             if info.get("backup"):
                 (Path(data) / "backup").mkdir(exist_ok=True)
+                keep_private(Path(data) / "backup")
                 moved = Path(data) / "backup" / time.strftime("spots-voor-import-%Y%m%d-%H%M%S.db")
             else:
                 moved = folder / "old-spots.db"
             _retry(lambda: os.replace(live, moved))
+            keep_private(moved)
             _unlink_side(live)
         _retry(lambda: os.replace(ready, live))
         _unlink_side(ready)
@@ -759,6 +785,7 @@ class Transfer:
                 raise TransferError(N_("Er is nog geen spotteridentiteit op dit apparaat om mee te nemen."), 409)
         need = Path(self.db.path).stat().st_size + (500 << 20)
         self.dir.mkdir(parents=True, exist_ok=True)
+        keep_private(self.dir)  # exports en een klaargezette import: alleen voor de eigen gebruiker
         if _free(self.dir) < need:
             raise TransferError(N_("Te weinig vrije schijfruimte voor de export: er is ongeveer {size} nodig"),
                                 size=_gb(need))
@@ -886,6 +913,7 @@ class Transfer:
                                    "annuleer die eerst."), 409)
         folder = self.dir / "import"
         folder.mkdir(parents=True, exist_ok=True)
+        keep_private(self.dir)
         for p in folder.glob("*"):
             _unlink(p)
         self.checked = None
@@ -893,6 +921,7 @@ class Transfer:
 
     def free_space(self) -> int:
         self.dir.mkdir(parents=True, exist_ok=True)
+        keep_private(self.dir)  # exports en een klaargezette import: alleen voor de eigen gebruiker
         return _free(self.dir)
 
     def start_check(self, upload: Path) -> None:
@@ -1007,7 +1036,7 @@ class Transfer:
             c.close()
 
     def start_import(self, backup: bool = False, use_identity: bool = False, password: str = "",
-                     replace: bool = False) -> None:
+                     replace: bool = False, use_server: bool = False) -> None:
         checked = self.checked
         check = self.dir / "import" / "check.sqlite"
         if not checked or not check.is_file():
@@ -1022,9 +1051,9 @@ class Transfer:
             if cur and cur != ident["spotter_id"] and not replace:
                 raise NeedConfirm(N_("Op dit apparaat staat al een andere spotteridentiteit (spotter-ID {current}). "
                                      "Die wordt vervangen door {new}."), 409, current=cur, new=ident["spotter_id"])
-        self._run("import", self._build, check, bool(backup), ident)
+        self._run("import", self._build, check, bool(backup), ident, bool(use_server))
 
-    def _build(self, check: Path, backup: bool, ident: dict | None) -> dict:
+    def _build(self, check: Path, backup: bool, ident: dict | None, use_server: bool = False) -> dict:
         checked = self.checked or {}
         ready = check.with_name("ready.sqlite")
         _unlink(ready)
@@ -1052,6 +1081,11 @@ class Transfer:
             else:
                 id_cols = {"key_id": "NULL", "sig": "0",
                          "hidden": f"IFNULL(CAST(hidden AS INTEGER), 0) & {HIDE_MASK & ~HIDE_KEY}"}
+            # Sinds 9.6.4: de twee kolommen met JSON alleen als het JSON is; anders leeg. De app zoekt erin (filters op
+            # subcategorie), en dat mag niet stuklopen op wat er in een bestand staat. Bij het lezen worden ze nog
+            # een keer nagekeken (db.row_to_dict).
+            for col in ("subcats", "rel"):
+                id_cols[col] = f"CASE WHEN json_valid({col}) THEN CAST({col} AS TEXT) ELSE '{{}}' END"
             total = c.execute("SELECT COUNT(*) FROM imp.spots").fetchone()[0]
             done, last = 0, None
             while True:
@@ -1084,19 +1118,26 @@ class Transfer:
                         c.execute(f"INSERT OR IGNORE INTO main.{t}({_columns(t)}) SELECT {_select(t, 'imp.' + t)} "
                                   f"FROM imp.{t}")
                 # Voorkeuren uit het bestand; wat bij dit apparaat hoort, van dit apparaat
-                prefs = parse_settings(c.execute("SELECT CAST(key AS TEXT), CAST(value AS TEXT) FROM imp.settings"))
+                prefs = parse_settings(c.execute("SELECT CAST(key AS TEXT), CAST(value AS TEXT) FROM imp.settings "
+                                                 "WHERE length(value) <= ?", (MAX_SETTING,)))
                 mine = self.db.settings()
-                values = {k: v for k, v in prefs.items() if k not in DEVICE_SETTINGS and k not in IDENTITY_SETTINGS}
+                values = {k: v for k, v in _clean_prefs(prefs).items()
+                          if k not in DEVICE_SETTINGS and k not in IDENTITY_SETTINGS}
                 values.update({k: mine[k] for k in DEVICE_SETTINGS})
                 server = checked.get("server") or ""
+                same_server = bool(checked.get("same_server"))
                 if not checked.get("configured") and server:
                     # Nog niets ingesteld op dit apparaat: dezelfde Usenet-server als het andere apparaat (zonder
-                    # gebruikersnaam en wachtwoord), zodat het ophalen aansluit op de geïmporteerde spots.
-                    values.update(nntp_host=server, nntp_port=checked.get("port") or mine["nntp_port"],
-                                  nntp_ssl=bool(checked.get("ssl", mine["nntp_ssl"])))
+                    # gebruikersnaam en wachtwoord), zodat het ophalen aansluit op de geïmporteerde spots. Sinds
+                    # 9.6.4 alleen als je dat bij het importeren hebt aangevinkt: het adres komt uit het bestand.
+                    if use_server:
+                        values.update(nntp_host=server, nntp_port=checked.get("port") or mine["nntp_port"],
+                                      nntp_ssl=bool(checked.get("ssl", mine["nntp_ssl"])))
+                    else:
+                        same_server = False
                 for k, v in values.items():
                     c.execute("INSERT OR REPLACE INTO main.settings(key, value) VALUES (?, ?)", (k, json.dumps(v)))
-                if checked.get("same_server") and "sync_state" in have:
+                if same_server and "sync_state" in have:
                     # Waar het ophalen gebleven was: alleen bij dezelfde server (artikelnummers verschillen per server)
                     c.execute(f"INSERT OR REPLACE INTO main.sync_state(grp, last) SELECT {_select('sync_state', 'imp.sync_state')} "
                               f"FROM imp.sync_state WHERE grp IN ({','.join('?' * len(SYNC_KEYS))})", SYNC_KEYS)
@@ -1193,6 +1234,7 @@ class Transfer:
     def _restart_now(self) -> None:
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
+            keep_private(self.dir)
             (self.dir / "restart.flag").write_text("import", encoding="utf-8")
         except OSError:
             pass

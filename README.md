@@ -327,8 +327,10 @@ ander apparaat*. Dat kan op de pc zelf, of via het netwerk na inloggen.
   zien wat erin zit. Daarna vervangt hij de spotdatabase en start hij zichzelf opnieuw. Wat bij het apparaat hoort,
   blijft: je Usenet- en SABnzbd-gegevens, het wachtwoord van de app, de zoekdatabase voor omschrijvingen en je
   spotteridentiteit (tenzij je die uit het bestand kiest). Wil je de huidige database bewaren, vink dan *Eerst een
-  reservekopie* aan; die komt in `data\backup`. Is op dit apparaat nog niets ingesteld, dan neemt de app ook de
-  Usenet-server over (zonder gebruikersnaam en wachtwoord). Daarna haalt hij gewoon de nieuwste spots op.
+  reservekopie* aan; die komt in `data\backup`. Is op dit apparaat nog niets ingesteld, dan kun je aanvinken dat de
+  app ook de Usenet-server uit het bestand instelt (zonder gebruikersnaam en wachtwoord); het ophalen sluit dan aan
+  op de geïmporteerde spots. Daarna haalt hij gewoon de nieuwste spots op. Importeer alleen een exportbestand dat je
+  zelf hebt gemaakt: de app neemt de spots en voorkeuren over zoals ze erin staan.
 - **Spotteridentiteit exporteren** maakt een klein bestand met je spotternaam, je spotter-ID en je sleutelpaar,
   plus je eigen spots van de laatste 5 dagen (zodat je die ook op het andere apparaat kunt intrekken). Altijd
   versleuteld met een wachtwoord dat je zelf kiest. Met dat bestand en het wachtwoord kan iemand onder jouw naam

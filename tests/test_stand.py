@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 
 from spotapp.app import create_app
 from spotapp.db import DB, LATE_KEY, LATE_MAX
-from spotapp.service import RECHECK, SpotService
+from spotapp import service as service_mod
+from spotapp.service import RECHECK, UNSURE_KEY, UNSURE_ROUNDS, UNSURE_SECONDS, SpotService
 
 sys.path.insert(0, str(Path(__file__).parent))
 from fake_nntp import FakeNNTPServer  # noqa: E402
@@ -84,6 +85,88 @@ def test_another_server_still_starts_over(tmp_path):
     finally:
         srv.close()
         other.close()
+
+
+# ---------- de server meldt een lager nieuwste bericht en geeft de controleberichten niet (sinds 9.6.4) ----------
+
+def step_back_without_answers(tmp_path):
+    """60 spots opgehaald; daarna meldt de server 55 als nieuwste en geeft hij 36 t/m 55 (nog) niet: precies de twintig
+    nieuwste die wij onder zijn nieuwste bericht kennen."""
+    srv = server(60)
+    svc, db = service(tmp_path, srv)
+    assert svc.sync(chunk=10) == 60
+    held = srv.overview[-5:]
+    del srv.overview[-5:]
+    srv.withheld = set(range(36, 56))
+    return srv, svc, db, held
+
+
+def test_no_answer_on_the_check_waits_for_the_next_round(tmp_path, caplog):
+    srv, svc, db, held = step_back_without_answers(tmp_path)
+    try:
+        at = len(srv.commands)
+        with caplog.at_level("WARNING"):
+            assert svc.sync(chunk=10) == 0
+        assert not svc.status.error and "loopt even achter" in svc.status.msg[0]
+        assert (db.get_last(GROUP), db.get_last(LOW)) == (60, 1)   # niets teruggezet, niets opnieuw
+        assert xovers(srv, at) == [] and db.count() == 60
+        assert "de volgende ronde opnieuw" in caplog.text
+        assert db.runtime_get(UNSURE_KEY)["rounds"] == 1
+        assert svc.sync(chunk=10) == 0
+        assert db.runtime_get(UNSURE_KEY)["rounds"] == 2 and db.get_last(LOW) == 1
+        # De server geeft de berichten weer: dezelfde server, dus verder waar hij is
+        srv.withheld = set()
+        assert svc.sync(chunk=10) == 0
+        assert (db.get_last(GROUP), db.get_last(LOW)) == (55, 1) and not db.runtime_get(UNSURE_KEY)
+        srv.overview += held + [entry(61)]
+        assert svc.sync(chunk=10) == 1 and db.count() == 61
+    finally:
+        srv.close()
+
+
+def test_an_older_spot_answers_the_check(tmp_path, monkeypatch):
+    """Naast de nieuwste spots vraagt de controle ook een paar veel lagere nummers. Die houdt een server die
+    achterloopt niet achter: dan is meteen duidelijk dat het dezelfde server is."""
+    monkeypatch.setattr(service_mod, "CHECK_BACK", (30,))
+    srv, svc, db, _ = step_back_without_answers(tmp_path)
+    try:
+        at = len(srv.commands)
+        assert svc.sync(chunk=10) == 0
+        assert (db.get_last(GROUP), db.get_last(LOW)) == (55, 1) and not db.runtime_get(UNSURE_KEY)
+        asked = {c.split()[1] for c in srv.commands[at:] if c.startswith("XOVER")}
+        assert {"55-55", "36-36", "25-25", "24-24"} <= asked
+    finally:
+        srv.close()
+
+
+def test_after_enough_rounds_without_an_answer_it_starts_over(tmp_path):
+    """Blijft het antwoord uit, dan begint het ophalen na een paar rondes toch opnieuw: op een echt andere server
+    waar onder onze nummers niets staat, zou er anders nooit meer iets nieuws komen."""
+    srv, svc, db, _ = step_back_without_answers(tmp_path)
+    try:
+        for n in range(1, UNSURE_ROUNDS):
+            assert svc.sync(chunk=10) == 0
+            assert db.runtime_get(UNSURE_KEY)["rounds"] == n and db.get_last(GROUP) == 60
+        assert svc.sync(chunk=10) == 0          # genoeg rondes, maar nog geen uur
+        assert db.get_last(GROUP) == 60
+        state = db.runtime_get(UNSURE_KEY)
+        db.runtime_set(UNSURE_KEY, {**state, "since": state["since"] - UNSURE_SECONDS})
+        svc.sync(chunk=10)
+        assert db.get_last(GROUP) == 55 and db.get_last(LOW) < 56   # opnieuw begonnen vanaf het nieuwste bericht
+        assert not db.runtime_get(UNSURE_KEY)
+    finally:
+        srv.close()
+
+
+def test_a_broken_counter_does_not_stop_the_fetch(tmp_path):
+    srv, svc, db, _ = step_back_without_answers(tmp_path)
+    try:
+        for junk in ("x", {"since": "gisteren", "rounds": 99}, {"since": int(time.time()) + 10 ** 6, "rounds": 99}, [1]):
+            db.runtime_set(UNSURE_KEY, junk)
+            assert svc.sync(chunk=10) == 0 and not svc.status.error
+            assert db.runtime_get(UNSURE_KEY)["rounds"] == 1 and db.get_last(GROUP) == 60
+    finally:
+        srv.close()
 
 
 # ---------- de server meldt een bericht al, maar geeft het nog niet ----------
@@ -169,6 +252,29 @@ def test_late_spot_counts_as_new(tmp_path):
         db.runtime_set("last_seen_at", int(time.time()) - 3600)
         unseen = open_app(tmp_path, svc)
         assert unseen.get("/api/status").json()["new_also"] == [27, 28] and new_total(unseen) == 2
+    finally:
+        srv.close()
+
+
+def test_late_spot_is_not_new_again_after_a_quick_restart(tmp_path):
+    """Een laatkomer verandert het hoogste artikelnummer niet. Het moment 'gezien' moet dan toch meteen bewaard
+    worden, niet pas na een minuut: anders is hij na een snelle herstart nog een keer nieuw (sinds 9.6.4)."""
+    srv = server(30)
+    srv.withheld = {27, 28}
+    try:
+        svc, db = service(tmp_path, srv)
+        svc.sync(chunk=10)
+        client = open_app(tmp_path, svc)
+        client.get("/api/status")
+        now = int(time.time())
+        db.runtime_set("last_seen_at", now - 30)      # (alsof de interface een halve minuut geleden voor het laatst keek)
+        srv.withheld = set()
+        assert svc.sync(chunk=10) == 2
+        db.runtime_set(LATE_KEY, [[27, now - 10], [28, now - 10]])
+        assert client.get("/api/status").json()["new_also"] == [27, 28]   # gezien, binnen dezelfde minuut
+        assert db.runtime_get("last_seen_at") >= now
+        again = open_app(tmp_path, svc)
+        assert again.get("/api/status").json()["new_also"] == [] and new_total(again) == 0
     finally:
         srv.close()
 

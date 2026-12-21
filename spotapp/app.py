@@ -39,7 +39,7 @@ from . import newznab
 from .i18n import N_, tr, tr_msg
 from .nntp import NNTPError, login_tip
 from .nzbfolder import NzbFolder, clean_subdir
-from .nzbget import clean_url as nzbget_url
+from .nzbget import clean_url as nzbget_url, split_login
 from .releases import quality_label
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
 from .service import SpotService, post_host
@@ -183,6 +183,25 @@ def secrets_to_forget(old: dict, new: dict) -> list[str]:
     if sab(nzbget_url(old.get("nzbget_url"))[0]) != sab(nzbget_url(new.get("nzbget_url"))[0]):
         out.append("nzbget_pass")  # sinds 9.5: het wachtwoord van NZBGet net zo
     return out
+
+
+def nzbget_login_to_fields(old: dict, clean: dict) -> None:
+    """Sinds 9.6.4: staan naam en wachtwoord in het adres van NZBGet getypt (http://naam:wachtwoord@nas:6789), dan
+    gaan ze naar hun eigen velden. Het adres staat leesbaar in Instellingen; een wachtwoord hoort daar niet in.
+    Net ingetypt: dan gelden ze. Stond het adres er al zo, dan alleen als de eigen velden leeg zijn (pas dan
+    gebruikte de app de inlog uit het adres). `clean` is wat er bewaard gaat worden."""
+    url = clean.get("nzbget_url", old.get("nzbget_url"))
+    bare, user, password = split_login(url)
+    if not (user or password):
+        return
+    clean["nzbget_url"] = bare
+    typed_now = str(url) != str(old.get("nzbget_url") or "")
+    fields_empty = not (clean.get("nzbget_user", old.get("nzbget_user")) or clean.get("nzbget_pass", old.get("nzbget_pass")))
+    if typed_now or fields_empty:
+        if user or fields_empty:
+            clean["nzbget_user"] = user
+        if password or fields_empty:
+            clean["nzbget_pass"] = password
 
 
 def nzb_example() -> str:
@@ -410,6 +429,7 @@ class ImportReq(BaseModel):
     identity: bool = False                         # ook de spotteridentiteit uit het bestand
     password: str = Field("", max_length=4096)
     replace: bool = False                          # een andere identiteit op dit apparaat vervangen (bevestigd)
+    server: bool = False                           # het adres van de Usenet-server uit het bestand overnemen (aangevinkt)
 
 
 class IdentityExportReq(BaseModel):
@@ -454,6 +474,15 @@ def sorted_groups(groups: list[dict], sort: str) -> list[dict]:
     return sorted(groups, key=lambda g: pos[g["variants"][0]["messageid"]])
 
 
+def _quietly(job, *args):
+    """Achtergrondwerk dat de app niet mag onderbreken: een fout gaat naar het logboek, en het werk komt bij de
+    volgende start opnieuw aan de beurt."""
+    try:
+        job(*args)
+    except Exception:
+        log.exception("Achtergrondtaak mislukt")
+
+
 def post_kinds() -> list[dict]:
     """Wat je bij een eigen spot kunt kiezen (zie spotnet.POST_KINDS), vertaald voor deze aanvraag.
     Genres op alfabet; de andere lijsten in de volgorde van Spotnet."""
@@ -483,10 +512,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                start_scheduler: bool = True, demo: bool = False, layout: Layout | None = None,
                auth: Auth | None = None) -> FastAPI:
     data = Path(data_dir or os.environ.get("SPOTAPP_DATA", Path.cwd() / "data"))
-    data.mkdir(parents=True, exist_ok=True)
+    if not data.exists():  # een map die de app zelf aanmaakt is alleen van de eigen gebruiker; een bestaande blijft zoals hij is
+        data.mkdir(parents=True, exist_ok=True)
+        runtime.keep_private(data)
     authz = auth or Auth(data)  # wachtwoord en sessies: data/auth.db (zie auth.py)
     apply_pending(data, Path(db_path) if db_path else None)  # klaargezette import inzetten (zie transfer.py)
     db = DB(db_path or data / "spots.db")
+    moved: dict = {}
+    nzbget_login_to_fields(db.settings(), moved)  # een adres dat een eerdere versie met inlog erin bewaarde
+    if moved:
+        db.save_settings(moved)
     demo_added = 0
     if demo:
         from .demo import seed
@@ -503,6 +538,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     async def lifespan(_app):
         if start_scheduler:
             threading.Thread(target=svc.drop_old_cache_files, name="cache-opruimen", daemon=True).start()
+            # Eenmalig na het bijwerken (sinds 9.6.4): op de achtergrond, de app werkt intussen gewoon
+            threading.Thread(target=_quietly, args=(db.rederive, 0.05), name="categorie-bijwerken", daemon=True).start()
             svc.start_scheduler()
             desc.start()
             if not demo:
@@ -604,7 +641,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         baseline = 1 << 62  # lege database (eerste keer): nog niets 'nieuw'
     # 'since' is het moment waarop je voor het laatst keek (sinds 9.6.2): een spot die daarna alsnog binnenkwam
     # met een artikelnummer onder de grens (de server gaf hem eerst niet, zie SpotService._fetch_late) is ook nieuw.
-    seen = {"baseline": baseline, "stored": None, "stored_at": 0, "since": int(db.runtime_get("last_seen_at") or 0)}
+    seen = {"baseline": baseline, "stored": None, "stored_at": 0, "stored_late": (),
+            "since": int(db.runtime_get("last_seen_at") or 0)}
     cache: dict = {}
 
     def late_new() -> tuple:
@@ -675,13 +713,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             return out
         return cached("filters", build)
 
-    def remember_seen(newest: int):
+    def remember_seen(newest: int, late: tuple = ()):
+        """Onthoudt tot waar de geopende interface de spots heeft gezien, en wanneer. Het moment hooguit eens per
+        minuut, behalve als er intussen een laatkomer bij is gekomen (sinds 9.6.4): die verandert het hoogste nummer
+        niet, en zou na een herstart binnen die minuut anders nog een keer als nieuw tellen."""
         now = int(time.time())
-        if newest and (newest != seen["stored"] or now - seen["stored_at"] >= 60):  # het moment: hooguit eens per minuut
+        if newest and (newest != seen["stored"] or late != seen["stored_late"] or now - seen["stored_at"] >= 60):
             try:
                 db.runtime_set("last_seen", newest)
                 db.runtime_set("last_seen_at", now)
-                seen["stored"], seen["stored_at"] = newest, now
+                seen["stored"], seen["stored_at"], seen["stored_late"] = newest, now, late
             except sqlite3.OperationalError:
                 pass  # database even bezet door het ophalen: de volgende keer opnieuw
 
@@ -693,7 +734,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         resp.headers["Server-Timing"] = f"app;dur={ms:.0f}"
         if (ms > 500 and request.url.path.startswith("/api/") and request.method == "GET"
                 and request.url.path not in ("/api/send", "/api/send/season")):
-            log.warning("Trage aanvraag (%.0f ms): %s?%s", ms, request.url.path, request.url.query)
+            # Sinds 9.6.4 alleen welke onderdelen er meegingen, niet hun waarde: het logboek gaat weleens mee in een
+            # melding, en wat je zocht hoort daar niet in.
+            log.warning("Trage aanvraag (%.0f ms): %s?%s", ms, request.url.path, "&".join(dict.fromkeys(request.query_params)))
         return resp
 
 
@@ -893,12 +936,13 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.get("/api/status")
     def status(request: Request):
         s = db.settings()
-        remember_seen(db.newest_artnum())  # de interface staat open: alles tot hier is gezien
+        late = late_new()
+        remember_seen(db.newest_artnum(), late)  # de interface staat open: alles tot hier is gezien
         return {
             "total": db.count(),
             "counts": db.category_counts(),
             "new_after": seen["baseline"],
-            "new_also": list(late_new()),
+            "new_also": list(late),
             "new_counts": new_counts(),
             "hidden": cached("hidden", lambda *_: db.hidden_counts()["total"]),
             "labels": CATEGORY_LABELS,
@@ -1789,6 +1833,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if clean.get("desc_search") in (True, "true", "on", "1") and not desc.available:
             clean["desc_search"] = False  # deze SQLite kan het niet (zie /api/desc)
         old = db.settings()
+        nzbget_login_to_fields(old, clean)
         provided = set(clean)  # wat de interface echt meestuurde (een gemaskeerd wachtwoord zit er niet bij)
         for k in TRIMMED:  # spaties voor en achter weg; ook bij wat al bewaard was (een wachtwoord blijft gemaskeerd)
             value = clean.get(k, old.get(k))
@@ -1996,7 +2041,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def transfer_import(req: ImportReq, request: Request):
         transfer_allowed(request)
         try:
-            xfer.start_import(req.backup, req.identity, req.password, req.replace)
+            xfer.start_import(req.backup, req.identity, req.password, req.replace, req.server)
         except TransferError as e:
             return transfer_error(e)
         return transfer_view()

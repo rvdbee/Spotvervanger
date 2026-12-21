@@ -102,7 +102,18 @@ async function api(path, opts = {}) {
   if (opts.body) headers["Content-Type"] = "application/json";
   if (method !== "GET") headers["X-CSRF-Token"] = auth.csrf;
   if (opts.background) headers["X-Spotapp-Background"] = "1";
-  const r = await fetch(path, { method, headers, signal: opts.signal, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  let r;
+  try {
+    r = await fetch(path, { method, headers, signal: opts.signal, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  } catch (err) {
+    // Sinds 9.6.4: er kwam geen antwoord (de app staat uit, de verbinding viel weg, of de telefoon brak de aanvraag
+    // af toen je van app wisselde). De browser meldt dat met een eigen Engelse tekst ("Load failed" in Safari,
+    // "Failed to fetch" in Chrome); die kwam zo op het scherm. Een aanvraag die we zelf afbraken gaat ongewijzigd door.
+    if (!(err instanceof TypeError)) throw err;
+    const off = new TypeError(t("Geen verbinding met Spotvervanger. Kijk of hij nog draait en probeer het opnieuw."));
+    off.offline = true;
+    throw off;
+  }
   let data = null;
   try { data = await r.json(); } catch { /* leeg */ }
   if (r.status === 401 && data?.auth) {  // (niet meer) ingelogd: naar de inlogpagina
@@ -172,7 +183,7 @@ function badges(s, { withEp = true } = {}) {
   else if (s.resolution === 1080) b.push('<span class="badge res1080">1080p</span>');
   else if (s.resolution === 720) b.push('<span class="badge">720p</span>');
   else if (s.resolution === 480) b.push('<span class="badge">SD</span>');
-  if (s.hdr) b.push(`<span class="badge hdr">${s.hdr === "dv" ? "DV" : s.hdr.toUpperCase()}</span>`);
+  if (s.hdr) b.push(`<span class="badge hdr">${s.hdr === "dv" ? "DV" : esc(String(s.hdr).toUpperCase())}</span>`);
   if (s.nlsub) b.push('<span class="badge nl">NLsub</span>');
   if (s.dutch) b.push('<span class="badge nl">NL</span>');
   if (s.is_3d) b.push('<span class="badge d3">3D</span>');
@@ -647,6 +658,20 @@ function bbcode(html) {
   return html.replace(/\[([biu])\]([\s\S]*?)\[\/\1\]/gi, (m, tag, text) => `<${tag.toLowerCase()}>${text}</${tag.toLowerCase()}>`);
 }
 
+// Sinds 9.6.4: de omschrijving van een spot krijgt dezelfde opmaak als de reacties (hij stond er als kale tekst, met
+// de codes erin). Daarbovenop wat vooral in omschrijvingen staat: [url=adres]tekst[/url] en [url]adres[/url] worden
+// een link, maar alleen naar http of https; al het andere blijft gewone tekst. Codes voor kleur, grootte, lettertype
+// en uitlijning vallen weg; de tekst ertussen blijft staan. Werkt net als bbcode() op al ontsnapte tekst.
+const DESC_URL = /\[url(?:=(?:&quot;)?([^\]]*?)(?:&quot;)?)?\]([\s\S]*?)\[\/url\]/gi;
+const DESC_DROP = /\[\/?(?:color|size|font|center|left|right|align)(?:=[^\]]*)?\]/gi;
+function descHtml(text) {
+  const html = esc(text).replace(DESC_DROP, "").replace(DESC_URL, (m, addr, label) => {
+    const url = (addr || label).trim(), shown = label.trim() || url;
+    return /^https?:\/\/\S+$/i.test(url) ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${shown}</a>` : shown;
+  });
+  return bbcode(smileys(html));
+}
+
 // Reacties worden alleen op verzoek opgehaald (knop), daarna staan ze bewaard.
 function commentsHtml(info, { busy = false, error = "" } = {}) {
   const list = info?.comments || [];
@@ -678,13 +703,35 @@ function setCommentCount(mid, n) {
   }
 }
 
+// Sinds 9.6.4: valt de verbinding weg terwijl de app nog naar reacties zoekt (op een iPhone al als je even van app
+// wisselt), dan zoekt de app zelf gewoon door en bewaart wat hij vindt. In plaats van een foutmelding kijken we
+// daarom een poos of de reacties er al staan. Seconden tussen de keren kijken: samen een minuut.
+const CMT_LOOK = [2, 3, 5, 10, 15, 25];
+async function awaitComments(mid, seq, before) {
+  for (const wait of CMT_LOOK) {
+    await new Promise((r) => setTimeout(r, wait * 1000));
+    if (seq !== detailSeq) return null;
+    try {
+      const info = await api("/api/comments/" + encodeURIComponent(mid));
+      if (info.fetched_at > before) return info;
+    } catch (err) {
+      if (!err.offline) return null;  // de app antwoordt weer, maar met een fout: niet blijven vragen
+    }
+  }
+  return null;
+}
+
 async function fetchComments() {
   const { mid, seq } = state.detail;
+  const before = state.detail.cmts?.fetched_at || 0;
   $("#d-cmts").innerHTML = commentsHtml(state.detail.cmts, { busy: true });
   let info, error = "";
   try {
     info = await api("/api/comments/" + encodeURIComponent(mid), { method: "POST" });
-  } catch (err) { error = err.message; }
+  } catch (err) {
+    if (err.offline) info = await awaitComments(mid, seq, before);
+    if (!info) error = err.offline ? t("De verbinding met Spotvervanger viel weg tijdens het ophalen. Probeer het opnieuw.") : err.message;
+  }
   if (seq !== detailSeq) return;
   if (info) { state.detail.cmts = info; setCommentCount(mid, info.comments.length + info.pending); }
   $("#d-cmts").innerHTML = commentsHtml(state.detail.cmts, { error });
@@ -799,7 +846,7 @@ async function openDetail(mid, { toComments = false } = {}) {
     const d = await api("/api/spot/" + encodeURIComponent(mid));
     if (seq !== detailSeq) return;
     $("#d-head").innerHTML = detailHead(d, safeUrl(d.image), safeUrl(d.image_external));
-    $("#d-desc").innerHTML = (d.description ? `<pre>${esc(d.description)}</pre>` : `<p class="muted">${esc(d.description_error || t("Geen beschrijving"))}</p>`)
+    $("#d-desc").innerHTML = (d.description ? `<div class="d-text">${descHtml(d.description)}</div>` : `<p class="muted">${esc(d.description_error || t("Geen beschrijving"))}</p>`)
       + (safeUrl(d.website) ? `<p><a href="${esc(d.website)}" target="_blank" rel="noopener noreferrer">${esc(d.website)}</a></p>` : "");
   } catch (err) {
     if (seq === detailSeq) $("#d-desc").innerHTML = `<p class="muted">${esc(err.message)}</p>`;
@@ -1799,7 +1846,32 @@ function fitView() {
   // van het te verschuiven, en dan is er geen --kb.
   const h = Math.round(vv.height);
   if (h !== view.height) { view.height = h; moved = true; }
+  stickPost();
   if (moved) keepField();
+}
+// Heeft iOS het beeld kleiner gemaakt voor het schermtoetsenbord? Vergeleken met het hoogste beeld dat we bij deze
+// breedte zagen (bij kantelen begint dat opnieuw), dus het werkt of iOS nu het beeld verschuift of het scherm zelf
+// kleiner maakt.
+let tall = { w: 0, h: 0 };
+function kbOpen(vv) {
+  const w = Math.round(vv.width);
+  if (w !== tall.w) tall = { w, h: 0 };
+  tall.h = Math.max(tall.h, vv.height);
+  return tall.h - vv.height > 160;
+}
+// Sinds 9.6.4: typ je een reactie en staat het toetsenbord open, dan staat het hele reactievak (tekst, naam en
+// Plaatsen) vast tegen de onderrand van het spotvenster, dus direct boven het toetsenbord (kb-stick in style.css).
+// Tot 9.6.3 schoof keepField het vak daarheen, maar iOS schuift na ons zelf ook nog: in de app op het beginscherm
+// bleef alleen de bovenrand van het vak in beeld, in Safari vielen de naam en Plaatsen onder het toetsenbord. Nu maakt
+// het niet meer uit hoe ver het venster gescrold is. --stick: steekt het venster nog onder het zichtbare beeld uit
+// (iOS meldt niet elke verandering), dan zoveel hoger.
+function stickPost() {
+  const vv = window.visualViewport, box = $("#drawer"), post = $("#d-post");
+  const open = IOS && !!vv && kbOpen(vv);  // altijd meten, ook als je niet typt: zo kennen we het beeld zonder toetsenbord
+  const on = open && !!post && post.contains(document.activeElement);
+  if (on) box.style.setProperty("--stick", Math.max(0, Math.round(box.getBoundingClientRect().bottom - vv.offsetTop - vv.height)) + "px");
+  box.classList.toggle("kb-stick", on);
+  return on;
 }
 // Het veld waarin je typt boven het schermtoetsenbord houden, in een venster dat zelf scrolt. Met het label erbij, en
 // bij het reactievak ook de knop Plaatsen, als dat past. Gerekend met het deel van het venster dat je ziet (binnen
@@ -1813,7 +1885,7 @@ function keepField() {
   const vv = window.visualViewport, el = document.activeElement;
   if (!IOS || !vv || !el || !el.matches("input, textarea, select")) return;
   const box = el.closest(".drawer, .modal, .side");
-  if (!box) return;
+  if (!box || stickPost()) return;  // het reactievak staat al vast boven het toetsenbord
   box.classList.add("kb-room");
   const b = box.getBoundingClientRect();
   const top = Math.max(b.top, vv.offsetTop) + 8;
@@ -1844,10 +1916,16 @@ if (IOS) {
   document.addEventListener("touchend", fitSoon, { passive: true });
   // Een veld aangetikt. Stond het toetsenbord al open, dan verandert het beeld niet en komt er geen melding: zelf
   // kijken. Gaat het nu pas open, dan nog eens als het er staat (iOS schuift zelf ook, en meldt dat niet altijd).
+  // Sinds 9.6.4 blijven we een paar seconden kijken: het toetsenbord van iOS 26 staat er soms pas na een seconde, en
+  // in de app op het beginscherm komt daar geen melding van. Scrol je intussen zelf, dan schuiven we het veld niet
+  // meer terug; de maten van het beeld blijven we wel volgen.
+  let kbTimers = [], handsOff = false;
   document.addEventListener("focusin", () => {
-    setTimeout(keepField, 60);
-    for (const ms of [400, 800]) setTimeout(() => { fitView(); keepField(); }, ms);
+    kbTimers.forEach(clearTimeout);
+    handsOff = false;
+    kbTimers = [60, 400, 800, 1300, 2000, 3000].map((ms) => setTimeout(() => { fitView(); if (!handsOff) keepField(); }, ms));
   });
+  document.addEventListener("touchmove", () => { handsOff = true; }, { passive: true });
   document.addEventListener("focusout", () => setTimeout(() => {  // na het schermtoetsenbord
     const el = document.activeElement;
     for (const box of document.querySelectorAll(".kb-room")) {
@@ -2714,7 +2792,9 @@ function renderTransfer() {
         t("{n} geblokkeerde afzenders", { n: fmtNum(n.blocked) }), t("{n} reacties", { n: fmtNum(n.comments) })];
       if (c.history) parts.push(t("{n} verstuurde spots", { n: fmtNum(n.downloads) }));
       h += `<p>${esc(t("Export van {date} (Spotvervanger {v}):", { date: fmtFull(c.created), v: c.app_version || "?" }))} ${esc(parts.join(", "))}.</p>`;
-      if (!c.configured && c.server) h += `<p class="hint">${esc(t("Usenet-server: {server}. Vul daarna bij Instellingen je gebruikersnaam en wachtwoord in.", { server: c.server }))}</p>`;
+      // Sinds 9.6.4 een vinkje: het adres komt uit het bestand, dus je neemt het alleen over als je het herkent
+      if (!c.configured && c.server) h += `<label class="chk"><input type="checkbox" id="xi-server"> ${esc(t("Ook de Usenet-server uit het bestand instellen: {server}, poort {port}, {ssl}", { server: c.server, port: c.port || "?", ssl: c.ssl ? t("versleuteld") : t("niet versleuteld") }))}</label>
+        <p class="hint">${esc(t("Vink dit alleen aan als dit het adres van je eigen provider is. Het ophalen sluit dan aan op de spots uit het bestand; vul daarna bij Instellingen je gebruikersnaam en wachtwoord in. Zonder vinkje stel je de server zelf in bij Instellingen, en loopt de app de geschiedenis daarna nog een keer na."))}</p>`;
       else if (!c.same_server) h += `<p class="sec-warn">${esc(t("Dit apparaat gebruikt een andere Usenet-server dan het apparaat van de export ({server}). Nieuwe spots worden gewoon opgehaald, maar de app loopt daarna de hele geschiedenis nog een keer na (spots die er al zijn, worden overgeslagen). Dat kan uren duren.", { server: c.server || "?" }))}</p>`;
       h += `<label class="chk"><input type="checkbox" id="xi-backup"> ${esc(t("Eerst een reservekopie van mijn huidige database maken (in de map data/backup)"))}</label>`;
       if (c.identity) {
@@ -2731,7 +2811,8 @@ function renderTransfer() {
         <div class="update-actions"><button type="button" class="btn danger" id="xi-go">${esc(t("Database vervangen"))}</button>
         <button type="button" class="btn small" id="xi-cancel">${esc(t("Annuleren"))}</button></div>`;
     } else {
-      h += `<label>${esc(t("Exportbestand (.zip)"))} <input type="file" id="xi-file" accept=".zip,application/zip" ${running || other ? "disabled" : ""}></label>
+      h += `<p class="hint">${esc(t("Importeer alleen een exportbestand dat je zelf hebt gemaakt. De app neemt de spots en voorkeuren uit het bestand over zoals ze erin staan."))}</p>
+        <label>${esc(t("Exportbestand (.zip)"))} <input type="file" id="xi-file" accept=".zip,application/zip" ${running || other ? "disabled" : ""}></label>
         <p class="err-text hidden" id="xfer-err"></p>
         <div class="update-actions"><button type="button" class="btn primary" id="xi-check" ${running || other ? "disabled" : ""}>${esc(t("Bestand controleren"))}</button>
         ${running ? `<button type="button" class="btn small" id="xi-cancel">${esc(t("Annuleren"))}</button>` : ""}</div>`;
@@ -2824,7 +2905,8 @@ $("#transfer-body").addEventListener("click", async (e) => {
     return refreshTransfer(true);
   }
   if (id === "xi-go") {
-    const useId = !!$("#xi-id")?.checked, body = { backup: $("#xi-backup").checked, identity: useId, password: "", replace: false };
+    const useId = !!$("#xi-id")?.checked;
+    const body = { backup: $("#xi-backup").checked, identity: useId, password: "", replace: false, server: !!$("#xi-server")?.checked };
     if (useId) {
       body.password = $("#xi-pw").value;
       if (!body.password) return xferError(t("Vul het wachtwoord van het exportbestand in"));

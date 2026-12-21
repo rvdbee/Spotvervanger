@@ -325,3 +325,95 @@ def test_signing_in_when_turning_the_network_password_on(env):
     # Op de pc zelf blijf je ingelogd als je daar het wachtwoord aanzet, zoals altijd
     r = me.post("/api/auth/settings", json={"ask_local": True})
     assert r.status_code == 200 and r.json()["logged_in"] and me.get("/api/status").status_code == 200
+
+
+# ---------- sinds 9.6.4 ----------
+def test_slow_request_in_the_log_without_values(tmp_path, caplog, monkeypatch):
+    """Een trage aanvraag komt in het logboek met zijn pad en de namen van de onderdelen, zonder de waarden."""
+    import spotapp.app as appmod
+    app = create_app(db_path=str(tmp_path / "a.db"), data_dir=str(tmp_path), start_scheduler=False, demo=True)
+    clock = iter(range(0, 10 ** 6, 5))
+    monkeypatch.setattr(appmod.time, "perf_counter", lambda: next(clock))  # elke aanvraag lijkt seconden te duren
+    with caplog.at_level(logging.WARNING, logger="spotapp"):
+        assert pc(app).get("/api/spots", params={"q": "eigen zoekwoord", "limit": 5}).status_code == 200
+    lines = [r.getMessage() for r in caplog.records if "Trage aanvraag" in r.getMessage()]
+    assert lines and all("zoekwoord" not in line for line in lines), lines
+    assert any(line.endswith("/api/spots?q&limit") for line in lines), lines
+
+
+def test_unexpected_answer_gives_only_the_status():
+    """Antwoordt er op het adres iets anders dan het downloadprogramma, dan noemt de melding alleen de statuscode."""
+    import httpx
+    from spotapp.nzbget import NzbGet, NzbGetError
+    from spotapp.sab import Sab, SabError
+    page = "<html><title>Router</title>iets heel anders</html>"
+    for make, kind, answers in (
+            (lambda t: Sab("http://nas.local:8080", "sleutel-1234", transport=t), SabError, [httpx.Response(200, text=page)]),
+            (lambda t: NzbGet("http://nas.local:6789", "nzbget", "x", transport=t), NzbGetError,
+             [httpx.Response(200, text=page), httpx.Response(200, json=["iets", "anders"])])):
+        for answer in answers:
+            with pytest.raises(kind) as e:
+                make(httpx.MockTransport(lambda r, a=answer: a)).version()
+            text = str(e.value)
+            assert "HTTP 200" in text and "Router" not in text and "anders" not in text, text
+
+
+def test_nzbget_login_typed_in_the_address_goes_to_its_own_fields(tmp_path):
+    """Naam en wachtwoord in het adres van NZBGet (http://naam:wachtwoord@nas:6789) komen in hun eigen velden; het
+    adres blijft zonder over, bij het opslaan en ook voor een adres dat een eerdere versie zo bewaarde."""
+    from spotapp.app import MASK
+    app = create_app(db_path=str(tmp_path / "a.db"), data_dir=str(tmp_path), start_scheduler=False)
+    c = pc(app)
+    r = c.post("/api/settings", json={"download_client": "nzbget", "nzbget_url": " http://piet:lang-wachtwoord@nas:6789 ",
+                                      "nzbget_user": "nzbget", "nzbget_pass": ""})
+    assert r.status_code == 200, r.text
+    shown = c.get("/api/settings").json()
+    assert (shown["nzbget_url"], shown["nzbget_user"], shown["nzbget_pass"]) == ("http://nas:6789", "piet", MASK)
+    assert "lang-wachtwoord" not in json.dumps(shown) and app.state.db.settings()["nzbget_pass"] == "lang-wachtwoord"
+    # Nog eens opslaan zoals de interface dat doet (wachtwoord gemaskeerd): er verandert niets
+    assert c.post("/api/settings", json={k: shown[k] for k in ("nzbget_url", "nzbget_user", "nzbget_pass")}).status_code == 200
+    s = app.state.db.settings()
+    assert (s["nzbget_url"], s["nzbget_user"], s["nzbget_pass"]) == ("http://nas:6789", "piet", "lang-wachtwoord")
+    # Zo bewaard door een eerdere versie. Met lege velden gold de inlog uit het adres: die komt in de velden.
+    old = tmp_path / "oud"
+    old.mkdir()
+    db = DB(old / "a.db")
+    db.save_settings({"nzbget_url": "http://jan:ouder-wachtwoord@nas:6789/", "nzbget_user": "", "nzbget_pass": ""})
+    s = create_app(db_path=str(old / "a.db"), data_dir=str(old), start_scheduler=False).state.db.settings()
+    assert (s["nzbget_url"], s["nzbget_user"], s["nzbget_pass"]) == ("http://nas:6789/", "jan", "ouder-wachtwoord")
+    # Met ingevulde velden golden die al: dan gaat de inlog alleen uit het adres
+    db.save_settings({"nzbget_url": "http://jan:ouder-wachtwoord@nas:6789", "nzbget_user": "kees", "nzbget_pass": "eigen"})
+    s = create_app(db_path=str(old / "a.db"), data_dir=str(old), start_scheduler=False).state.db.settings()
+    assert (s["nzbget_url"], s["nzbget_user"], s["nzbget_pass"]) == ("http://nas:6789", "kees", "eigen")
+
+
+def test_kept_files_have_a_maximum(tmp_path, monkeypatch):
+    """De mappen met bewaarde NZB's en afbeeldingen groeien niet door: boven de grens gaan de oudste bestanden weg."""
+    svc = SpotService(DB(tmp_path / "a.db"), tmp_path / "nzb")
+    monkeypatch.setattr(SpotService, "KEEP_MAX_BYTES", 1000)
+    monkeypatch.setattr(SpotService, "KEEP_MAX_FILES", 6)
+    now = time.time()
+    for i in range(3):  # stond er al, van een vorige keer
+        p = svc.cache_dir / f"oud{i}.nzb"
+        p.write_bytes(b"x" * 100)
+        os.utime(p, (now - 1000 + i, now - 1000 + i))
+
+    def keep(name, size, age):
+        svc._keep(svc.cache_dir / name, b"x" * size)
+        os.utime(svc.cache_dir / name, (now - age, now - age))
+
+    def names():
+        return sorted(p.name for p in svc.cache_dir.iterdir())
+    keep("a.nzb", 300, 90)
+    keep("b.nzb", 300, 80)
+    assert names() == ["a.nzb", "b.nzb", "oud0.nzb", "oud1.nzb", "oud2.nzb"]  # 900 bytes: nog onder de grens
+    keep("c.nzb", 300, 70)  # 1200 bytes: de oudste weg tot er hooguit 800 staat
+    assert names() == ["b.nzb", "c.nzb"]
+    for i in range(5):      # daarna telt ook het aantal: het zevende bestand is er een te veel
+        keep(f"klein{i}.nzb", 1, 60 - i)
+    assert names() == ["klein1.nzb", "klein2.nzb", "klein3.nzb", "klein4.nzb"]
+    # De map met afbeeldingen telt apart
+    svc.image_dir.mkdir(exist_ok=True)
+    svc._keep(svc.image_dir / "p.jpg", b"x" * 900)
+    assert [p.name for p in svc.image_dir.iterdir()] == ["p.jpg"] and len(names()) == 4
+
