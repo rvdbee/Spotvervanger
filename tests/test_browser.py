@@ -218,3 +218,89 @@ def test_progress_bar_stays_in_view_and_late_spot_is_bold(demo_url, tmp_path):
     for screen in (pc, phone):  # het inlogkader staat midden op het scherm
         assert screen["login"]["above"] > 100 and abs(screen["login"]["above"] - screen["login"]["below"]) <= 2, screen
     assert phone["little"]["sticky"] != "sticky" and not phone["far"]["seen"], phone  # telefoon: zoals het was
+
+
+# Sinds 9.6.4: de omschrijving van een spot toont opmaak in plaats van de kale codes, en valt de verbinding weg
+# tijdens "Reacties ophalen", dan kijkt de pagina zelf of de reacties er al staan in plaats van de Engelse fout van
+# de browser te tonen. De antwoorden van de app worden hier onderweg aangepast.
+DETAIL_JS = r"""
+const url = process.argv[2];
+let pw;
+try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
+const exe = process.env.SPOTAPP_TEST_CHROME;
+const TEXT = 'Mooi [b]vet[/b] en [url=https://example.org/a?b=1&c=2]een link[/url][br]regel twee '
+  + '[url]javascript:alert(1)[/url] [url="http://example.org/q"]aanhaling[/url] [COLOR=red]rood[/COLOR] '
+  + '<img src=x onerror="window.hacked=1"> [url=https://example.org/"onmouseover="window.hacked=2]x[/url]';
+(async () => {
+  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.route("**/api/spot/**", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), description: TEXT } });
+  });
+  let mode = "", posts = 0;
+  const stored = (at, list) => ({ comments: list, pending: 0, fetched_at: at, complete: true });
+  await page.route("**/api/comments/**", async (route) => {
+    if (route.request().method() === "POST") { posts++; return route.abort("connectionreset"); }
+    if (mode === "found") return route.fulfill({ json: stored(Math.floor(Date.now() / 1000), [{ poster: "Piet", stamp: 1700000000, rating: 0, body: "Kwam toch binnen" }]) });
+    if (mode === "broken") return route.fulfill({ status: 502, json: { detail: "Reacties konden niet worden opgehaald" } });
+    return route.fulfill({ json: stored(0, []) });
+  });
+  await page.goto(url);
+  await page.waitForSelector("#rows tr[data-mid] .t-title");
+  await page.click("#rows tr[data-mid] .t-title");
+  await page.waitForSelector("#d-desc .d-text");
+  const desc = await page.evaluate(() => {
+    const box = document.querySelector("#d-desc .d-text");
+    return { text: box.textContent, bold: [...box.querySelectorAll("b")].map((b) => b.textContent),
+             links: [...box.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.textContent, a.rel, a.target]),
+             other: [...box.querySelectorAll("*")].map((e) => e.tagName).filter((n) => !["B", "A"].includes(n)),
+             attrs: [...box.querySelectorAll("a")].flatMap((a) => a.getAttributeNames()), hacked: window.hacked ?? null };
+  });
+  const cmts = async () => page.evaluate(() => ({ text: document.querySelector("#d-cmts").textContent,
+    err: document.querySelector("#d-cmts .err-text")?.textContent || "",
+    busy: !!document.querySelector("#d-cmts [data-fetch-cmts]").disabled }));
+  mode = "found";
+  await page.click("#d-cmts [data-fetch-cmts]");
+  await page.waitForTimeout(700);
+  const waiting = await cmts();
+  await page.waitForFunction(() => !document.querySelector("#d-cmts [data-fetch-cmts]").disabled, null, { timeout: 15000 });
+  const found = await cmts();
+  mode = "broken";
+  await page.click("#d-cmts [data-fetch-cmts]");
+  await page.waitForFunction(() => !document.querySelector("#d-cmts [data-fetch-cmts]").disabled, null, { timeout: 15000 });
+  const broken = await cmts();
+  await browser.close();
+  console.log(JSON.stringify({ desc, waiting, found, broken, posts, errors }));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_description_shows_markup_and_lost_connection_finds_the_comments(demo_url, tmp_path):
+    node = _node_with_playwright()
+    script = tmp_path / "spot.js"
+    script.write_text(DETAIL_JS, encoding="utf-8")
+    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
+                         env={**os.environ, "NO_COLOR": "1"})
+    assert res.returncode == 0, res.stderr[-2000:]
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert not out["errors"], out["errors"]
+    desc = out["desc"]
+    assert desc["bold"] == ["vet"] and "[b]" not in desc["text"] and "[url" not in desc["text"], desc
+    assert "[COLOR" not in desc["text"] and "rood" in desc["text"] and "\nregel twee" in desc["text"], desc
+    # Een link alleen naar http of https. Een aanhalingsteken in het adres blijft deel van het adres: er komt geen
+    # eigenschap bij (zie attrs hieronder). De rest blijft tekst.
+    assert desc["links"] == [["https://example.org/a?b=1&c=2", "een link", "noopener noreferrer", "_blank"],
+                             ["http://example.org/q", "aanhaling", "noopener noreferrer", "_blank"],
+                             ['https://example.org/"onmouseover="window.hacked=2', "x", "noopener noreferrer", "_blank"]], desc
+    assert sorted(set(desc["attrs"])) == ["href", "rel", "target"] and not desc["other"] and desc["hacked"] is None, desc
+    assert "javascript:alert(1)" in desc["text"] and "<img src=x" in desc["text"], desc
+    # De verbinding valt weg: eerst blijft de knop op bezig staan, daarna staan de reacties er, zonder foutmelding
+    assert out["waiting"]["busy"] and not out["waiting"]["err"], out["waiting"]
+    assert "Kwam toch binnen" in out["found"]["text"] and not out["found"]["err"], out["found"]
+    # Komen ze niet, dan een Nederlandse melding in plaats van de tekst van de browser
+    assert "verbinding met Spotvervanger viel weg" in out["broken"]["err"], out["broken"]
+    assert "fetch" not in out["broken"]["err"].lower() and out["posts"] == 2, out
+

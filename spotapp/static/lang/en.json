@@ -5,6 +5,8 @@
  "_date": "%d %b %Y",
  "_about": "Translations for Spotvervanger. Key = the Dutch text in the code, value = the translation. To add a language, copy this file to <code>.json (for example de.json) and translate the values. Keep {placeholders} and HTML tags as they are. A missing line stays Dutch.",
  "Fout {status}": "Error {status}",
+ "Geen verbinding met Spotvervanger. Kijk of hij nog draait en probeer het opnieuw.": "No connection to Spotvervanger. Check that it is still running and try again.",
+ "De verbinding met Spotvervanger viel weg tijdens het ophalen. Probeer het opnieuw.": "The connection to Spotvervanger was lost while fetching. Please try again.",
  "vandaag {time}": "today {time}",
  "gisteren {time}": "yesterday {time}",
  "{n} dagen": "{n} days",

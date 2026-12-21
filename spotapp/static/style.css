@@ -228,6 +228,8 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
   overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .drawer h3 { margin-top: 0; padding-right: 30px; word-break: break-word; }
 .drawer pre { white-space: pre-wrap; font: inherit; background: var(--bg); padding: 12px; border-radius: 8px; }
+/* De omschrijving van een spot: als de <pre> hierboven, maar met opmaak erin (sinds 9.6.4) */
+.d-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 12px; border-radius: 8px; margin: 14px 0; }
 .d-top { display: grid; grid-template-columns: 190px 1fr; gap: 16px; align-items: start; margin-top: 10px; }
 .d-top.noimg { grid-template-columns: 1fr; }
 .d-top.noimg .d-img { display: none; }

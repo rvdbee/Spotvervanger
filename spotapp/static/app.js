@@ -102,7 +102,18 @@ async function api(path, opts = {}) {
   if (opts.body) headers["Content-Type"] = "application/json";
   if (method !== "GET") headers["X-CSRF-Token"] = auth.csrf;
   if (opts.background) headers["X-Spotapp-Background"] = "1";
-  const r = await fetch(path, { method, headers, signal: opts.signal, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  let r;
+  try {
+    r = await fetch(path, { method, headers, signal: opts.signal, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  } catch (err) {
+    // Sinds 9.6.4: er kwam geen antwoord (de app staat uit, de verbinding viel weg, of de telefoon brak de aanvraag
+    // af toen je van app wisselde). De browser meldt dat met een eigen Engelse tekst ("Load failed" in Safari,
+    // "Failed to fetch" in Chrome); die kwam zo op het scherm. Een aanvraag die we zelf afbraken gaat ongewijzigd door.
+    if (!(err instanceof TypeError)) throw err;
+    const off = new TypeError(t("Geen verbinding met Spotvervanger. Kijk of hij nog draait en probeer het opnieuw."));
+    off.offline = true;
+    throw off;
+  }
   let data = null;
   try { data = await r.json(); } catch { /* leeg */ }
   if (r.status === 401 && data?.auth) {  // (niet meer) ingelogd: naar de inlogpagina
@@ -647,6 +658,20 @@ function bbcode(html) {
   return html.replace(/\[([biu])\]([\s\S]*?)\[\/\1\]/gi, (m, tag, text) => `<${tag.toLowerCase()}>${text}</${tag.toLowerCase()}>`);
 }
 
+// Sinds 9.6.4: de omschrijving van een spot krijgt dezelfde opmaak als de reacties (hij stond er als kale tekst, met
+// de codes erin). Daarbovenop wat vooral in omschrijvingen staat: [url=adres]tekst[/url] en [url]adres[/url] worden
+// een link, maar alleen naar http of https; al het andere blijft gewone tekst. Codes voor kleur, grootte, lettertype
+// en uitlijning vallen weg; de tekst ertussen blijft staan. Werkt net als bbcode() op al ontsnapte tekst.
+const DESC_URL = /\[url(?:=(?:&quot;)?([^\]]*?)(?:&quot;)?)?\]([\s\S]*?)\[\/url\]/gi;
+const DESC_DROP = /\[\/?(?:color|size|font|center|left|right|align)(?:=[^\]]*)?\]/gi;
+function descHtml(text) {
+  const html = esc(text).replace(DESC_DROP, "").replace(DESC_URL, (m, addr, label) => {
+    const url = (addr || label).trim(), shown = label.trim() || url;
+    return /^https?:\/\/\S+$/i.test(url) ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${shown}</a>` : shown;
+  });
+  return bbcode(smileys(html));
+}
+
 // Reacties worden alleen op verzoek opgehaald (knop), daarna staan ze bewaard.
 function commentsHtml(info, { busy = false, error = "" } = {}) {
   const list = info?.comments || [];
@@ -678,13 +703,35 @@ function setCommentCount(mid, n) {
   }
 }
 
+// Sinds 9.6.4: valt de verbinding weg terwijl de app nog naar reacties zoekt (op een iPhone al als je even van app
+// wisselt), dan zoekt de app zelf gewoon door en bewaart wat hij vindt. In plaats van een foutmelding kijken we
+// daarom een poos of de reacties er al staan. Seconden tussen de keren kijken: samen een minuut.
+const CMT_LOOK = [2, 3, 5, 10, 15, 25];
+async function awaitComments(mid, seq, before) {
+  for (const wait of CMT_LOOK) {
+    await new Promise((r) => setTimeout(r, wait * 1000));
+    if (seq !== detailSeq) return null;
+    try {
+      const info = await api("/api/comments/" + encodeURIComponent(mid));
+      if (info.fetched_at > before) return info;
+    } catch (err) {
+      if (!err.offline) return null;  // de app antwoordt weer, maar met een fout: niet blijven vragen
+    }
+  }
+  return null;
+}
+
 async function fetchComments() {
   const { mid, seq } = state.detail;
+  const before = state.detail.cmts?.fetched_at || 0;
   $("#d-cmts").innerHTML = commentsHtml(state.detail.cmts, { busy: true });
   let info, error = "";
   try {
     info = await api("/api/comments/" + encodeURIComponent(mid), { method: "POST" });
-  } catch (err) { error = err.message; }
+  } catch (err) {
+    if (err.offline) info = await awaitComments(mid, seq, before);
+    if (!info) error = err.offline ? t("De verbinding met Spotvervanger viel weg tijdens het ophalen. Probeer het opnieuw.") : err.message;
+  }
   if (seq !== detailSeq) return;
   if (info) { state.detail.cmts = info; setCommentCount(mid, info.comments.length + info.pending); }
   $("#d-cmts").innerHTML = commentsHtml(state.detail.cmts, { error });
@@ -799,7 +846,7 @@ async function openDetail(mid, { toComments = false } = {}) {
     const d = await api("/api/spot/" + encodeURIComponent(mid));
     if (seq !== detailSeq) return;
     $("#d-head").innerHTML = detailHead(d, safeUrl(d.image), safeUrl(d.image_external));
-    $("#d-desc").innerHTML = (d.description ? `<pre>${esc(d.description)}</pre>` : `<p class="muted">${esc(d.description_error || t("Geen beschrijving"))}</p>`)
+    $("#d-desc").innerHTML = (d.description ? `<div class="d-text">${descHtml(d.description)}</div>` : `<p class="muted">${esc(d.description_error || t("Geen beschrijving"))}</p>`)
       + (safeUrl(d.website) ? `<p><a href="${esc(d.website)}" target="_blank" rel="noopener noreferrer">${esc(d.website)}</a></p>` : "");
   } catch (err) {
     if (seq === detailSeq) $("#d-desc").innerHTML = `<p class="muted">${esc(err.message)}</p>`;
