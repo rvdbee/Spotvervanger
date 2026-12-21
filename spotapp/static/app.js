@@ -183,7 +183,7 @@ function badges(s, { withEp = true } = {}) {
   else if (s.resolution === 1080) b.push('<span class="badge res1080">1080p</span>');
   else if (s.resolution === 720) b.push('<span class="badge">720p</span>');
   else if (s.resolution === 480) b.push('<span class="badge">SD</span>');
-  if (s.hdr) b.push(`<span class="badge hdr">${s.hdr === "dv" ? "DV" : s.hdr.toUpperCase()}</span>`);
+  if (s.hdr) b.push(`<span class="badge hdr">${s.hdr === "dv" ? "DV" : esc(String(s.hdr).toUpperCase())}</span>`);
   if (s.nlsub) b.push('<span class="badge nl">NLsub</span>');
   if (s.dutch) b.push('<span class="badge nl">NL</span>');
   if (s.is_3d) b.push('<span class="badge d3">3D</span>');
@@ -2792,7 +2792,9 @@ function renderTransfer() {
         t("{n} geblokkeerde afzenders", { n: fmtNum(n.blocked) }), t("{n} reacties", { n: fmtNum(n.comments) })];
       if (c.history) parts.push(t("{n} verstuurde spots", { n: fmtNum(n.downloads) }));
       h += `<p>${esc(t("Export van {date} (Spotvervanger {v}):", { date: fmtFull(c.created), v: c.app_version || "?" }))} ${esc(parts.join(", "))}.</p>`;
-      if (!c.configured && c.server) h += `<p class="hint">${esc(t("Usenet-server: {server}. Vul daarna bij Instellingen je gebruikersnaam en wachtwoord in.", { server: c.server }))}</p>`;
+      // Sinds 9.6.4 een vinkje: het adres komt uit het bestand, dus je neemt het alleen over als je het herkent
+      if (!c.configured && c.server) h += `<label class="chk"><input type="checkbox" id="xi-server"> ${esc(t("Ook de Usenet-server uit het bestand instellen: {server}, poort {port}, {ssl}", { server: c.server, port: c.port || "?", ssl: c.ssl ? t("versleuteld") : t("niet versleuteld") }))}</label>
+        <p class="hint">${esc(t("Vink dit alleen aan als dit het adres van je eigen provider is. Het ophalen sluit dan aan op de spots uit het bestand; vul daarna bij Instellingen je gebruikersnaam en wachtwoord in. Zonder vinkje stel je de server zelf in bij Instellingen, en loopt de app de geschiedenis daarna nog een keer na."))}</p>`;
       else if (!c.same_server) h += `<p class="sec-warn">${esc(t("Dit apparaat gebruikt een andere Usenet-server dan het apparaat van de export ({server}). Nieuwe spots worden gewoon opgehaald, maar de app loopt daarna de hele geschiedenis nog een keer na (spots die er al zijn, worden overgeslagen). Dat kan uren duren.", { server: c.server || "?" }))}</p>`;
       h += `<label class="chk"><input type="checkbox" id="xi-backup"> ${esc(t("Eerst een reservekopie van mijn huidige database maken (in de map data/backup)"))}</label>`;
       if (c.identity) {
@@ -2809,7 +2811,8 @@ function renderTransfer() {
         <div class="update-actions"><button type="button" class="btn danger" id="xi-go">${esc(t("Database vervangen"))}</button>
         <button type="button" class="btn small" id="xi-cancel">${esc(t("Annuleren"))}</button></div>`;
     } else {
-      h += `<label>${esc(t("Exportbestand (.zip)"))} <input type="file" id="xi-file" accept=".zip,application/zip" ${running || other ? "disabled" : ""}></label>
+      h += `<p class="hint">${esc(t("Importeer alleen een exportbestand dat je zelf hebt gemaakt. De app neemt de spots en voorkeuren uit het bestand over zoals ze erin staan."))}</p>
+        <label>${esc(t("Exportbestand (.zip)"))} <input type="file" id="xi-file" accept=".zip,application/zip" ${running || other ? "disabled" : ""}></label>
         <p class="err-text hidden" id="xfer-err"></p>
         <div class="update-actions"><button type="button" class="btn primary" id="xi-check" ${running || other ? "disabled" : ""}>${esc(t("Bestand controleren"))}</button>
         ${running ? `<button type="button" class="btn small" id="xi-cancel">${esc(t("Annuleren"))}</button>` : ""}</div>`;
@@ -2902,7 +2905,8 @@ $("#transfer-body").addEventListener("click", async (e) => {
     return refreshTransfer(true);
   }
   if (id === "xi-go") {
-    const useId = !!$("#xi-id")?.checked, body = { backup: $("#xi-backup").checked, identity: useId, password: "", replace: false };
+    const useId = !!$("#xi-id")?.checked;
+    const body = { backup: $("#xi-backup").checked, identity: useId, password: "", replace: false, server: !!$("#xi-server")?.checked };
     if (useId) {
       body.password = $("#xi-pw").value;
       if (!body.password) return xferError(t("Vul het wachtwoord van het exportbestand in"));

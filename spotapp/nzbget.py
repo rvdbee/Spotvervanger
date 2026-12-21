@@ -60,6 +60,22 @@ def clean_url(url: str) -> tuple[str, str, str]:
         return text, "", ""
 
 
+def split_login(url) -> tuple[str, str, str]:
+    """(adres zonder inlog, gebruikersnaam, wachtwoord). Staan naam en wachtwoord in het adres getypt
+    (http://naam:wachtwoord@nas:6789), dan komen die er los uit; de rest van het adres blijft zoals het is. Zonder
+    inlog in het adres komt het ongewijzigd terug."""
+    text = str(url or "").strip()
+    if "@" not in text:
+        return text, "", ""
+    try:
+        u = httpx.URL(text if "://" in text else "http://" + text)
+        if not u.userinfo:
+            return text, "", ""
+        return str(u.copy_with(userinfo=b"")), u.username, u.password
+    except (httpx.InvalidURL, ValueError, TypeError):
+        return text, "", ""
+
+
 def _speed(rate: float) -> str:
     """Bytes per seconde zoals SABnzbd ze geeft ('1.3 M', de interface zet er B/s achter)."""
     for unit, size in (("G", 1 << 30), ("M", 1 << 20), ("K", 1 << 10)):
@@ -118,12 +134,15 @@ class NzbGet(HttpTarget):
             raise NzbGetError(N_("NZBGet weigert de gebruikersnaam of het wachtwoord"))
         if r.status_code >= 400:
             raise NzbGetError(N_("NZBGet gaf een fout (HTTP {status})").replace("{status}", str(r.status_code)))
+        # Bij iets onverwachts alleen de statuscode, niet wat er terugkwam: op dit adres kan ook iets anders staan
+        odd = NzbGetError(N_("Onverwacht antwoord van NZBGet (HTTP {status}). Klopt het adres?")
+                          .replace("{status}", str(r.status_code)))
         try:
             data = r.json()
         except ValueError:
-            raise NzbGetError(N_("Onverwacht antwoord van NZBGet") + ": " + self._mask(r.text)[:200]) from None
+            raise odd from None
         if not isinstance(data, dict) or ("result" not in data and "error" not in data):
-            raise NzbGetError(N_("Onverwacht antwoord van NZBGet") + ": " + self._mask(r.text)[:200])
+            raise odd
         error = data.get("error")
         if error:
             if isinstance(error, dict) and error.get("code") == 401:  # een gebruiker met minder rechten (AddUsername)

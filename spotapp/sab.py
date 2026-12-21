@@ -60,7 +60,9 @@ class Sab(HttpTarget):
         try:
             data = r.json()
         except ValueError:
-            raise SabError(N_("Onverwacht antwoord van SABnzbd") + ": " + self._mask(r.text)[:200]) from None
+            # Alleen de statuscode, niet wat er terugkwam: op dit adres kan ook iets anders dan SABnzbd staan
+            raise SabError(N_("Onverwacht antwoord van SABnzbd (HTTP {status}). Klopt het adres?")
+                           .replace("{status}", str(r.status_code))) from None
         if isinstance(data, dict) and data.get("status") is False:
             raise SabError("SABnzbd: " + self._mask(str(data.get("error", N_("onbekende fout")))))
         return data

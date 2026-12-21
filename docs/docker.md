@@ -229,8 +229,9 @@ Zo neem je je spots mee en hoef je de geschiedenis niet opnieuw op te halen:
    ongeveer 290 MB).
 2. Start Spotvervanger in Docker zoals hierboven en stel het wachtwoord van de app in.
 3. Instellingen → *Overzetten naar een ander apparaat* → **Database importeren**: kies het bestand. De app
-   controleert het, laat zien wat erin zit, zet de database neer en start zichzelf opnieuw (de container blijft
-   draaien). Daarna haalt hij de nieuwste spots op.
+   controleert het en laat zien wat erin zit. Vink *Ook de Usenet-server uit het bestand instellen* aan als het
+   adres klopt (sinds 9.6.4 een vinkje): het ophalen sluit dan aan op wat je al had. De app zet de database neer en
+   start zichzelf opnieuw (de container blijft draaien). Daarna haalt hij de nieuwste spots op.
 4. Vul je Usenet-wachtwoord en de SABnzbd-gegevens opnieuw in: die gaan nooit mee in een export. Gebruik bij SABnzbd
    het IP-adres in plaats van `localhost` (zie [SABnzbd](#sabnzbd)).
 

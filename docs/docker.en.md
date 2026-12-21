@@ -226,9 +226,10 @@ This takes your spots along, so you do not have to fetch the history again:
    include my spotter identity* if you want to comment and post under the same name in Docker, and choose a password
    for it. Download the file (about 290 MB with the full history).
 2. Start Spotvervanger in Docker as described above and set the app password.
-3. Settings → *Transfer to another device* → **Import database**: choose the file. The app checks it, shows what is in
-   it, puts the database in place and restarts itself (the container keeps running). Then it fetches the newest
-   spots.
+3. Settings → *Transfer to another device* → **Import database**: choose the file. The app checks it and shows what
+   is in it. Tick *Also set the Usenet server from the file* if the address is right (a tick box since 9.6.4):
+   fetching then continues from what you already had. The app puts the database in place and restarts itself (the
+   container keeps running). Then it fetches the newest spots.
 4. Fill in your Usenet password and the SABnzbd details again: they are never part of an export. Use the IP address
    for SABnzbd instead of `localhost` (see [SABnzbd](#sabnzbd)).
 

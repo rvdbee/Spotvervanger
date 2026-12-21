@@ -24,7 +24,8 @@ import zlib
 from pathlib import Path
 
 from .i18n import tr
-from .releases import parse_release, normalize_key
+from .releases import clean_rel, parse_release, normalize_key
+from .runtime import keep_private
 from .spotnet import (SpotHeader, CATEGORIES, categorize, Withdrawal, key_fingerprint, spotter_id,
                       withdrawal_applies)
 
@@ -362,10 +363,31 @@ def parse_settings(rows) -> dict:
         if key not in DEFAULT_SETTINGS:
             continue  # instelling uit een oudere versie
         try:
-            out[key] = json.loads(value)
+            value = json.loads(value)
         except Exception:
-            out[key] = value
+            pass
+        out[key] = _typed(DEFAULT_SETTINGS[key], value)
     return out
+
+
+def _typed(default, value):
+    """Een instelling met de soort waarde van zijn standaard (aan/uit, getal of tekst), wat er ook bewaard is
+    (sinds 9.6.4): de rest van de app rekent daarop. Past het echt niet, dan geldt de standaardwaarde."""
+    if isinstance(default, bool):
+        if isinstance(value, str) and value.lower() in ("0", "1", "true", "false"):
+            return value.lower() in ("1", "true")
+        return value if isinstance(value, bool) else bool(value) if type(value) is int and value in (0, 1) else default
+    if isinstance(default, int):
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        if isinstance(value, str) and re.fullmatch(r"-?\d{1,9}", value.strip()):
+            value = int(value)
+        return value if isinstance(value, int) and abs(value) < 1 << 31 else default
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return value if isinstance(value, str) else default
 
 
 def spot_id(stamp: int, messageid: str) -> int:
@@ -389,6 +411,9 @@ class DB:
         self.fts = False
         c = self.conn()
         self._migrate(c)
+        # In de database staan ook je instellingen: alleen voor de eigen gebruiker (SQLite geeft de bestanden ernaast
+        # daarna vanzelf dezelfde rechten)
+        keep_private(self.path, self.path + "-wal", self.path + "-shm")
 
     def conn(self) -> sqlite3.Connection:
         c = getattr(self.local, "c", None)
@@ -414,6 +439,7 @@ class DB:
         tmp = dest.with_suffix(".tmp")
         try:
             folder.mkdir(exist_ok=True)
+            keep_private(folder)
             need = db_file.stat().st_size + 200 * 1024 * 1024
             if shutil.disk_usage(folder).free < need:
                 log.warning(tr("Te weinig schijfruimte voor een reservekopie van de database"))
@@ -424,6 +450,7 @@ class DB:
                 c.backup(out)
             finally:
                 out.close()
+            keep_private(tmp)
             os.replace(tmp, dest)
             for old in folder.glob("spots-schema*.db"):
                 if old != dest:
@@ -1595,12 +1622,26 @@ def _split_sql(script: str) -> list[str]:
     return out
 
 
+def clean_subcats(value) -> dict:
+    """De subcategorieën van een spot zoals de rest van de app ze verwacht: per letter een lijst getallen. Wat er ook
+    in de database staat (sinds 9.6.4, zie releases.clean_rel)."""
+    if not isinstance(value, dict):
+        return {}
+    for k, codes in value.items():
+        if not (isinstance(k, str) and type(codes) is list and all(type(n) is int for n in codes)):
+            break
+    else:
+        return value  # zo hoort het: niets te doen
+    return {k: [n for n in codes if type(n) is int] for k, codes in value.items()
+            if isinstance(k, str) and len(k) == 1 and isinstance(codes, list)}
+
+
 def row_to_dict(row: sqlite3.Row) -> dict:
     d = dict(row)
-    for k in ("subcats", "rel"):
+    for k, clean in (("subcats", clean_subcats), ("rel", clean_rel)):
         if isinstance(d.get(k), str):
             try:
-                d[k] = json.loads(d[k])
+                d[k] = clean(json.loads(d[k]))
             except Exception:
                 d[k] = {}
     return d

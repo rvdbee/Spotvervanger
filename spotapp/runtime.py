@@ -95,3 +95,15 @@ def port() -> int:
     except ValueError:
         return 8765
     return value if 0 < value < 65536 else 8765
+
+
+def keep_private(*paths) -> None:
+    """Sinds 9.6.4: een bestand of map van de app alleen voor de eigen gebruiker toegankelijk maken (Linux, Docker,
+    NAS), zoals data/auth.db dat al was. Onder Windows regelt de map dat zelf. Bestaat het niet, of is het niet van
+    ons, dan gebeurt er niets."""
+    for path in paths:
+        try:
+            os.chmod(path, 0o700 if os.path.isdir(path) else 0o600)
+        except OSError:
+            pass
+

@@ -39,7 +39,7 @@ from . import newznab
 from .i18n import N_, tr, tr_msg
 from .nntp import NNTPError, login_tip
 from .nzbfolder import NzbFolder, clean_subdir
-from .nzbget import clean_url as nzbget_url
+from .nzbget import clean_url as nzbget_url, split_login
 from .releases import quality_label
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
 from .service import SpotService, post_host
@@ -183,6 +183,25 @@ def secrets_to_forget(old: dict, new: dict) -> list[str]:
     if sab(nzbget_url(old.get("nzbget_url"))[0]) != sab(nzbget_url(new.get("nzbget_url"))[0]):
         out.append("nzbget_pass")  # sinds 9.5: het wachtwoord van NZBGet net zo
     return out
+
+
+def nzbget_login_to_fields(old: dict, clean: dict) -> None:
+    """Sinds 9.6.4: staan naam en wachtwoord in het adres van NZBGet getypt (http://naam:wachtwoord@nas:6789), dan
+    gaan ze naar hun eigen velden. Het adres staat leesbaar in Instellingen; een wachtwoord hoort daar niet in.
+    Net ingetypt: dan gelden ze. Stond het adres er al zo, dan alleen als de eigen velden leeg zijn (pas dan
+    gebruikte de app de inlog uit het adres). `clean` is wat er bewaard gaat worden."""
+    url = clean.get("nzbget_url", old.get("nzbget_url"))
+    bare, user, password = split_login(url)
+    if not (user or password):
+        return
+    clean["nzbget_url"] = bare
+    typed_now = str(url) != str(old.get("nzbget_url") or "")
+    fields_empty = not (clean.get("nzbget_user", old.get("nzbget_user")) or clean.get("nzbget_pass", old.get("nzbget_pass")))
+    if typed_now or fields_empty:
+        if user or fields_empty:
+            clean["nzbget_user"] = user
+        if password or fields_empty:
+            clean["nzbget_pass"] = password
 
 
 def nzb_example() -> str:
@@ -410,6 +429,7 @@ class ImportReq(BaseModel):
     identity: bool = False                         # ook de spotteridentiteit uit het bestand
     password: str = Field("", max_length=4096)
     replace: bool = False                          # een andere identiteit op dit apparaat vervangen (bevestigd)
+    server: bool = False                           # het adres van de Usenet-server uit het bestand overnemen (aangevinkt)
 
 
 class IdentityExportReq(BaseModel):
@@ -483,10 +503,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                start_scheduler: bool = True, demo: bool = False, layout: Layout | None = None,
                auth: Auth | None = None) -> FastAPI:
     data = Path(data_dir or os.environ.get("SPOTAPP_DATA", Path.cwd() / "data"))
-    data.mkdir(parents=True, exist_ok=True)
+    if not data.exists():  # een map die de app zelf aanmaakt is alleen van de eigen gebruiker; een bestaande blijft zoals hij is
+        data.mkdir(parents=True, exist_ok=True)
+        runtime.keep_private(data)
     authz = auth or Auth(data)  # wachtwoord en sessies: data/auth.db (zie auth.py)
     apply_pending(data, Path(db_path) if db_path else None)  # klaargezette import inzetten (zie transfer.py)
     db = DB(db_path or data / "spots.db")
+    moved: dict = {}
+    nzbget_login_to_fields(db.settings(), moved)  # een adres dat een eerdere versie met inlog erin bewaarde
+    if moved:
+        db.save_settings(moved)
     demo_added = 0
     if demo:
         from .demo import seed
@@ -697,7 +723,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         resp.headers["Server-Timing"] = f"app;dur={ms:.0f}"
         if (ms > 500 and request.url.path.startswith("/api/") and request.method == "GET"
                 and request.url.path not in ("/api/send", "/api/send/season")):
-            log.warning("Trage aanvraag (%.0f ms): %s?%s", ms, request.url.path, request.url.query)
+            # Sinds 9.6.4 alleen welke onderdelen er meegingen, niet hun waarde: het logboek gaat weleens mee in een
+            # melding, en wat je zocht hoort daar niet in.
+            log.warning("Trage aanvraag (%.0f ms): %s?%s", ms, request.url.path, "&".join(dict.fromkeys(request.query_params)))
         return resp
 
 
@@ -1794,6 +1822,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         if clean.get("desc_search") in (True, "true", "on", "1") and not desc.available:
             clean["desc_search"] = False  # deze SQLite kan het niet (zie /api/desc)
         old = db.settings()
+        nzbget_login_to_fields(old, clean)
         provided = set(clean)  # wat de interface echt meestuurde (een gemaskeerd wachtwoord zit er niet bij)
         for k in TRIMMED:  # spaties voor en achter weg; ook bij wat al bewaard was (een wachtwoord blijft gemaskeerd)
             value = clean.get(k, old.get(k))
@@ -2001,7 +2030,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def transfer_import(req: ImportReq, request: Request):
         transfer_allowed(request)
         try:
-            xfer.start_import(req.backup, req.identity, req.password, req.replace)
+            xfer.start_import(req.backup, req.identity, req.password, req.replace, req.server)
         except TransferError as e:
             return transfer_error(e)
         return transfer_view()

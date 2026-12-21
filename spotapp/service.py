@@ -5,6 +5,7 @@ import bisect
 import hashlib
 import logging
 import multiprocessing
+import os
 import re
 import sqlite3
 import threading
@@ -231,6 +232,8 @@ class SpotService:
         self._key_lock = threading.Lock()
         self._post_lock = threading.Lock()   # één spot of intrekking tegelijk: nooit dubbel plaatsen
         self.image_dir = self.cache_dir.parent / "image-cache"
+        self._kept: dict[Path, list[int]] = {}   # per bewaarmap: [bytes, aantal bestanden], zie _keep
+        self._kept_lock = threading.Lock()
         self.demo = False                    # demo: eigen spots en intrekkingen gaan niet naar de server
 
     # --- verbindingen ---
@@ -832,6 +835,59 @@ class SpotService:
                         pass  # in gebruik of geen rechten: de volgende keer opnieuw
         return n
 
+    # Sinds 9.6.4: de mappen met bewaarde NZB's en afbeeldingen hebben een maximum. Daarboven gaan de oudste
+    # bestanden weg tot er weer ruimte is; wat nodig is, wordt gewoon opnieuw opgehaald.
+    KEEP_MAX_BYTES = 1 << 30   # per map
+    KEEP_MAX_FILES = 20000
+    KEEP_AFTER = 0.8           # na opruimen blijft hooguit dit deel van het maximum staan
+
+    def _keep(self, path: Path, data: bytes) -> None:
+        """Een bestand in een bewaarmap zetten (NZB, afbeelding of 'geen afbeelding'), en opruimen als de map te
+        vol raakt. De stand per map wordt één keer geteld en daarna bijgehouden."""
+        path.write_bytes(data)
+        folder = path.parent
+        with self._kept_lock:
+            used = self._kept.get(folder)
+            if used is None:
+                used = self._kept[folder] = self._trim(folder, keep_all=True)
+            else:
+                used[0] += len(data)
+                used[1] += 1
+            if used[0] > self.KEEP_MAX_BYTES or used[1] > self.KEEP_MAX_FILES:
+                self._kept[folder] = self._trim(folder)
+
+    def _trim(self, folder: Path, keep_all: bool = False) -> list[int]:
+        """De map tellen en, tenzij keep_all, de oudste bestanden weghalen tot hij onder de grens zit.
+        Geeft [bytes, aantal] van wat er staat."""
+        files = []
+        try:
+            with os.scandir(folder) as it:
+                for e in it:
+                    try:
+                        if e.is_file(follow_symlinks=False):
+                            st = e.stat(follow_symlinks=False)
+                            files.append((st.st_mtime, e.path, st.st_size))
+                    except OSError:
+                        pass
+        except OSError:
+            return [0, 0]
+        size, count = sum(f[2] for f in files), len(files)
+        if keep_all:
+            return [size, count]
+        max_bytes, max_files = self.KEEP_MAX_BYTES * self.KEEP_AFTER, self.KEEP_MAX_FILES * self.KEEP_AFTER
+        removed = 0
+        for _, name, length in sorted(files):
+            if size <= max_bytes and count <= max_files:
+                break
+            try:
+                os.unlink(name)
+            except OSError:
+                continue  # in gebruik of geen rechten: de volgende keer opnieuw
+            size, count, removed = size - length, count - 1, removed + 1
+        if removed:
+            log.info("Map %s opgeruimd: %d oudste bestanden weg", folder.name, removed)
+        return [size, count]
+
     MAX_IMAGE_SEGMENTS = 40   # een afbeelding staat meestal in 1 tot 3 delen
     MAX_NZB_SEGMENTS = 200    # een NZB meestal in 1 tot 10 delen (van ruim een halve MB)
 
@@ -848,7 +904,7 @@ class SpotService:
             return None
         full = self.spot_full(messageid)
         if not full.image_segments or len(full.image_segments) > self.MAX_IMAGE_SEGMENTS:
-            none_marker.write_bytes(b"")
+            self._keep(none_marker, b"")
             return None
         parts = self.pool.run(lambda c: c.bodies(full.image_segments))
         if any(p is None for p in parts):
@@ -860,7 +916,7 @@ class SpotService:
             # Niet onthouden: met een nieuwere versie lukt het misschien wel
             log.warning("Afbeelding van %s niet herkend (begint met %s)", messageid, raw[:16].hex())
             return None
-        base.with_name(base.name + IMAGE_EXTS[ctype]).write_bytes(data)
+        self._keep(base.with_name(base.name + IMAGE_EXTS[ctype]), data)
         return data, ctype
 
     # --- reacties: alleen op verzoek, per spot ---
@@ -1133,7 +1189,7 @@ class SpotService:
 
         data = fetch(n) if n is not None else self.pool.run(fetch)
         nzb = spotnet.unspecial_zip(data)
-        path.write_bytes(nzb)
+        self._keep(path, nzb)
         return nzb
 
     def clear_history(self, category: str | None = None) -> int:
@@ -1145,6 +1201,8 @@ class SpotService:
                 p.unlink()
             except OSError:
                 pass
+        with self._kept_lock:
+            self._kept.pop(self.cache_dir, None)  # opnieuw tellen bij het volgende bestand
         return n
 
     # --- eigen spots plaatsen en intrekken (sinds 9.1, zie spotnet.build_spot) ---
