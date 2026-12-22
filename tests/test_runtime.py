@@ -171,8 +171,9 @@ def test_certificates_of_the_computer(no_env, tmp_path, monkeypatch):
     valt pas als er geen is terug op de meegeleverde lijst."""
     loaded = []
     real = ssl.SSLContext.load_verify_locations
+    # Alleen bestanden tellen: onder Windows laadt Python zelf de certificaten van Windows, als gegevens (cadata)
     monkeypatch.setattr(ssl.SSLContext, "load_verify_locations",
-                        lambda self, cafile=None, capath=None, cadata=None: loaded.append(cafile))
+                        lambda self, cafile=None, capath=None, cadata=None: cafile and loaded.append(cafile))
     monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: _Paths(None))
     monkeypatch.setattr(runtime, "windows", lambda: False)
     ctx = runtime.ssl_context()  # broncode: niets extra's
