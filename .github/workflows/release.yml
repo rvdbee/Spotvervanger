@@ -1,5 +1,11 @@
-# Maakt de Windows-zip met Python erin (uitpakken en start.bat dubbelklikken is genoeg) en, sinds 9.4, het
-# Docker-image voor AMD64 en ARM64, uit dezelfde commit en met dezelfde Python en pakketten (één versie, één release).
+# Maakt de Windows-zip met Python erin (uitpakken en start.bat dubbelklikken is genoeg), sinds 9.4 het
+# Docker-image voor AMD64 en ARM64, en sinds 10.0 de pakketten voor Linux (x64 en ARM64) en macOS (Apple Silicon en
+# Intel), uit dezelfde commit en met dezelfde Python en pakketten (één versie, één release).
+# Linux en macOS (job 'package'): elk pakket wordt gebouwd op een eigen runner van die soort (niets nagebootst), met
+# de losse Python van Python Build Standalone (vaste release en SHA-256, zie PBS_RELEASE), en daar getest: proefstart
+# met start.sh, alle tests met de Python uit het pakket, en bijwerken en terugvallen. Dezelfde opbouw als de zip
+# (start.sh in plaats van start.bat), zodat de app zichzelf op dezelfde manier bijwerkt; elk pakket krijgt een eigen
+# ondertekend manifest met het platform erin (Spotvervanger-<versie>-<platform>-update.json).
 # Bij elke nieuwe versie (VERSION gewijzigd op main) komen ze onder Releases; een versie met een
 # letter erin (9.0b1, 9.0rc1) wordt een pre-release (bèta) die gewone gebruikers niet krijgen.
 # Docker: elk image wordt gebouwd op een eigen runner van die soort (ARM64 op ubuntu-24.04-arm, niet nagebootst),
@@ -45,6 +51,12 @@ env:
   # package (64-bit)) en VERSION ophogen. Zo hoeven we niet te wachten tot setup-python de nieuwe versie kent.
   EMBED_PYTHON: "3.14.11"
   EMBED_SHA256: "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
+  # De losse Python voor de pakketten voor Linux en macOS (sinds 10.0): Python Build Standalone
+  # (github.com/astral-sh/python-build-standalone), de uitvoering install_only_stripped, in dezelfde versie als
+  # EMBED_PYTHON. PBS_RELEASE is de datum van hun release; de SHA-256 per platform staat bij de job 'package'.
+  # Bijwerken, tegelijk met EMBED_PYTHON: de nieuwste release nemen waar die Python-versie in zit en de vier
+  # SHA-256-waarden overnemen uit het bestand SHA256SUMS van die release. Een andere download wordt geweigerd.
+  PBS_RELEASE: "20261215"
   # "true": een nieuwe release wordt een concept (draft). Dan eerst zelf de zip testen en daarna publiceren:
   # Releases > het concept > Edit (potloodje) > Publish release. Pas dan zien gebruikers (en de updater in de
   # app) hem. Bij een bèta blijft "Set as a pre-release" aangevinkt. "false": meteen publiceren, zoals tot 9.2,
@@ -60,7 +72,9 @@ env:
   # testversies). De stabiele 9.6.1 (zelfde code als 9.6.1b4) weer "false": samenvoegen is publiceren.
   # 9.6.4b1 is eerst een concept om op de iPhone te testen: weer "true". De stabiele 9.6.4 (zelfde code als
   # 9.6.4b1) weer "false": samenvoegen is publiceren.
-  RELEASE_AS_DRAFT: "false"
+  # 10.0b1 (de eerste met pakketten voor Linux en macOS) is eerst een concept, om op een echte Mac en Linux-pc te
+  # testen: weer "true".
+  RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}
@@ -75,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]  # macOS sinds 10.0
         python: ["3.14"]
         include:
           - os: ubuntu-latest
@@ -115,7 +129,8 @@ jobs:
           echo "SPOTAPP_TEST_CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
       - name: Tests
         env:
-          # Python 3.14 (Windows-zip en Docker): precies de pakketten uit requirements.lock.
+          # Python 3.14 (Windows-zip, de pakketten voor Linux en macOS, en Docker): precies de pakketten uit
+          # requirements.lock.
           # 3.13: zoals iemand die vanaf de broncode draait, met requirements.txt.
           SPOTAPP_LOCKED: ${{ matrix.python == '3.14' && '1' || '0' }}
         run: |
@@ -172,17 +187,7 @@ jobs:
             --target "$V/python/Lib/site-packages" -r "$SRC/requirements.lock"
           rm -rf "$V/python/Lib/site-packages/bin"
           # Precies wat er in requirements.lock staat, niets meer en niets minder
-          python - "$SRC/requirements.lock" "$V/python/Lib/site-packages" <<'PY'
-          import re, sys
-          from importlib.metadata import distributions
-          canon = lambda n: re.sub(r"[-_.]+", "-", n).lower()
-          text = open(sys.argv[1], encoding="utf-8").read()
-          lock = {canon(m[1]): m[2] for m in re.finditer(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==([^\s;\\]+)", text, re.M)}
-          have = {canon(d.metadata["Name"]): d.version for d in distributions(path=[sys.argv[2]])}
-          if have != lock:
-              sys.exit(f"::error::Pakketten wijken af van requirements.lock: {sorted(set(have.items()) ^ set(lock.items()))}")
-          print(f"{len(have)} pakketten, precies volgens requirements.lock")
-          PY
+          python "$SRC/tools/check_packages.py" "$SRC/requirements.lock" "$V/python/Lib/site-packages"
           # Zoekpad van de losse Python: eigen bibliotheek, de pakketten en de versiemap erboven (spotapp)
           printf 'python%s.zip\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$V/python/python$TAG._pth"
           cp -r "$SRC/spotapp" "$SRC/VERSION" "$SRC/requirements.txt" "$V/"
@@ -294,11 +299,115 @@ jobs:
           python -m zipfile -c "../$OUT-windows.zip" "$OUT"
           ls -la "../$OUT-windows.zip"
       - name: Bijwerken en terugvallen testen (start.bat, meegeleverde Python)
-        run: python "$SRC/tests/windows_update.py" "dist/$OUT" "$OUT-windows.zip"
+        run: python "$SRC/tests/package_update.py" "dist/$OUT" "$OUT-windows.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: ${{ env.OUT }}-windows
           path: ${{ env.OUT }}-windows.zip
+
+  # De pakketten voor Linux en macOS (sinds 10.0). Elk op een eigen runner van die soort: de pakketten met
+  # gecompileerde delen worden geïnstalleerd en getest met de Python die erin gaat. Wat erin komt en waarom:
+  # tools/build_package.py.
+  package:
+    needs: tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            sha256: af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            triple: aarch64-unknown-linux-gnu
+            sha256: 0d5e1d3b73331d78d11d2d8653f20fb6efb1ac2fac62845cd7fdd87dc2da2758
+          - platform: macos-arm64
+            runner: macos-15
+            triple: aarch64-apple-darwin
+            sha256: 31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c
+          - platform: macos-x64
+            runner: macos-15-intel
+            triple: x86_64-apple-darwin
+            sha256: 9e108fdb39f20ebcd1e618c3ece8d34e9b98731429e5f81729c867e94604b191
+    name: package (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Broncode ophalen
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o src.zip \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/zipball/$SHA"
+          python -m zipfile -e src.zip src
+          SRC=$(ls -d "$PWD"/src/*/ | head -1)
+          APPVER=$(tr -d '\r\n ' < "$SRC/VERSION")
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          echo "APPVER=$APPVER" >> "$GITHUB_ENV"
+          echo "OUT=Spotvervanger-$APPVER" >> "$GITHUB_ENV"
+          echo "ASSET=Spotvervanger-$APPVER-$PLATFORM.tar.gz" >> "$GITHUB_ENV"
+          echo "PY=$PWD/dist/Spotvervanger-$APPVER/app/$APPVER/python/bin/python3" >> "$GITHUB_ENV"
+          uname -a
+      - name: Losse Python van Python Build Standalone
+        env:
+          PBS_TRIPLE: ${{ matrix.triple }}
+          PBS_SHA256: ${{ matrix.sha256 }}
+        run: |
+          FILE="cpython-$EMBED_PYTHON+$PBS_RELEASE-$PBS_TRIPLE-install_only_stripped.tar.gz"
+          curl -fsSL -o "$FILE" \
+            "https://github.com/astral-sh/python-build-standalone/releases/download/$PBS_RELEASE/cpython-$EMBED_PYTHON%2B$PBS_RELEASE-$PBS_TRIPLE-install_only_stripped.tar.gz"
+          GOT=$(python -c "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())" "$FILE")
+          echo "$FILE SHA-256 $GOT"
+          if [ "$GOT" != "$PBS_SHA256" ]; then echo "::error::SHA-256 van de losse Python klopt niet met de waarde in de workflow"; exit 1; fi
+          echo "PBS_FILE=$FILE" >> "$GITHUB_ENV"
+      - name: Pakket samenstellen
+        run: |
+          python "$SRC/tools/build_package.py" --platform "$PLATFORM" --python "$PBS_FILE" --out dist \
+            --src "$SRC" --expect-python "$EMBED_PYTHON"
+          ls -la "dist/$ASSET"
+      - name: Bekende kwetsbaarheden in de meegeleverde pakketten (pip-audit)
+        run: |
+          python -m pip install --disable-pip-version-check -q pip-audit
+          python -m pip_audit --progress-spinner off --path "$(ls -d "dist/$OUT/app/$APPVER"/python/lib/python3.*/site-packages)"
+      - name: Proefstart (start.sh, demo, HTTPS, ophaalproces, beveiligde verbinding)
+        run: python "$SRC/tests/package_smoke.py" run "dist/$OUT" --expect-python "$EMBED_PYTHON" --online
+      - name: Oudere en andere Linux-versies (glibc 2.28 en nieuwer, elk met zijn eigen certificaten)
+        # Het pakket zoals het is, alleen-lezen in een container van elke soort: start de meegeleverde Python daar,
+        # laadt de app alles, en vindt hij de certificaten voor een beveiligde verbinding?
+        if: runner.os == 'Linux'
+        run: |
+          LIB=public.ecr.aws/docker/library  # de officiële images, zonder de downloadlimiet van Docker Hub
+          for image in $LIB/almalinux:8 $LIB/debian:11 $LIB/ubuntu:20.04 $LIB/fedora:latest opensuse/leap:15.6; do
+            echo "::group::$image"
+            docker run --rm -v "$PWD/dist/$OUT:/app:ro" -v "$SRC/tests:/tests:ro" "$image" sh -c "
+                cd /tmp && /app/start.sh --selftest &&
+                /app/app/$APPVER/python/bin/python3 -I /tests/package_smoke.py tls" \
+              || { echo "::error::Het pakket werkt niet in $image"; exit 1; }
+            echo "::endgroup::"
+          done
+      - name: Alle tests met de Python en de pakketten uit het pakket
+        run: |
+          python -m pip install --disable-pip-version-check -q --target "$RUNNER_TEMP/pytest" pytest
+          cd "$SRC"
+          # pytest achteraan in het zoekpad: de pakketten uit het pakket gaan voor. De tests zelf en spotapp komen
+          # uit de broncode (dezelfde commit), zoals bij de tests in het Docker-image.
+          SPOTAPP_LOCKED=1 "$PY" -c "import sys; sys.path.append(sys.argv[1]); import pytest; sys.exit(pytest.main(['-q', '-rs', '-p', 'no:cacheprovider']))" "$RUNNER_TEMP/pytest"
+      - name: Bijwerken en terugvallen testen (start.sh, meegeleverde Python)
+        run: python "$SRC/tests/package_update.py" "dist/$OUT" "dist/$ASSET"
+      - name: Meegeleverde onderdelen
+        run: |
+          "$PY" -I "$SRC/tests/package_smoke.py" parts | head -1 | tee "dist/$OUT-$PLATFORM.parts.txt"
+          echo "$PLATFORM: $(cat "dist/$OUT-$PLATFORM.parts.txt"), $(du -h "dist/$ASSET" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: ${{ env.OUT }}-${{ matrix.platform }}
+          path: |
+            dist/${{ env.ASSET }}
+            dist/${{ env.OUT }}-${{ matrix.platform }}.parts.txt
+          compression-level: 0
 
   docker:
     strategy:
@@ -404,12 +513,12 @@ jobs:
   # Pull request (of een andere branch dan main): het ondertekenen nalopen met een wegwerpsleutel. Deze job krijgt
   # geen secret, want hij draait code uit de pull request zelf, nog voordat iemand die heeft beoordeeld.
   sign-test:
-    needs: zip
+    needs: [zip, package]
     if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read  # de zip uit de job 'zip' ophalen
+      actions: read  # de zip en de pakketten uit de jobs 'zip' en 'package' ophalen
     env:
       APPVER: ${{ needs.zip.outputs.appver }}
       OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
@@ -417,42 +526,46 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Broncode en zip ophalen
+      - name: Broncode, zip en pakketten ophalen
         run: |
           gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
           python -m zipfile -e src.zip src
           echo "SRC=$(ls -d "$PWD"/src/*/ | head -1)" >> "$GITHUB_ENV"
-          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -R "$GITHUB_REPOSITORY"
-          ls -la "$OUT-windows.zip"
+          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -n "$OUT-linux-x64" -n "$OUT-linux-arm64" \
+            -n "$OUT-macos-arm64" -n "$OUT-macos-x64" -R "$GITHUB_REPOSITORY"
+          find . -mindepth 2 -maxdepth 2 -type f -name "$OUT-*" -exec mv -n {} . \;
+          ls -la "$OUT-windows.zip" "$OUT"-*.tar.gz
       - name: Ondertekenen nalopen met een wegwerpsleutel
         run: |
-          python - "$SRC" "$APPVER" "$OUT-windows.zip" <<'PY'
+          python - "$SRC" "$APPVER" <<'PY'
           import base64, json, os, sys
           from pathlib import Path
           sys.path.insert(0, sys.argv[1])
-          from spotapp import signing, update
-          version, zpath = sys.argv[2], Path(sys.argv[3])
+          from spotapp import runtime, signing, update
+          version = sys.argv[2]
           key = signing.generate_key(2048)  # alleen voor deze controle; de echte sleutel komt hier nooit
           update.UPDATE_KEYS = (base64.b64encode(key["n"].to_bytes(256, "big")).decode(),)
           try:  # meldingen (beveiligingsupdate, grote versie) uit update-notice.json, mee ondertekend
               notice = update.notice_fields(json.loads((Path(sys.argv[1]) / update.NOTICE_FILE).read_text("utf-8")), version)
           except (OSError, ValueError) as e:
               sys.exit(f"::error::{e}")
-          data = update.signed_manifest(key, version, zpath, commit=os.environ["GITHUB_SHA"], **notice)
-          update.check_manifest(data, version)
-          print(json.loads(data)["manifest"])
+          for platform in runtime.PLATFORMS:  # elk pakket zijn eigen manifest, met het platform erin
+              zpath = Path(update.asset_name(version, platform))
+              data = update.signed_manifest(key, version, zpath, platform, commit=os.environ["GITHUB_SHA"], **notice)
+              update.check_manifest(data, version, platform)
+              print(update.manifest_name(version, platform), json.loads(data)["manifest"])
           PY
 
   # Alleen op main: het manifest ondertekenen met de echte sleutel. Het secret staat in de omgeving 'release', die
   # GitHub alleen aan een job op de branch main geeft (Settings > Environments > release > Deployment branches).
   sign:
-    needs: zip
+    needs: [zip, package]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: read
-      actions: read  # de zip uit de job 'zip' ophalen
+      actions: read  # de zip en de pakketten uit de jobs 'zip' en 'package' ophalen
     env:
       APPVER: ${{ needs.zip.outputs.appver }}
       OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
@@ -460,23 +573,25 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - name: Broncode en zip ophalen
+      - name: Broncode, zip en pakketten ophalen
         run: |
           gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
           python -m zipfile -e src.zip src
           echo "SRC=$(ls -d "$PWD"/src/*/ | head -1)" >> "$GITHUB_ENV"
-          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -R "$GITHUB_REPOSITORY"
-          ls -la "$OUT-windows.zip"
+          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -n "$OUT-linux-x64" -n "$OUT-linux-arm64" \
+            -n "$OUT-macos-arm64" -n "$OUT-macos-x64" -R "$GITHUB_REPOSITORY"
+          find . -mindepth 2 -maxdepth 2 -type f -name "$OUT-*" -exec mv -n {} . \;
+          ls -la "$OUT-windows.zip" "$OUT"-*.tar.gz
       - name: Ondertekenen
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          python - "$SRC" "$APPVER" "$OUT-windows.zip" <<'PY'
+          python - "$SRC" "$APPVER" <<'PY'
           import base64, json, os, sys
           from pathlib import Path
           sys.path.insert(0, sys.argv[1])
-          from spotapp import signing, update
-          version, zpath = sys.argv[2], Path(sys.argv[3])
+          from spotapp import runtime, signing, update
+          version = sys.argv[2]
           raw, key = os.environ.get("UPDATE_SIGNING_KEY", "").strip(), None
           if not raw:
               sys.exit("::error::Het secret UPDATE_SIGNING_KEY ontbreekt (Settings > Environments > release > "
@@ -495,43 +610,64 @@ jobs:
               notice = update.notice_fields(json.loads((Path(sys.argv[1]) / update.NOTICE_FILE).read_text("utf-8")), version)
           except (OSError, ValueError) as e:
               sys.exit(f"::error::{e}")
-          data = update.signed_manifest(key, version, zpath, commit=os.environ["GITHUB_SHA"], **notice)
-          update.check_manifest(data, version)
-          Path(update.manifest_name(version)).write_bytes(data)
-          print(json.loads(data)["manifest"])
+          for platform in runtime.PLATFORMS:  # elk pakket zijn eigen manifest, met het platform erin
+              zpath = Path(update.asset_name(version, platform))
+              data = update.signed_manifest(key, version, zpath, platform, commit=os.environ["GITHUB_SHA"], **notice)
+              update.check_manifest(data, version, platform)
+              Path(update.manifest_name(version, platform)).write_bytes(data)
+              print(update.manifest_name(version, platform), json.loads(data)["manifest"])
           PY
+          ls -la "$OUT"*-update.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: ${{ env.OUT }}-update
-          path: ${{ env.OUT }}-update.json
+          path: ${{ env.OUT }}*-update.json
 
   release:
-    needs: [zip, sign, docker]
+    needs: [zip, package, sign, docker]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write  # release maken
-      actions: write   # zip, manifest en Docker-images ophalen, en docker-publish.yml starten
+      actions: write   # zip, pakketten, manifesten en Docker-images ophalen, en docker-publish.yml starten
     env:
       APPVER: ${{ needs.zip.outputs.appver }}
       OUT: Spotvervanger-${{ needs.zip.outputs.appver }}
     steps:
-      - name: Zip, ondertekend manifest en Docker-images ophalen
+      - name: Zip, pakketten, ondertekende manifesten en Docker-images ophalen
         run: |
-          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -n "$OUT-update" -n docker-amd64 -n docker-arm64 \
+          gh run download "$GITHUB_RUN_ID" -n "$OUT-windows" -n "$OUT-linux-x64" -n "$OUT-linux-arm64" \
+            -n "$OUT-macos-arm64" -n "$OUT-macos-x64" -n "$OUT-update" -n docker-amd64 -n docker-arm64 \
             -R "$GITHUB_REPOSITORY"
           find . -mindepth 2 -maxdepth 2 -type f -name "$OUT-*" -exec mv -n {} . \;
-          ls -la "$OUT-windows.zip" "$OUT-update.json" "$OUT"-docker-*
+          # Elk pakket met zijn eigen ondertekende manifest: ontbreekt er een, dan geen release
+          for f in "$OUT-windows.zip" "$OUT-update.json"; do [ -s "$f" ] || { echo "::error::$f ontbreekt"; exit 1; }; done
+          for p in linux-x64 linux-arm64 macos-arm64 macos-x64; do
+            for f in "$OUT-$p.tar.gz" "$OUT-$p-update.json" "$OUT-$p.parts.txt"; do
+              [ -s "$f" ] || { echo "::error::$f ontbreekt"; exit 1; }
+            done
+          done
+          ls -la "$OUT-windows.zip" "$OUT"-linux-*.tar.gz "$OUT"-macos-*.tar.gz "$OUT"*-update.json "$OUT"-docker-*
           sha256sum "$OUT"-docker-*.tar.gz | tee "$RUNNER_TEMP/docker.sha256"
+          # Wat er in de pakketten voor Linux en macOS zit: één regel als ze gelijk zijn, anders per pakket
+          if [ "$(cat "$OUT"-*.parts.txt | sort -u | wc -l)" = "1" ]; then
+            echo "Linux en/and macOS: $(cat "$OUT-linux-x64.parts.txt")" > "$RUNNER_TEMP/parts.txt"
+          else
+            for p in linux-x64 linux-arm64 macos-arm64 macos-x64; do echo "$p: $(cat "$OUT-$p.parts.txt")"; done \
+              > "$RUNNER_TEMP/parts.txt"
+          fi
+          cat "$RUNNER_TEMP/parts.txt"
       - name: Onder Releases zetten
         env:
           COMPONENTS: ${{ needs.zip.outputs.components }}
         run: |
           MAN="$OUT-update.json"
+          # Alles wat onder de release komt: de zip, de pakketten voor Linux en macOS, bij elk zijn manifest, en Docker
+          FILES=("$OUT-windows.zip" "$OUT"-linux-*.tar.gz "$OUT"-macos-*.tar.gz "$OUT"*-update.json "$OUT"-docker-*)
           # Bestaat de release van deze versie al? "true": als concept, "false": gepubliceerd, leeg: nog niet.
           ISDRAFT=$(gh release view "v$APPVER" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2> /dev/null || true)
           if [ -n "$ISDRAFT" ]; then
-            gh release upload "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "v$APPVER" "${FILES[@]}" --clobber -R "$GITHUB_REPOSITORY"
           fi
           if [ "$ISDRAFT" = "false" ] || { [ "$ISDRAFT" = "true" ] && [ "$RELEASE_AS_DRAFT" = "true" ]; }; then
             # Een reparatie onder hetzelfde nummer: alleen de bestanden zijn vervangen, verder verandert er niets
@@ -553,13 +689,15 @@ jobs:
               printf '\n---\n\n' >> "$RUNNER_TEMP/notes.md"
             fi
             cat >> "$RUNNER_TEMP/notes.md" <<EOF
-          Download $OUT-windows.zip, pak hem uit en dubbelklik op start.bat in de map $OUT. Python zit erin, je hoeft niets te installeren.
+          **Windows:** download $OUT-windows.zip, pak hem uit en dubbelklik op start.bat in de map $OUT. Python zit erin, je hoeft niets te installeren.
 
-          Bijwerken: vanaf versie 9.0 werkt Spotvervanger zichzelf bij; rechtsboven in de app zie je wanneer er een nieuwe versie is. Kom je van een oudere versie? Sluit die dan, pak de nieuwe zip uit en kopieer de map data uit je oude map naar de nieuwe map. Daarin staan je instellingen en spots.
+          **Linux en macOS** (sinds 10.0): download het pakket voor jouw computer, pak het uit en start \`start.sh\` in de map $OUT (op een Mac kun je ook dubbelklikken op \`start.command\`). Ook hier zit Python erin. Welk bestand: $OUT-linux-x64.tar.gz voor een gewone pc of server, $OUT-linux-arm64.tar.gz voor ARM (zoals een Raspberry Pi met een 64-bits systeem), $OUT-macos-arm64.tar.gz voor een Mac met Apple Silicon (M1 en nieuwer) en $OUT-macos-x64.tar.gz voor een Intel-Mac. De hele uitleg, ook voor een server zonder scherm en voor de melding van macOS bij de eerste start, staat in [docs/linux-macos.md](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docs/linux-macos.md).
 
-          **English:** download $OUT-windows.zip, unzip it and double-click start.bat in the $OUT folder. Python is included, there is nothing to install. Updating: from version 9.0 on Spotvervanger updates itself; the top right of the app shows when a new version is available. Coming from an older version? Close it, unzip the new zip and copy the data folder from your old folder into the new one. It holds your settings and spots.
+          Bijwerken: vanaf versie 9.0 werkt Spotvervanger zichzelf bij (onder Linux en macOS vanaf 10.0, met het pakket); rechtsboven in de app zie je wanneer er een nieuwe versie is. Kom je van een oudere versie? Sluit die dan, pak de nieuwe zip uit en kopieer de map data uit je oude map naar de nieuwe map. Daarin staan je instellingen en spots.
 
-          Meegeleverd / included: $COMPONENTS. De app installeert een nieuwe versie alleen als de handtekening in $MAN klopt. / The app only installs a new version when the signature in $MAN is valid.
+          **English:** Windows: download $OUT-windows.zip, unzip it and double-click start.bat in the $OUT folder. Linux and macOS (since 10.0): download the package for your computer ($OUT-linux-x64.tar.gz, $OUT-linux-arm64.tar.gz, $OUT-macos-arm64.tar.gz for Apple Silicon or $OUT-macos-x64.tar.gz for an Intel Mac), unpack it and run \`start.sh\` (on a Mac you can also double-click \`start.command\`); see [docs/linux-macos.en.md](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docs/linux-macos.en.md). Python is included everywhere, there is nothing to install. Updating: from version 9.0 on Spotvervanger updates itself (on Linux and macOS from 10.0, with the package); the top right of the app shows when a new version is available. Coming from an older version? Close it, unzip the new zip and copy the data folder from your old folder into the new one. It holds your settings and spots.
+
+          Meegeleverd / included: Windows: $COMPONENTS. $(cat "$RUNNER_TEMP/parts.txt"). De app installeert een nieuwe versie alleen als de handtekening in het manifest van jouw pakket klopt ($MAN voor Windows, $OUT-<platform>-update.json voor Linux en macOS). / The app only installs a new version when the signature in the manifest of your package is valid.
 
           **Docker** (AMD64 en ARM64, bijvoorbeeld een NAS of Raspberry Pi 4/5): \`ghcr.io/rvdbee/spotvervanger:$APPVER\`, met [docker/compose.yaml](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docker/compose.yaml) en de uitleg in [docs/docker.md](https://github.com/$GITHUB_REPOSITORY/blob/v$APPVER/docs/docker.md). Bijwerken: \`docker compose pull\` en \`docker compose up -d\`. Het image is ondertekend (cosign) en heeft een herkomstverklaring: \`gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:$APPVER -R $GITHUB_REPOSITORY\`. Hetzelfde image staat hieronder ook als bestand, voor \`docker load -i\`, met een lijst van alles wat erin zit (SBOM, SPDX). / **Docker** (AMD64 and ARM64): \`ghcr.io/rvdbee/spotvervanger:$APPVER\`, see docs/docker.en.md. The image is signed (cosign) and has a provenance attestation. The same image is attached below as a file for \`docker load -i\`, with a list of everything in it (SBOM, SPDX).
 
@@ -577,7 +715,7 @@ jobs:
                 --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE)
             else
               # Bij een concept bestaat de tag nog niet: GitHub maakt hem bij publiceren op deze commit (--target)
-              URL=$(gh release create "v$APPVER" "$OUT-windows.zip" "$MAN" "$OUT"-docker-* -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              URL=$(gh release create "v$APPVER" "${FILES[@]}" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
                 --title "Spotvervanger $APPVER" --notes-file "$RUNNER_TEMP/notes.md" $PRE $DRAFT)
             fi
             echo "$URL"

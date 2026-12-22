@@ -10,14 +10,29 @@ cd /d "%~dp0"
 if not exist app\current.txt goto zonder_app
 set "SPOTAPP_V="
 set /p SPOTAPP_V=<app\current.txt
-if not exist "app\%SPOTAPP_V%\python\python.exe" goto kwijt
+REM Staat het programma er helemaal? Bij een afgebroken uitpakken ontbreekt de Python of de map spotapp, en dan
+REM kwam er een onduidelijke fout (No module named spotapp). Sinds 10.0 een melding wat je moet doen.
+if not exist "app\%SPOTAPP_V%\python\python.exe" goto niet_af
+if not exist "app\%SPOTAPP_V%\spotapp\__main__.py" goto niet_af
 "app\%SPOTAPP_V%\python\python.exe" -m spotapp %*
 if errorlevel 76 if not errorlevel 77 goto systeemvak
 if errorlevel 75 if not errorlevel 76 goto opnieuw
 goto einde
 
-:kwijt
-echo De map app\%SPOTAPP_V% ontbreekt (zie app\current.txt). / Folder app\%SPOTAPP_V% is missing (see app\current.txt).
+:niet_af
+echo.
+echo De map app\%SPOTAPP_V% ontbreekt of is niet compleet (zie app\current.txt). Waarschijnlijk is het
+echo uitpakken van de zip niet afgemaakt, of heeft een virusscanner bestanden tegengehouden.
+echo Pak de zip opnieuw uit in een lege map (rechtsklik op de zip, Alles uitpakken), wacht tot het
+echo uitpakken helemaal klaar is en dubbelklik dan op start.bat. Je gegevens staan in de map data:
+echo die kun je daarna terugzetten.
+echo.
+echo Folder app\%SPOTAPP_V% is missing or incomplete (see app\current.txt). Unzipping the zip probably
+echo did not finish, or a virus scanner held files back.
+echo Unzip the zip again into an empty folder (right-click the zip, Extract All), wait until it has
+echo finished completely and then double-click start.bat. Your data is in the data folder: you can
+echo put that back afterwards.
+echo.
 goto einde
 
 :zonder_app

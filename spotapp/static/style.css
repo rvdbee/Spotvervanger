@@ -3,6 +3,7 @@
   --accent: #2f6fdb; --accent-soft: #e6eefc; --ok: #1f9d55; --ok-soft: #e3f5ea; --warn: #b7791f;
   --warn-soft: #fdf3e1; --bad: #c53030; --row-hover: #f3f6fc; --chip: #eef1f6;
   --link: #2f6fdb;  /* links en blauwe tekst */
+  --new-bg: #eef4fd;  /* achtergrond van een nieuwe spot in de lijst (sinds 10.0) */
   --shadow: 0 6px 24px rgba(20, 30, 50, .12);
 }
 /* Donker: zoals Windows of de telefoon (Thema: Automatisch), of altijd (data-theme="dark", zie Instellingen).
@@ -13,6 +14,7 @@
     --accent: #5b8ff0; --accent-soft: #1f2b44; --ok: #3cc47c; --ok-soft: #173326; --warn: #e0a84a;
     --warn-soft: #3a2e17; --bad: #f07070; --row-hover: #20252f; --chip: #262c37;
     --link: #8ab4f8;  /* lichter blauw: goed leesbaar op donker */
+    --new-bg: #222a39;
     --shadow: 0 6px 24px rgba(0, 0, 0, .5);
   }
 }
@@ -32,6 +34,7 @@
   --accent: #5b8ff0; --accent-soft: #1f2b44; --ok: #3cc47c; --ok-soft: #173326; --warn: #e0a84a;
   --warn-soft: #3a2e17; --bad: #f07070; --row-hover: #20252f; --chip: #262c37;
   --link: #8ab4f8;  /* lichter blauw: goed leesbaar op donker */
+  --new-bg: #222a39;
   --shadow: 0 6px 24px rgba(0, 0, 0, .5);
 }
 * { box-sizing: border-box; }
@@ -201,9 +204,17 @@ table.spots { width: 100%; border-collapse: collapse; background: var(--panel); 
 td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--muted); }
 .t-title { cursor: pointer; }
 .t-name { font-weight: 400; }
-/* Nieuw sinds de vorige keer: dikgedrukt (zoals in Spotnet) */
+/* Nieuw sinds de vorige keer: dikgedrukt (zoals in Spotnet). Sinds 10.0 ook een gekleurd streepje links en een iets
+   andere achtergrond (--new-bg): alleen dikgedrukt viel in het donkere thema te weinig op. De muis erboven en een
+   aangevinkte rij gaan voor (die regels staan hierboven en winnen het). */
+.spots tr.new { background: var(--new-bg); }
+.spots tr.new td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .spots tr.new .t-name, .spots tr.new.variant .t-raw { font-weight: 700; color: var(--text); }
 .spots tr.new td.c-age, .spots tr.new td.c-poster, .spots tr.new td.c-size { font-weight: 700; color: var(--text); }
+/* De spot die open is in het venster rechts (sinds 10.0): een kader in de accentkleur om de rij */
+.spots tr.open td { background: var(--accent-soft); box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent); }
+.spots tr.open td:first-child { box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent), inset 3px 0 0 var(--accent); }
+.spots tr.open td:last-child { box-shadow: inset 0 2px 0 var(--accent), inset 0 -2px 0 var(--accent), inset -2px 0 0 var(--accent); }
 .cmt-n { font-size: 12px; color: var(--muted); margin-right: 6px; cursor: pointer; white-space: nowrap; }
 .cmt-n:hover { color: var(--link); }
 .t-raw { color: var(--muted); font-size: 12px; margin-left: 6px; }
@@ -227,6 +238,18 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
   box-shadow: var(--shadow); padding: 20px 20px calc(20px + var(--vb)); overflow-y: auto; border-left: 1px solid var(--line);
   overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .drawer h3 { margin-top: 0; padding-right: 30px; word-break: break-word; }
+/* Breed scherm (sinds 10.0): met een spot open schuift de lijst in, naast het spotvenster in plaats van eronder. Zo
+   blijven grootte, leeftijd en de knoppen rechts in beeld terwijl je de spot leest. Tot 1800 px breed is er dan te
+   weinig plek voor alle kolommen: genre en afzender gaan zolang de spot open is uit beeld (ze staan ook in de spot
+   zelf). Smaller dan 1500 px blijft het zoals het was, met het venster over de lijst: de titels zouden anders te
+   kort worden. body.drawer-open: zie app.js. */
+@media (min-width: 1500px) {
+  body.drawer-open .main { margin-right: 560px; }
+  body.drawer-open .bulkbar { left: calc(50% - 280px); }
+}
+@media (min-width: 1500px) and (max-width: 1799px) {
+  body.drawer-open .spots .c-genre, body.drawer-open .spots .c-poster { display: none; }
+}
 .drawer pre { white-space: pre-wrap; font: inherit; background: var(--bg); padding: 12px; border-radius: 8px; }
 /* De omschrijving van een spot: als de <pre> hierboven, maar met opmaak erin (sinds 9.6.4) */
 .d-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 12px; border-radius: 8px; margin: 14px 0; }
@@ -421,6 +444,8 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   #view-list .spots td.c-genre { display: none; }
   #view-list .spots td.c-act { grid-column: 5; grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 4px; }
   #view-list .spots .send { padding: 7px 10px; font-size: 13px; }
+  #view-list .spots tr.new { box-shadow: inset 3px 0 0 var(--accent); }
+  #view-list .spots tr.new td:first-child { box-shadow: none; }
   #view-list .spots tr.variant { background: var(--bg); }
   #view-list .spots tr.variant td { background: none; }
   #view-list .spots tr.variant .t-title { padding-left: 0; }

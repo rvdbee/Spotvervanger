@@ -5,8 +5,8 @@
 # opnieuw gebouwd. Daarna:
 # - tags volgens docker/tags.py: de versie zelf, en 'beta' / 'latest' / '9' (nooit terug naar een oudere versie);
 # - ondertekend met cosign zonder sleutel (Sigstore, op naam van deze workflow) en met een herkomstverklaring van
-#   GitHub (gh attestation verify), ook voor de Windows-zip en de image-bestanden in de release, en per image de
-#   SBOM (wat erin zit) als verklaring.
+#   GitHub (gh attestation verify), ook voor de Windows-zip, de pakketten voor Linux en macOS (sinds 10.0) en de
+#   image-bestanden in de release, en per image de SBOM (wat erin zit) als verklaring.
 # Het pakket krijgt de zichtbaarheid van de repository (openbaar). Releases van vóór 9.4 hebben geen image: dan doet
 # deze workflow niets. Opnieuw draaien kan met 'Run workflow' en de tag (v9.4b1).
 # Actions staan vast op een commit-hash (zie release.yml); cosign vast op versie en SHA-256.
@@ -58,8 +58,11 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Ook de pakketten voor Linux en macOS (sinds 10.0; een oudere release heeft ze niet): alles in deze map
+          # krijgt hieronder een herkomstverklaring
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "Spotvervanger-$APPVER-windows.zip" \
-            -p "Spotvervanger-$APPVER-docker-*.spdx.json"
+            -p "Spotvervanger-$APPVER-docker-*.spdx.json" \
+            -p "Spotvervanger-$APPVER-linux-*.tar.gz" -p "Spotvervanger-$APPVER-macos-*.tar.gz"
           ls -la
           COMMIT=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha)
           echo "COMMIT=$COMMIT" >> "$GITHUB_ENV"

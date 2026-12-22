@@ -21,6 +21,13 @@ ROOT = Path(__file__).resolve().parent.parent
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="alleen onder Windows")
 
 
+@pytest.fixture(autouse=True)
+def as_windows(monkeypatch):
+    """De nagebouwde installaties hieronder zijn die van de Windows-zip (python.exe), op welke computer de tests
+    ook draaien."""
+    monkeypatch.setattr(update, "PLATFORM", "windows-x64")
+
+
 # ---------- instelling en versies ----------
 def test_tray_setting(tmp_path):
     assert wintray.load(tmp_path) == {"tray": False}  # standaard uit

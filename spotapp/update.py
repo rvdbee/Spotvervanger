@@ -1,4 +1,7 @@
-"""Bijwerken vanuit de app: nieuwe versies van GitHub halen en installeren (de Windows-zip).
+"""Bijwerken vanuit de app: nieuwe versies van GitHub halen en installeren.
+
+Voor de Windows-zip (vanaf 9.0) en, sinds 10.0, voor het pakket voor Linux (x64 en ARM64) en macOS (Apple Silicon
+en Intel). De app kiest zelf het pakket voor de computer waar hij op draait (PLATFORM) en weigert elk ander.
 
 Opbouw van een installatie uit de zip (vanaf versie 9.0):
 
@@ -19,6 +22,11 @@ current.txt omzetten en stoppen met RESTART_CODE: start.bat start dan de nieuwe 
 niets overschreven wat in gebruik is, dus Python en de pakketten gaan gewoon mee. Start de nieuwe
 versie niet goed op, dan zet die zelf current.txt terug (zie __main__.py).
 
+Het pakket voor Linux en macOS (Spotvervanger-<versie>-<platform>.tar.gz) heeft dezelfde opbouw, met start.sh in
+plaats van start.bat en de Python in app/<versie>/python/bin/python3. Elk platform heeft een eigen ondertekend
+manifest (Spotvervanger-<versie>-<platform>-update.json) met daarin ook het platform; dat van Windows houdt de
+naam Spotvervanger-<versie>-update.json, zodat de updater van 9.x gewoon naar 10.0 kan.
+
 De geheime helft van de sleutel staat alleen in GitHub (secret UPDATE_SIGNING_KEY); de workflow die een
 versie uitbrengt, ondertekent het manifest (signed_manifest) en controleert het met deze code.
 """
@@ -33,6 +41,7 @@ import re
 import shutil
 import ssl
 import subprocess
+import tarfile
 import threading
 import time
 import zipfile
@@ -54,7 +63,11 @@ RESTART_CODE = 75           # start.bat start dan opnieuw, met de versie uit app
 CHECK_EVERY = 24 * 3600     # automatisch controleren: bij het opstarten en daarna elke dag
 MAX_ZIP = 300 << 20         # grootte van de download
 MAX_UNPACKED = 1 << 30      # uitgepakt
+MAX_FILES = 100_000         # aantal bestanden en mappen in een pakket (tar.gz)
+MAX_ROOT_FILE = 4 << 20     # een los bestand uit de bovenste map (README, LICENSE)
 MAX_MANIFEST = 64 << 10     # Spotvervanger-<versie>-update.json
+# Het pakket dat bij deze computer hoort (zie runtime.PLATFORMS); "" als er geen is (dan alleen de broncode)
+PLATFORM = runtime.platform_id()
 # Publieke sleutel(s) waarmee nieuwe versies ondertekend zijn: RSA van 3072 bits, PKCS#1 v1.5 met SHA-256.
 # Wisselen van sleutel: eerst een versie uitbrengen (ondertekend met de oude) die beide sleutels kent.
 UPDATE_KEYS = (
@@ -62,7 +75,8 @@ UPDATE_KEYS = (
 )
 UPDATE_E = 65537
 WORK = ".download"          # tijdelijke map in app\
-ROOT_FILES = ("README.md", "README.en.md", "LICENSE", "spotvervanger.ico")  # start.bat blijft staan (eigen aanpassingen)
+# start.bat en start.sh blijven staan (eigen aanpassingen)
+ROOT_FILES = ("README.md", "README.en.md", "LICENSE", "spotvervanger.ico")
 # Meldingen bij een stabiele versie (vanaf 9.1), ondertekend in het manifest. De waarden komen uit
 # update-notice.json in de repository (zie notice_fields en de workflow):
 #   security_below  wie een oudere versie heeft, krijgt bij het opstarten een pop-up "belangrijke
@@ -100,6 +114,35 @@ def app_version() -> str:
         return ""
 
 
+def _platform(platform: str | None) -> str:
+    """Het platform voor de namen hieronder. Zonder eigen pakket (broncode op een ander soort computer) die van
+    Windows: dan zie je in de app nog wel dát er een nieuwe versie is."""
+    return platform or PLATFORM or "windows-x64"
+
+
+def is_windows(platform: str | None = None) -> bool:
+    return _platform(platform).startswith("windows")
+
+
+def python_rel(platform: str | None = None) -> tuple:
+    """Waar de meegeleverde Python staat binnen app/<versie>."""
+    return ("python", "python.exe") if is_windows(platform) else ("python", "bin", "python3")
+
+
+def python_args(platform: str | None = None) -> tuple:
+    """Opties voor de meegeleverde Python. Onder Linux en macOS -I: los van PYTHONPATH en dergelijke uit de omgeving
+    en van de map waarin je staat (onder Windows regelt python3xx._pth dat)."""
+    return () if is_windows(platform) else ("-I",)
+
+
+def asset_name(version: str, platform: str | None = None) -> str:
+    """Het pakket van een versie voor een platform, zoals het onder Releases staat."""
+    platform = _platform(platform)
+    if is_windows(platform):  # deze naam verwacht de updater van 9.x
+        return f"Spotvervanger-{version}-windows.zip"
+    return f"Spotvervanger-{version}-{platform}.tar.gz"
+
+
 class UpdateError(Exception):
     """Fout met een Nederlandse tekst die pas in de API vertaald wordt (zie i18n.fmt)."""
 
@@ -121,7 +164,7 @@ class Layout:
         return self.app.parent
 
     def python(self, version: str) -> Path:
-        return self.app / version / "python" / "python.exe"
+        return (self.app / version).joinpath(*python_rel())
 
     def read(self, name: str) -> str:
         try:
@@ -140,7 +183,8 @@ class Layout:
 
 
 def layout(here: Path | None = None) -> Layout | None:
-    """De installatie waar deze code in draait, of None: broncode, of een zip van voor versie 9.0."""
+    """De installatie waar deze code in draait (Windows-zip, of het pakket voor Linux of macOS), of None:
+    broncode, of een zip van voor versie 9.0."""
     vdir = here or Path(__file__).resolve().parent.parent
     app = vdir.parent
     if app.name.lower() != "app" or not (app / "current.txt").is_file() or not parse_version(vdir.name):
@@ -167,8 +211,8 @@ def _put(path: Path, data: bytes):
 # --- GitHub ---
 def _client(timeout: float):
     import httpx
-    # De certificaten van Windows zelf (net als bij de Usenet-server), niet een eigen lijst
-    ctx = ssl.create_default_context()
+    # De certificaten van de computer zelf (net als bij de Usenet-server), niet een eigen lijst
+    ctx = runtime.ssl_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return httpx.Client(timeout=timeout, follow_redirects=True, verify=ctx,
                         headers={"User-Agent": f"Spotvervanger/{app_version() or '?'}"})
@@ -187,13 +231,18 @@ def fetch_releases() -> list:
     return data
 
 
-def manifest_name(version: str) -> str:
-    return f"Spotvervanger-{version}-update.json"
+def manifest_name(version: str, platform: str | None = None) -> str:
+    """Het ondertekende manifest bij het pakket van een platform. Dat van Windows houdt de naam van 9.x."""
+    platform = _platform(platform)
+    if is_windows(platform):
+        return f"Spotvervanger-{version}-update.json"
+    return f"Spotvervanger-{version}-{platform}-update.json"
 
 
 def choose(releases: list, current: str, beta: bool) -> dict | None:
-    """De nieuwste versie boven 'current' met een Windows-zip en een ondertekend manifest; bèta's alleen als
-    'beta'. Een versie zonder manifest kan deze app toch niet installeren, dus die wordt niet aangeboden."""
+    """De nieuwste versie boven 'current' met een pakket voor deze computer en een ondertekend manifest; bèta's
+    alleen als 'beta'. Een versie zonder manifest kan deze app toch niet installeren, dus die wordt niet
+    aangeboden. Zo krijgt een Mac of Linux-pc nooit een versie aangeboden waar zijn pakket niet bij zit."""
     cur = parse_version(current)
     if not cur:
         return None
@@ -206,7 +255,7 @@ def choose(releases: list, current: str, beta: bool) -> dict | None:
         if not v or v <= cur or ((rel.get("prerelease") or v[1] < 3) and not beta):
             continue
         assets = {a.get("name"): a for a in rel.get("assets") or [] if isinstance(a, dict)}
-        asset, signed = assets.get(f"Spotvervanger-{ver}-windows.zip"), assets.get(manifest_name(ver))
+        asset, signed = assets.get(asset_name(ver)), assets.get(manifest_name(ver))
         if asset and signed and (best is None or v > best[0]):
             best = (v, ver, rel, asset, signed)
     if best is None:
@@ -235,21 +284,23 @@ def _trusted(url: str) -> bool:
     return False
 
 
-def signed_manifest(key: dict, version: str, zpath: Path, **extra) -> bytes:
-    """Spotvervanger-<versie>-update.json bij een zip: het manifest als tekst, met de handtekening erover.
-    Voor de workflow die een versie uitbrengt (met de geheime sleutel) en voor de tests."""
+def signed_manifest(key: dict, version: str, zpath: Path, platform: str | None = None, **extra) -> bytes:
+    """Het manifest bij een pakket (zie manifest_name): als tekst, met de handtekening erover. Sinds 10.0 staat het
+    platform erin. Voor de workflow die een versie uitbrengt (met de geheime sleutel) en voor de tests."""
     data = zpath.read_bytes()
-    manifest = json.dumps({"app": "Spotvervanger", "version": version, "file": zpath.name, "size": len(data),
+    manifest = json.dumps({"app": "Spotvervanger", "version": version, "platform": _platform(platform),
+                           "file": zpath.name, "size": len(data),
                            "sha256": hashlib.sha256(data).hexdigest(), **extra}, separators=(",", ":"))
     sig = signing.sign(key, manifest.encode("utf-8"), "sha256")
     return json.dumps({"manifest": manifest, "signature": base64.b64encode(sig).decode("ascii")},
                       indent=1).encode("utf-8") + b"\n"
 
 
-def check_manifest(raw: bytes, version: str) -> dict:
-    """Controleert Spotvervanger-<versie>-update.json en geeft het manifest terug (version, file, size,
-    sha256). UpdateError als de handtekening niet klopt met een sleutel uit UPDATE_KEYS, of als het
-    manifest bij een andere versie of een ander bestand hoort."""
+def check_manifest(raw: bytes, version: str, platform: str | None = None) -> dict:
+    """Controleert het ondertekende manifest en geeft het terug (version, platform, file, size, sha256).
+    UpdateError als de handtekening niet klopt met een sleutel uit UPDATE_KEYS, of als het manifest bij een andere
+    versie, een ander platform (besturingssysteem of processor) of een ander bestand hoort."""
+    platform = _platform(platform)
     unreadable = UpdateError(N_("Het handtekeningbestand van versie {v} is onleesbaar, er is niets geïnstalleerd"),
                              v=version)
     if len(raw) > MAX_MANIFEST:
@@ -268,7 +319,7 @@ def check_manifest(raw: bytes, version: str) -> dict:
     except (ValueError, RecursionError):
         m = None
     if not (isinstance(m, dict) and m.get("app") == "Spotvervanger" and m.get("version") == version
-            and m.get("file") == f"Spotvervanger-{version}-windows.zip"
+            and m.get("platform") == platform and m.get("file") == asset_name(version, platform)
             and type(m.get("size")) is int and 0 < m["size"] <= MAX_ZIP
             and isinstance(m.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", m["sha256"])):
         raise UpdateError(N_("De ondertekende gegevens horen niet bij versie {v}, er is niets geïnstalleerd"),
@@ -353,15 +404,29 @@ def download(cand: dict, dest: Path, progress=lambda done, total: None) -> None:
         raise UpdateError(N_("Controlegetal (SHA-256) klopt niet, de download wordt niet gebruikt"))
 
 
-def extract(zpath: Path, version: str, target: Path) -> dict[str, bytes]:
+def _parts(rel: str, name: str, text: str = N_("Ongeldig pad in de zip: {name}")) -> tuple:
+    """De stukken van een pad binnen de programmamap. Een pad dat erbuiten wijst: geweigerd."""
+    parts = PurePosixPath(rel).parts
+    if not parts or rel.startswith("/") or "\\" in rel or ":" in rel or any(p in (".", "..") for p in parts):
+        raise UpdateError(text, name=name)
+    return parts
+
+
+def extract(zpath: Path, version: str, target: Path, platform: str | None = None) -> dict[str, bytes]:
     """Pakt Spotvervanger-<versie>/app/<versie>/ uit naar target. Geeft de losse bestanden uit de
-    bovenste map van de zip terug (README's, LICENSE). Paden die buiten de map wijzen: geweigerd."""
+    bovenste map van het pakket terug (README's, LICENSE). Paden die buiten de map wijzen: geweigerd."""
+    if is_windows(platform):
+        return _extract_zip(zpath, version, target, platform)
+    return _extract_tar(zpath, version, target, platform)
+
+
+def _extract_zip(zpath: Path, version: str, target: Path, platform: str | None) -> dict[str, bytes]:
     top = f"Spotvervanger-{version}/"
     prefix = f"{top}app/{version}/"
     with zipfile.ZipFile(zpath) as z:
         infos = z.infolist()
         names = {i.filename for i in infos}
-        if prefix + "python/python.exe" not in names or prefix + "spotapp/__main__.py" not in names:
+        if prefix + "/".join(python_rel(platform)) not in names or prefix + "spotapp/__main__.py" not in names:
             raise UpdateError(N_("De zip bevat geen programmamap voor versie {v}"), v=version)
         if sum(i.file_size for i in infos) > MAX_UNPACKED:
             raise UpdateError(N_("Onverwachte grootte van de download"))
@@ -369,15 +434,63 @@ def extract(zpath: Path, version: str, target: Path) -> dict[str, bytes]:
         for info in infos:
             if info.is_dir() or not info.filename.startswith(prefix):
                 continue
-            rel = info.filename[len(prefix):]
-            parts = PurePosixPath(rel).parts
-            if not parts or rel.startswith("/") or "\\" in rel or ":" in rel or any(p in (".", "..") for p in parts):
-                raise UpdateError(N_("Ongeldig pad in de zip: {name}"), name=info.filename)
-            dest = target.joinpath(*parts)
+            dest = target.joinpath(*_parts(info.filename[len(prefix):], info.filename))
             dest.parent.mkdir(parents=True, exist_ok=True)
             with z.open(info) as src, open(dest, "wb") as out:
                 shutil.copyfileobj(src, out, 1 << 20)
         return {n: z.read(top + n) for n in ROOT_FILES if top + n in names}
+
+
+def _tar_members(t: tarfile.TarFile, version: str):
+    """Loopt een pakket (tar.gz) door en geeft per onderdeel (info, stukken van het pad binnen de programmamap of
+    None). Alles wat geen gewoon bestand of gewone map is (een symlink, een harde link, een apparaat) wordt
+    geweigerd, waar het ook staat: zo kan een pakket nooit buiten zijn eigen map schrijven. Ook geweigerd: een pad
+    dat buiten de map wijst, te veel onderdelen, en meer uitgepakte gegevens dan MAX_UNPACKED."""
+    prefix = f"Spotvervanger-{version}/app/{version}/"
+    count = total = 0
+    for info in t:
+        count += 1
+        total += max(0, info.size)
+        if count > MAX_FILES or total > MAX_UNPACKED:
+            raise UpdateError(N_("Onverwachte grootte van de download"))
+        if not (info.isreg() or info.isdir()):
+            raise UpdateError(N_("Het pakket bevat iets anders dan gewone bestanden en mappen: {name}"),
+                              name=info.name)
+        name = info.name.rstrip("/") if info.isdir() else info.name
+        inside = name.startswith(prefix) and len(name) > len(prefix)
+        yield info, (_parts(name[len(prefix):], info.name, N_("Ongeldig pad in het pakket: {name}"))
+                     if inside else None)
+
+
+def _extract_tar(zpath: Path, version: str, target: Path, platform: str | None) -> dict[str, bytes]:
+    top = f"Spotvervanger-{version}/"
+    prefix = f"{top}app/{version}/"
+    need = {python_rel(platform), ("spotapp", "__main__.py")}
+    # Eerst het hele pakket nakijken; pas als alles klopt, komt er iets op schijf
+    with tarfile.open(zpath, "r:gz") as t:
+        for info, parts in _tar_members(t, version):
+            if parts and info.isreg():
+                need.discard(parts)
+    if need:
+        raise UpdateError(N_("Het pakket bevat geen programmamap voor versie {v}"), v=version)
+    root: dict[str, bytes] = {}
+    target.mkdir(parents=True)
+    with tarfile.open(zpath, "r:gz") as t:
+        for info, parts in _tar_members(t, version):
+            if parts is None:
+                if info.isreg() and info.name in {top + n for n in ROOT_FILES} and info.size <= MAX_ROOT_FILE:
+                    root[info.name[len(top):]] = t.extractfile(info).read()
+                continue
+            dest = target.joinpath(*parts)
+            if info.isdir():
+                dest.mkdir(parents=True, exist_ok=True)
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with t.extractfile(info) as src, open(dest, "wb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            # Alleen 'uitvoerbaar of niet' komt uit het pakket; eigenaar, setuid en dergelijke nooit
+            os.chmod(dest, 0o755 if info.mode & 0o100 else 0o644)
+    return root
 
 
 def selftest(folder: Path, version: str) -> None:
@@ -385,7 +498,7 @@ def selftest(folder: Path, version: str) -> None:
     from .wintray import CHILD_ENV
     env = {k: v for k, v in os.environ.items() if k != CHILD_ENV}  # de proefstart draait nooit als systeemvak-app
     try:
-        r = subprocess.run([str(folder / "python" / "python.exe"), "-m", "spotapp", "--selftest"],
+        r = subprocess.run([str(folder.joinpath(*python_rel())), *python_args(), "-m", "spotapp", "--selftest"],
                            cwd=folder, env=env, capture_output=True, text=True, errors="replace", timeout=180,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
@@ -402,7 +515,7 @@ def selftest_main() -> int:
 
     from . import app, auth, service, tlscert  # noqa: F401  alles wat de app en het ophaalproces nodig hebben
     sqlite3.connect(":memory:").execute("SELECT 1").fetchone()
-    ssl.create_default_context()
+    runtime.ssl_context()
     auth.selftest()  # Argon2 (wachtwoord van de app) werkt met deze Python
     print(f"Spotvervanger {app_version()} OK")
     return 0
@@ -591,8 +704,8 @@ class Updater:
             return N_("In Docker werk je Spotvervanger bij met de nieuwe image: docker compose pull en daarna "
                       "docker compose up -d. Je gegevens in /data blijven staan."), {}
         if not self.lay:
-            return N_("Automatisch bijwerken kan alleen met de Windows-zip van versie 9.0 of nieuwer. "
-                      "Download de nieuwe versie via GitHub."), {}
+            return N_("Automatisch bijwerken kan alleen met het pakket van GitHub: de Windows-zip (versie 9.0 of "
+                      "nieuwer) of het pakket voor Linux of macOS. Download de nieuwe versie via GitHub."), {}
         if not local:
             # Sinds 9.6 ook vanaf je telefoon of een andere pc, maar alleen na inloggen met een wachtwoord (app.py)
             return N_("Bijwerken kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1), of vanaf je "
@@ -669,7 +782,7 @@ class Updater:
             # Eerst de handtekening: zonder geldig ondertekend manifest wordt er niets gedownload of gestart.
             # Daarna telt alleen wat het manifest over de zip zegt (grootte en SHA-256).
             signed = fetch_manifest(cand)
-            zpath = work / f"Spotvervanger-{ver}-windows.zip"
+            zpath = work / asset_name(ver)
             download({**cand, "size": signed["size"], "sha256": signed["sha256"]}, zpath,
                      lambda done, total: self._set(progress=int(done * 100 / total)))
             self._set(phase="test")

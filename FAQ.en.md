@@ -35,6 +35,11 @@ On the [Releases](https://github.com/rvdbee/Spotvervanger/releases/latest) page,
 `Spotvervanger-<version>-windows.zip`, for example `Spotvervanger-9.4-windows.zip`. That is the one you need: Python
 is already included. Unzip it (right-click → *Extract All*) and double-click `start.bat` in the new folder.
 
+From 10.0 on there is a separate package for Linux and the Mac, also with Python included: `...-linux-x64.tar.gz`
+(regular PC or server), `...-linux-arm64.tar.gz` (ARM, such as a Raspberry Pi), `...-macos-arm64.tar.gz` (Mac with
+Apple Silicon) and `...-macos-x64.tar.gz` (Intel Mac). See
+[Spotvervanger on Linux and macOS](docs/linux-macos.en.md).
+
 Below it, GitHub automatically adds *Source code (zip)* and *Source code (tar.gz)* to every release. That is just the
 source code, without Python. If you start it on a PC without Python, you see a message such as *Python was not found*
 or a pointer to the Microsoft Store, and Spotvervanger does not start.
@@ -61,11 +66,21 @@ If you see *Windows protected your PC* when starting `start.bat`, click *More in
 shows that message for files from the internet that it hasn't seen often yet. Spotvervanger is open source: the zip
 is built on GitHub itself from the source code you see here.
 
+### My Mac will not open start.command
+
+The package for the Mac (from 10.0) is not signed with Apple, so macOS asks you once to allow it yourself. Click
+*Done* in the message, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to
+`start.command`. After that macOS no longer asks, not after updating from within the app either. It also works
+without the message, through Terminal: see
+[Installing and starting on a Mac](docs/linux-macos.en.md#installing-and-starting-on-a-mac).
+
 ### Do I need to install Python?
 
 No. The Windows zip has its own Python (the embeddable version from python.org) in the `app` folder. It is not
 installed, it is not added to the Start menu or to `PATH`, and it does nothing to any Python you already have.
-Spotvervanger only uses that Python of its own, and your own Python won't notice a thing.
+Spotvervanger only uses that Python of its own, and your own Python won't notice a thing. The packages for Linux and
+macOS (from 10.0) work the same way; their Python comes from
+[Python Build Standalone](https://github.com/astral-sh/python-build-standalone).
 
 If you would rather use your own Python, download the source code; see
 [Installing and starting](README.en.md#installing-and-starting-windows).
@@ -128,9 +143,11 @@ GrabIt), open the NZB file with that program.
 
 - **NAS, Raspberry Pi, server or Linux PC**: yes, with Docker (from 9.4, AMD64 and ARM64). See
   [Spotvervanger in Docker](docs/docker.en.md).
-- **Linux and macOS without Docker**: from the source code with your own Python 3.10 or newer, see
-  [Linux and macOS](README.en.md#linux-and-macos). Official Linux support and a package for the Mac
-  (Apple Silicon and Intel) are planned for version 10.0.
+- **Linux and macOS without Docker**: yes, from 10.0 on with a ready-made package for Linux (x64 and ARM64) and the
+  Mac (Apple Silicon and Intel), with Python included. See
+  [Spotvervanger on Linux and macOS](docs/linux-macos.en.md). With an older version, or on a system the package
+  does not work on (such as Alpine Linux): from the source code with your own Python 3.10 or newer, see
+  [Linux and macOS](README.en.md#linux-and-macos).
 
 ### Docker gives a permissions error on the data folder
 
@@ -174,7 +191,8 @@ your network* under Settings → *Security*, set a password and restart Spotverv
 From 9.0 on, Spotvervanger updates itself. When there is a new version, it says so at the top right of the app.
 Click it and then *Update now*; your settings and spots stay where they are. If you have a version older than 9.0,
 you update by hand once: see [Updating to a new version](README.en.md#updating-to-a-new-version). In Docker you pull
-the new image: see [Updating in Docker](docs/docker.en.md#updating).
+the new image: see [Updating in Docker](docs/docker.en.md#updating). On Linux and macOS the package (from 10.0)
+updates itself as on Windows.
 
 ### How do I remove Spotvervanger?
 

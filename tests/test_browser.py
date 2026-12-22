@@ -388,3 +388,128 @@ def test_comment_box_stays_above_the_keyboard_on_an_iphone(demo_url, tmp_path):
         assert not s["after"]["stick"] and not s["after"]["room"] and s["after"]["pad"] != "0px", s["after"]
         assert s["after"]["drawer"] == [0, 891], s["after"]
 
+
+
+# Sinds 10.0: op een breed scherm schuift de lijst in, naast een geopende spot in plaats van eronder, zodat grootte,
+# leeftijd en de knoppen in beeld blijven. De rij van de open spot krijgt een kleur. En een nieuwe spot valt meer op
+# (een gekleurd streepje links en een andere achtergrond), ook in het donkere thema: alleen dikgedrukt was daar te
+# weinig.
+WIDE_JS = r"""
+const url = process.argv[2];
+let pw;
+try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
+const exe = process.env.SPOTAPP_TEST_CHROME;
+const screens = [
+  { name: "breed", width: 1920, height: 1000 },
+  { name: "laptop", width: 1536, height: 864 },
+  { name: "smal", width: 1366, height: 768 },
+];
+(async () => {
+  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height } });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid] .t-title");
+    await page.waitForTimeout(400);
+    const look = () => page.evaluate(() => {
+      const box = (sel) => { const e = document.querySelector(sel); const b = e.getBoundingClientRect();
+        return { left: Math.round(b.left), right: Math.round(b.right), width: Math.round(b.width), shown: b.width > 0 }; };
+      const open = [...document.querySelectorAll("#rows tr.open")];
+      return { main: box("main.main"), table: box("#view-list table.spots"), drawer: box("#drawer"),
+               title: box("#rows tr[data-mid] td.t-title"), size: box("#rows tr[data-mid] td.c-size"),
+               age: box("#rows tr[data-mid] td.c-age"), act: box("#rows tr[data-mid] td.c-act"),
+               genre: box("#rows tr[data-mid] td.c-genre"), poster: box("#rows tr[data-mid] td.c-poster"),
+               genreHead: box("#list-head-row th.c-genre"),
+               open: open.map((r) => r.dataset.mid), bodyOpen: document.body.classList.contains("drawer-open"),
+               openColor: open[0] ? getComputedStyle(open[0].querySelector("td.t-title")).backgroundColor : "" };
+    });
+    const before = await look();
+    // Kleuren van een nieuwe en een gewone rij, licht en donker
+    const colors = {};
+    for (const theme of ["light", "dark"]) {
+      colors[theme] = await page.evaluate((theme) => {
+        document.documentElement.dataset.theme = theme;
+        const fresh = document.querySelector("#rows tr.new:not(.variant)");
+        const plain = document.querySelector("#rows tr[data-mid]:not(.new):not(.variant)");
+        const bg = (el) => getComputedStyle(el).backgroundColor;
+        return { fresh: !!fresh, plain: !!plain, newRow: fresh && bg(fresh), plainRow: plain && bg(plain),
+                 panel: bg(document.querySelector("#view-list table.spots")),
+                 stripe: fresh && getComputedStyle(fresh.querySelector("td")).boxShadow,
+                 plainStripe: plain && getComputedStyle(plain.querySelector("td")).boxShadow,
+                 weight: fresh && getComputedStyle(fresh.querySelector(".t-name")).fontWeight };
+      }, theme);
+    }
+    await page.evaluate(() => { delete document.documentElement.dataset.theme; });
+    const mid = await page.evaluate(() => document.querySelector("#rows tr[data-mid]").dataset.mid);
+    await page.click("#rows tr[data-mid] .t-title");
+    await page.waitForSelector("#d-post textarea");
+    await page.waitForTimeout(400);
+    const opened = await look();
+    // Een andere spot aanklikken in de lijst ernaast: het venster wisselt, de kleur verhuist mee
+    let second = null;
+    if (opened.main.right <= opened.drawer.left) {
+      const next = await page.evaluate(() => document.querySelectorAll("#rows tr[data-mid]")[1].dataset.mid);
+      await page.click(`#rows tr[data-mid="${next}"] .t-title`);
+      await page.waitForTimeout(500);
+      second = { want: next, ...(await look()) };
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    const closed = await look();
+    out.push({ screen: s.name, width: s.width, mid, before, opened, second, closed, colors, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_list_slides_in_next_to_an_open_spot_and_new_spots_stand_out(demo_url, tmp_path):
+    node = _node_with_playwright()
+    script = tmp_path / "breed.js"
+    script.write_text(WIDE_JS, encoding="utf-8")
+    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
+                         env={**os.environ, "NO_COLOR": "1"})
+    assert res.returncode == 0, res.stderr[-2000:]
+    wide, laptop, narrow = json.loads(res.stdout.strip().splitlines()[-1])
+    assert (wide["screen"], laptop["screen"], narrow["screen"]) == ("breed", "laptop", "smal")
+    for s in (wide, laptop, narrow):
+        assert not s["errors"], s["errors"]
+        before, opened, closed = s["before"], s["opened"], s["closed"]
+        assert not before["drawer"]["shown"] and not before["bodyOpen"] and before["open"] == []
+        assert opened["drawer"]["shown"] and opened["drawer"]["width"] == 560 and opened["bodyOpen"]
+        assert opened["open"] == [s["mid"]], opened["open"]  # de rij van de open spot heeft een kleur
+        # Dicht: alles weer zoals het was
+        assert closed["main"] == before["main"] and closed["table"] == before["table"], (before, closed)
+        assert closed["open"] == [] and not closed["bodyOpen"] and closed["genre"]["shown"]
+    for s in (wide, laptop):  # de lijst staat naast het venster: alles wat ertoe doet is nog te zien
+        opened = s["opened"]
+        assert opened["main"]["right"] <= opened["drawer"]["left"], opened
+        assert opened["table"]["right"] <= opened["drawer"]["left"], opened
+        for col in ("size", "age", "act"):
+            assert opened[col]["shown"] and opened[col]["right"] <= opened["drawer"]["left"], (col, opened)
+        assert opened["title"]["width"] >= 250, opened["title"]
+        assert s["second"] and s["second"]["open"] == [s["second"]["want"]], s["second"]
+        assert s["second"]["drawer"]["shown"]
+    assert wide["opened"]["genre"]["shown"] and wide["opened"]["poster"]["shown"]  # ruimte genoeg: alle kolommen
+    # Minder breed: genre en afzender wijken zolang de spot open is (kop en rijen samen)
+    assert not laptop["opened"]["genre"]["shown"] and not laptop["opened"]["poster"]["shown"]
+    assert not laptop["opened"]["genreHead"]["shown"]
+    # Smaller dan 1500 px: zoals het was, het venster over de lijst
+    assert narrow["opened"]["main"] == narrow["before"]["main"] and narrow["opened"]["table"] == narrow["before"]["table"]
+    assert narrow["opened"]["main"]["right"] > narrow["opened"]["drawer"]["left"]
+    # Een nieuwe spot: andere achtergrond dan een gewone rij en een streepje links, licht en donker
+    colors = wide["colors"]
+    for theme in ("light", "dark"):
+        c = colors[theme]
+        assert c["fresh"] and c["plain"], "de demo heeft nieuwe en gewone spots nodig"
+        assert c["newRow"] not in (c["plainRow"], c["panel"], "rgba(0, 0, 0, 0)"), c
+        assert c["stripe"] != "none" and "inset" in c["stripe"] and c["plainStripe"] == "none", c
+        assert c["weight"] in ("700", "bold"), c
+    assert colors["light"]["newRow"] != colors["dark"]["newRow"]
+    assert wide["opened"]["openColor"] not in ("", "rgba(0, 0, 0, 0)")

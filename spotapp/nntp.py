@@ -12,6 +12,7 @@ import socket
 import ssl
 import threading
 
+from . import runtime
 from .i18n import N_
 
 MAX_LINE = 1 << 20          # één regel (een kopregel met Spotnet-XML is zo'n 900 tekens)
@@ -62,7 +63,7 @@ class NNTP:
     def connect(self) -> "NNTP":
         raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
         if self.use_ssl:
-            ctx = ssl.create_default_context()
+            ctx = runtime.ssl_context()  # de certificaten van de computer zelf
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2  # standaard al zo; hier vastgelegd
             raw = ctx.wrap_socket(raw, server_hostname=self.host)
         self.sock = raw

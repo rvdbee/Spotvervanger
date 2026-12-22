@@ -9,6 +9,7 @@ Antwoorden op vragen die gebruikers vaak stellen. Staat je vraag er niet bij, ki
 - [Welke zip moet ik downloaden?](#welke-zip-moet-ik-downloaden)
 - [Ik zie alleen een zwart venster](#ik-zie-alleen-een-zwart-venster)
 - [Windows zegt dat het mijn pc heeft beschermd](#windows-zegt-dat-het-mijn-pc-heeft-beschermd)
+- [Mijn Mac wil start.command niet openen](#mijn-mac-wil-startcommand-niet-openen)
 - [Moet ik Python installeren?](#moet-ik-python-installeren)
 - [Hoe lang duurt het voordat alle spots er zijn?](#hoe-lang-duurt-het-voordat-alle-spots-er-zijn)
 
@@ -34,6 +35,10 @@ Antwoorden op vragen die gebruikers vaak stellen. Staat je vraag er niet bij, ki
 Op de pagina [Releases](https://github.com/rvdbee/Spotvervanger/releases/latest) staat onder **Assets** het
 bestand `Spotvervanger-<versie>-windows.zip`, bijvoorbeeld `Spotvervanger-9.4-windows.zip`. Die moet je hebben:
 daar zit Python al in. Pak hem uit (rechtsklik → *Alles uitpakken*) en dubbelklik in de nieuwe map op `start.bat`.
+
+Voor Linux en de Mac staat er vanaf 10.0 een eigen pakket bij, ook met Python erin: `...-linux-x64.tar.gz` (gewone
+pc of server), `...-linux-arm64.tar.gz` (ARM, zoals een Raspberry Pi), `...-macos-arm64.tar.gz` (Mac met Apple
+Silicon) en `...-macos-x64.tar.gz` (Intel-Mac). Zie [Spotvervanger op Linux en macOS](docs/linux-macos.md).
 
 Daaronder zet GitHub bij elke release vanzelf *Source code (zip)* en *Source code (tar.gz)*. Dat is alleen de
 broncode, zonder Python. Start je die op een pc zonder Python, dan zie je een melding als *Python was not found* of
@@ -61,11 +66,21 @@ Zie je bij `start.bat` de melding *Windows heeft uw pc beschermd*, klik dan op *
 *Toch uitvoeren*. Windows laat die melding zien bij bestanden van internet die het nog niet vaak heeft gezien.
 Spotvervanger is open source: de zip wordt op GitHub zelf gebouwd uit de broncode die je hier ziet.
 
+### Mijn Mac wil start.command niet openen
+
+Het pakket voor de Mac (vanaf 10.0) is niet ondertekend bij Apple, dus macOS vraagt je één keer om het zelf toe te
+staan. Klik in de melding op *Gereed*, open **Systeeminstellingen → Privacy en beveiliging**, schuif naar beneden en
+klik bij `start.command` op **Open toch**. Daarna vraagt macOS het niet meer, ook niet na bijwerken vanuit de app.
+Zonder melding kan ook, via de Terminal: zie
+[Installeren en starten op een Mac](docs/linux-macos.md#installeren-en-starten-op-een-mac).
+
 ### Moet ik Python installeren?
 
 Nee. De Windows-zip heeft zijn eigen Python (de losse versie van python.org) in de map `app`. Die wordt niet
 geïnstalleerd, komt niet in het menu Start of in `PATH` en doet niets met een Python die je al hebt. Spotvervanger
-gebruikt alleen die eigen Python, en je eigen Python merkt er niets van.
+gebruikt alleen die eigen Python, en je eigen Python merkt er niets van. Bij de pakketten voor Linux en macOS
+(vanaf 10.0) is dat net zo; daar komt de Python van
+[Python Build Standalone](https://github.com/astral-sh/python-build-standalone).
 
 Wil je toch je eigen Python gebruiken, download dan de broncode; zie
 [Installeren en starten](README.md#installeren-en-starten-windows).
@@ -128,9 +143,10 @@ NewsLeecher of GrabIt) open je het NZB-bestand met dat programma.
 
 - **NAS, Raspberry Pi, server of Linux-pc**: ja, met Docker (vanaf 9.4, AMD64 en ARM64). Zie
   [Spotvervanger in Docker](docs/docker.md).
-- **Linux en macOS zonder Docker**: vanaf de broncode met je eigen Python 3.10 of nieuwer, zie
-  [Linux en macOS](README.md#linux-en-macos). Officiële Linux-ondersteuning en een pakket voor de Mac
-  (Apple Silicon en Intel) staan gepland voor versie 10.0.
+- **Linux en macOS zonder Docker**: ja, vanaf 10.0 met een kant-en-klaar pakket voor Linux (x64 en ARM64) en de
+  Mac (Apple Silicon en Intel), met Python erin. Zie [Spotvervanger op Linux en macOS](docs/linux-macos.md).
+  Met een oudere versie, of op een systeem waar het pakket niet op werkt (zoals Alpine Linux): vanaf de broncode
+  met je eigen Python 3.10 of nieuwer, zie [Linux en macOS](README.md#linux-en-macos).
 
 ### Docker geeft een fout over rechten op de map data
 
@@ -178,7 +194,8 @@ telefoon `http://<ip-van-je-pc>:8765`. Zie [Vanaf telefoon of laptop](README.md#
 Vanaf 9.0 werkt Spotvervanger zichzelf bij. Is er een nieuwe versie, dan staat dat rechtsboven in de app. Klik erop
 en dan op *Nu bijwerken*; je instellingen en spots blijven staan. Heb je een versie van voor 9.0, dan werk je één
 keer met de hand bij: zie [Bijwerken naar een nieuwe versie](README.md#bijwerken-naar-een-nieuwe-versie). In Docker
-haal je het nieuwe image op: zie [Bijwerken in Docker](docs/docker.md#bijwerken).
+haal je het nieuwe image op: zie [Bijwerken in Docker](docs/docker.md#bijwerken). Onder Linux en macOS werkt het
+pakket (vanaf 10.0) zichzelf bij zoals onder Windows.
 
 ### Hoe verwijder ik Spotvervanger?
 
