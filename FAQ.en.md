@@ -13,6 +13,7 @@ Answers to questions users often ask. If your question is not here, have a look 
 - [How long does it take before all spots are there?](#how-long-does-it-take-before-all-spots-are-there)
 
 **SABnzbd and downloading**
+- [How does the built-in SABnzbd work?](#how-does-the-built-in-sabnzbd-work)
 - [Where do I find the SABnzbd API key?](#where-do-i-find-the-sabnzbd-api-key)
 - [Can I use the SABnzbd built into Spotnet 3?](#can-i-use-the-sabnzbd-built-into-spotnet-3)
 - [I get the message SABnzbd is not running](#i-get-the-message-sabnzbd-is-not-running)
@@ -94,14 +95,42 @@ hour while it runs. Want less history? Set the number of days in Settings.
 
 ## SABnzbd and downloading
 
+### How does the built-in SABnzbd work?
+
+From 10.0, Spotvervanger can take care of a download program itself on Windows. Useful if you don't have SABnzbd yet.
+First fill in your Usenet server under Settings. Then, under *Download program* → *Send spots to*, choose *Built-in
+SABnzbd (Spotvervanger takes care of it)* and click *Download and set up SABnzbd*. Spotvervanger then downloads the
+official SABnzbd for Windows (just over 40 MB, from the SABnzbd team on GitHub), checks that the file is correct, and
+sets it up with your Usenet details. You don't need to fill in an address or API key.
+
+- **Starting and stopping**: SABnzbd starts together with Spotvervanger and stops when you close Spotvervanger.
+  Whatever wasn't finished continues as soon as you start Spotvervanger again. If you want a download to keep going
+  while Spotvervanger is closed, tick *Keep SABnzbd running when Spotvervanger stops*.
+- **Where are my downloads?** In your Downloads folder, in `Spotvervanger\complete`. What it is still working on is
+  in `Spotvervanger\incomplete`. You choose another folder in SABnzbd itself: click *Open SABnzbd* and go to
+  Config → Folders.
+- **Connections**: SABnzbd uses 12 connections to your Usenet server. If your subscription allows more or fewer,
+  change that in SABnzbd under Config → Servers. Whatever you set in SABnzbd yourself stays as it is; Spotvervanger
+  only changes the server, the username and the password when you change those under Settings.
+- **A new version of SABnzbd**: it comes with a new version of Spotvervanger. You then see the button *Update
+  SABnzbd* under Settings. SABnzbd does not check for new versions by itself.
+- **I already have my own SABnzbd**: then nothing changes. Your own address and API key are kept, even if you try
+  the built-in one. To go back, choose *SABnzbd* again under *Send spots to*.
+- **Removing it**: with the *Remove* button, Spotvervanger removes SABnzbd and its settings again. Your downloads
+  stay where they are.
+
+On Linux, on a Mac and in Docker there is no built-in SABnzbd: the SABnzbd team does not make a package for those
+that works without installing. Install SABnzbd yourself there and fill in the address and the API key.
+
 ### Where do I find the SABnzbd API key?
 
 Open SABnzbd in your browser (usually `http://127.0.0.1:8080`), click the gear at the top right (*Config*) and choose
 *General*. The *API Key* is under *Security*; copy it. In Spotvervanger, fill in the address and the API key under
 Settings → *SABnzbd* (from 9.5: *Download program*) and click *Test SABnzbd*.
 
-No SABnzbd yet? Download it for free from [sabnzbd.org](https://sabnzbd.org/). Tick *Run at startup* during
-installation, and it will start with Windows from then on.
+No SABnzbd yet? On Windows, Spotvervanger can download and set it up for you from 10.0, see
+[above](#how-does-the-built-in-sabnzbd-work). Or download it for free from [sabnzbd.org](https://sabnzbd.org/). Tick
+*Run at startup* during installation, and it will start with Windows from then on.
 
 ### Can I use the SABnzbd built into Spotnet 3?
 
@@ -199,7 +228,8 @@ updates itself as on Windows.
 Nothing is installed, so removing it means deleting the folder. If you created a desktop shortcut or turned on
 *Start automatically when signing in to Windows* under Settings → *Windows integration*, remove those first. Then
 close Spotvervanger and delete the `Spotvervanger-...` folder. Your spots and settings are in the `data` folder inside
-it; if you want to keep them for later, move that folder somewhere else first.
+it; if you want to keep them for later, move that folder somewhere else first. The built-in SABnzbd (from 10.0) is
+also in that `data` folder, so it goes with it; what you downloaded with it stays in your Downloads folder.
 
 ### Does Spotvervanger collect data about me?
 
@@ -210,7 +240,12 @@ anyone else. Spotvervanger only connects to:
   yourself);
 - your own SABnzbd;
 - GitHub, at startup and then once a day, to check whether there is a new version. Nothing of yours is sent along;
-  you can turn it off under Settings → *Updates*.
+  you can turn it off under Settings → *Updates*. If you choose the built-in SABnzbd (from 10.0, Windows), the app
+  also downloads it from GitHub, only at the moment you click the button.
+
+The built-in SABnzbd is the regular SABnzbd from the SABnzbd team. Spotvervanger turns off its check for new
+versions; apart from that it only connects to your Usenet server. If you open SABnzbd yourself, it works like any
+SABnzbd: its status window, for example, looks up your internet address at sabnzbd.org.
 
 By default the app does not load images from other websites, so those websites can't see which spots you look at
 (Settings → *Images in spots*). Your settings, passwords and spots stay on your own PC.

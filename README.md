@@ -33,7 +33,9 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
    - **SABnzbd** (vanaf 9.5 onder *Downloadprogramma*): adres `http://localhost:8080` (of de poort die jij
      gebruikt) en de API-key (SABnzbd → Config → General → API Key). Klik op *Test SABnzbd*; je ziet dan ook je
      SAB-categorieën. Vul bij *Categorie films/series* de namen in zoals ze in SABnzbd heten.
-     Gebruik je NZBGet of een ander programma? Zie [Downloadprogramma kiezen](#downloadprogramma-kiezen).
+     Heb je nog geen downloadprogramma? Vanaf 10.0 kies je onder Windows *Ingebouwde SABnzbd*: Spotvervanger haalt
+     SABnzbd dan zelf voor je op en stelt hem in. Gebruik je NZBGet of een ander programma? Zie
+     [Downloadprogramma kiezen](#downloadprogramma-kiezen).
 5. Klik op **Vernieuwen**. Hij haalt eerst de nieuwste spots op en vult daarna op de achtergrond de hele
    geschiedenis aan (ruim 2 miljoen spots, reken op 5 tot 15 minuten). Je kunt de app intussen gewoon gebruiken;
    bovenin zie je hoe ver hij is. Stopt hij halverwege, dan gaat hij de volgende keer verder waar hij was.
@@ -175,6 +177,11 @@ knoppen en meldingen volgen je keuze: **⬇ SAB**, **⬇ NZBGet** of **⬇ Opsla
 
 - **SABnzbd** (standaard): zoals altijd, met het adres en de API-key van SABnzbd. Wie al SABnzbd gebruikt, hoeft
   niets te veranderen.
+- **Ingebouwde SABnzbd** (vanaf 10.0, alleen onder Windows): voor wie nog geen downloadprogramma heeft. Klik op
+  *SABnzbd ophalen en instellen*: Spotvervanger haalt de officiële SABnzbd voor Windows op (ruim 40 MB, van het
+  SABnzbd-team op GitHub), stelt hem in met je Usenet-gegevens, en start en stopt hem samen met Spotvervanger. Je
+  hoeft zelf niets te installeren en geen adres of API-key in te vullen. Je downloads komen in
+  `Downloads\Spotvervanger\complete`. Zie [Hoe werkt de ingebouwde SABnzbd?](FAQ.md#hoe-werkt-de-ingebouwde-sabnzbd)
 - **NZBGet**: vul het adres in (meestal `http://localhost:6789`) en de gebruikersnaam en het wachtwoord waarmee je
   NZBGet opent (NZBGet → Settings → SECURITY: *ControlUsername* en *ControlPassword*). Klik op *Test NZBGet*; je
   ziet dan ook je categorieën. Vul bij *Categorie films/series* de namen in zoals ze in NZBGet heten. De wachtrij
