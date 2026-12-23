@@ -32,7 +32,9 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
      Klik op *Test verbinding*.
    - **SABnzbd** (vanaf 9.5 onder *Downloadprogramma*): adres `http://localhost:8080` (of de poort die jij
      gebruikt) en de API-key (SABnzbd → Config → General → API Key). Klik op *Test SABnzbd*; je ziet dan ook je
-     SAB-categorieën. Vul bij *Categorie films/series* de namen in zoals ze in SABnzbd heten.
+     SAB-categorieën. Vul bij *Categorie films/series* de namen in zoals ze in SABnzbd heten; vanaf 10.0 kan dat
+     ook voor boeken, muziek, spellen, applicaties en erotiek (zie
+     [Een eigen categorie of submap per soort spot](#een-eigen-categorie-of-submap-per-soort-spot)).
      Heb je nog geen downloadprogramma? Vanaf 10.0 kies je onder Windows *Ingebouwde SABnzbd*: Spotvervanger haalt
      SABnzbd dan zelf voor je op en stelt hem in. Gebruik je NZBGet of een ander programma? Zie
      [Downloadprogramma kiezen](#downloadprogramma-kiezen).
@@ -192,6 +194,25 @@ knoppen en meldingen volgen je keuze: **⬇ SAB**, **⬇ NZBGet** of **⬇ Opsla
   folder*). Spotvervanger zet elke NZB daar neer als `<titel>.nzb`, als je wilt in een aparte submap voor films en
   voor series. Een bestand dat er al staat wordt nooit overschreven. De map moet al bestaan; met *Test map* zie je
   of Spotvervanger erin kan schrijven. Een wachtrij is er bij deze keuze niet: die zie je in je downloadprogramma.
+
+### Een eigen categorie of submap per soort spot
+
+Bij elk downloadprogramma vul je in onder welke categorie films, series en al het overige binnenkomen (bij *NZB
+opslaan in een map*: in welke submap). Vanaf 10.0 kan dat voor elke soort spot: klap *Meer categorieën* (of *Meer
+submappen*) open voor boeken, muziek, spellen, applicaties en erotiek. Wat je leeg laat, doet wat het altijd deed:
+die spots gaan naar *Categorie overig*, en bij de map zonder submap.
+
+- **SABnzbd**: vul de namen in zoals de categorieën in SABnzbd heten (hoofdletters maken niet uit). Een naam die
+  SABnzbd niet kent, slaat SABnzbd over: de download komt dan zonder categorie binnen. *Test SABnzbd* zegt welke van
+  je ingevulde namen SABnzbd niet kent. Een categorie maak je in SABnzbd bij Config → Categories; daar kies je ook
+  de map.
+- **Ingebouwde SABnzbd**: een categorie die hij nog niet kent, maakt Spotvervanger voor je aan, met een eigen map
+  onder `Downloads\Spotvervanger\complete` (vul je *Muziek* in, dan komt muziek in
+  `Downloads\Spotvervanger\complete\Muziek`). Een categorie die er al is, blijft zoals hij is, ook als je de map
+  daarna zelf in SABnzbd verandert.
+- **NZBGet**: neemt elke naam aan. Staat de categorie niet in NZBGet zelf, dan komt de download in een map met die
+  naam onder je downloadmap (zo staat NZBGet standaard ingesteld).
+- **NZB opslaan in een map**: de submap wordt aangemaakt als hij er nog niet is.
 
 Het wachtwoord van NZBGet wordt net zo bewaard als de API-key van SABnzbd: het staat alleen in je eigen database,
 gaat niet mee in een export en staat nooit in een foutmelding. Verander je het adres, dan vul je het opnieuw in.

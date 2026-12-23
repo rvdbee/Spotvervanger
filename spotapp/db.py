@@ -311,6 +311,13 @@ DEFAULT_SETTINGS = {
     "sab_cat_films": "movies",
     "sab_cat_series": "tv",
     "sab_cat_other": "",
+    # Sinds 10.0b3: ook de andere categorieën van Spotvervanger hebben een eigen veld ("" = wat bij overig staat;
+    # zie downloader.category_for). Hetzelfde bij NZBGet en, als submap, bij 'NZB opslaan in een map'.
+    "sab_cat_boeken": "",
+    "sab_cat_muziek": "",
+    "sab_cat_spellen": "",
+    "sab_cat_applicaties": "",
+    "sab_cat_erotiek": "",
     "sab_embedded": False,          # de ingebouwde SABnzbd gebruiken (sinds 10.0, alleen Windows; zie sabembed.py)
     "sab_embedded_keep": False,     # ...en die laten doordraaien als Spotvervanger stopt
     "download_client": "sabnzbd",   # waar spots naartoe gaan: "sabnzbd", "nzbget" of "folder" (downloader.py, sinds 9.5)
@@ -320,9 +327,19 @@ DEFAULT_SETTINGS = {
     "nzbget_cat_films": "Movies",   # de categorieën die NZBGet zelf al heeft
     "nzbget_cat_series": "Series",
     "nzbget_cat_other": "",
+    "nzbget_cat_boeken": "",
+    "nzbget_cat_muziek": "",
+    "nzbget_cat_spellen": "",
+    "nzbget_cat_applicaties": "",
+    "nzbget_cat_erotiek": "",
     "nzb_dir": "",                  # NZB opslaan in een map: de map (volledig pad)
     "nzb_dir_films": "",            # ...met een submap voor films ("" = geen submap)
     "nzb_dir_series": "",           # ...en voor series
+    "nzb_dir_boeken": "",           # ...en sinds 10.0b3 voor elke andere categorie
+    "nzb_dir_muziek": "",
+    "nzb_dir_spellen": "",
+    "nzb_dir_applicaties": "",
+    "nzb_dir_erotiek": "",
     "history_days": 0,          # zoveel dagen geschiedenis ophalen, 0 = alles wat de server heeft
     "sync_interval_min": 30,    # 0 = alleen bij het opstarten en handmatig
     "pref_resolution": 2160,

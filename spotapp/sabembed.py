@@ -33,6 +33,11 @@ Starten: SABnzbd.exe -d -f <sabnzbd.ini> -b 0. Met -d toont SABnzbd geen pictogr
 foutvensters. Draait hij al (hij mocht doordraaien, of de app is opnieuw gestart), dan neemt de app hem over.
 Stoppen gaat via de API van SABnzbd (mode=shutdown), zodat hij zijn wachtrij netjes bewaart.
 
+Categorieën (sinds 10.0b3): bij Instellingen vul je per categorie van Spotvervanger in onder welke categorie van
+SABnzbd een spot binnenkomt. SABnzbd negeert een categorie die hij niet kent (de download komt dan zonder categorie
+binnen). Daarom maakt de app een ingevulde categorie die de ingebouwde SABnzbd nog niet kent zelf aan, met een eigen
+map onder de map voor klare downloads. Een categorie die er al is, blijft zoals hij is.
+
 Overnemen doet de app alleen bij zijn eigen SABnzbd (sinds 10.0b3). Vóór er iets naar de poort gaat, kijkt de app
 welk programma daar luistert: alleen als dat SABnzbd.exe uit de eigen map program is, krijgt het de API-key en je
 Usenet-gegevens. Luistert er iets anders (of is niet vast te stellen wat), dan krijgt het niets, en start de
@@ -89,6 +94,9 @@ STOP_WAIT = 20
 SINCE = "10.0b2"             # de eerste versie van Spotvervanger die de ingebouwde SABnzbd kent
 FOLDERID_DOWNLOADS = "{374DE290-123F-4565-9164-39C4925E467B}"
 _VERSION = re.compile(r"[0-9][0-9A-Za-z.]{0,30}")
+# Een categorie die de app zelf in SABnzbd aanmaakt: een gewone naam, want hij wordt ook de naam van een map
+_CATEGORY = re.compile(r"\w[\w .&+-]{0,39}")
+NO_CATEGORY = ("*", "default", "none")   # wat SABnzbd leest als 'geen categorie'
 
 NOT_INSTALLED = N_("De ingebouwde SABnzbd is nog niet opgehaald. Ga naar Instellingen > Downloadprogramma en klik "
                    "op 'SABnzbd ophalen en instellen'.")
@@ -240,6 +248,14 @@ def same_server(have: dict | None, want: dict) -> bool:
 
 
 # --- ophalen en uitpakken ---
+def creatable(name: str) -> bool:
+    """Mag de app deze categorie in de ingebouwde SABnzbd aanmaken? Alleen een gewone naam, die ook als map kan
+    bestaan: geen pad, geen tekens die in sabnzbd.ini iets betekenen, geen naam die Windows niet toestaat, en niet
+    wat SABnzbd leest als 'geen categorie'."""
+    return (bool(_CATEGORY.fullmatch(name)) and name.lower() not in NO_CATEGORY
+            and dl.safe_name(name) == name)
+
+
 def download(url: str, dest: Path, size: int, sha256: str, progress=lambda done, total: None) -> None:
     """Het zip-pakket van SABnzbd ophalen. Alleen van de releases van het SABnzbd-team op GitHub, en alleen als
     grootte en SHA-256 precies kloppen met wat in deze versie van Spotvervanger vastligt."""
@@ -483,6 +499,7 @@ class SabEmbed:
         self.progress = 0
         self.error = ""                         # Nederlandse melding van de laatste poging
         self._proc_lock = threading.RLock()     # starten en stoppen nooit door elkaar
+        self._config_lock = threading.Lock()    # instellen één tegelijk (Opslaan en de testknop kort na elkaar)
         self._proc = None
         self._ini_seen: tuple | None = None     # (kenmerk van het bestand, inhoud)
         self._client: httpx.Client | None = None
@@ -719,18 +736,41 @@ class SabEmbed:
             pass
 
     def configure(self) -> None:
-        """Je Usenet-gegevens aan SABnzbd geven, alleen als ze er nog niet zo staan. Wat je verder zelf in SABnzbd
-        instelt, blijft zoals het is."""
-        want = server_of(self.db.settings())
-        self._ini_seen = None
-        have = (self._ini().get("servers") or {}).get(SERVER)
-        if want and not same_server(have, want):
-            data = {"mode": "set_config", "section": "servers", "name": SERVER, **want}
-            if not isinstance(have, dict):
-                data.update(connections=CONNECTIONS, displayname="Spotvervanger", enable=1)
-            self._call(data)
-            log.info(tr("De ingebouwde SABnzbd gebruikt nu Usenet-server {host}", host=want["host"]))
-        self._ini_seen = None
+        """Je Usenet-gegevens aan SABnzbd geven, alleen als ze er nog niet zo staan, en de categorieën aanmaken die
+        je bij Instellingen hebt ingevuld en die SABnzbd nog niet kent. Wat je verder zelf in SABnzbd instelt,
+        blijft zoals het is."""
+        with self._config_lock:
+            settings = self.db.settings()
+            want = server_of(settings)
+            self._ini_seen = None
+            ini = self._ini()
+            have = (ini.get("servers") or {}).get(SERVER)
+            if want and not same_server(have, want):
+                data = {"mode": "set_config", "section": "servers", "name": SERVER, **want}
+                if not isinstance(have, dict):
+                    data.update(connections=CONNECTIONS, displayname="Spotvervanger", enable=1)
+                self._call(data)
+                log.info(tr("De ingebouwde SABnzbd gebruikt nu Usenet-server {host}", host=want["host"]))
+            self._categories(settings, ini)
+            self._ini_seen = None
+
+    def _categories(self, settings: dict, ini: dict) -> None:
+        """Een ingevulde categorie die SABnzbd nog niet kent, aanmaken met een eigen map (onder de map voor klare
+        downloads). Staan ze allemaal al in sabnzbd.ini, dan hoort SABnzbd niets. Vóór er iets wordt aangemaakt,
+        zegt SABnzbd zelf welke categorieën hij heeft: een categorie die er al is, verandert de app nooit."""
+        known = {str(name).lower() for name in (ini.get("categories") or {})}
+        missing = [name for name in dl.category_names(settings, dl.SABNZBD)
+                   if name.lower() not in known and creatable(name)]
+        if not missing:
+            return
+        have = [str(c).lower() for c in self._call({"mode": "get_cats"}).get("categories") or []]
+        for name in missing:
+            if name.lower() in have:
+                continue
+            self._call({"mode": "set_config", "section": "categories", "keyword": name.lower(), "dir": name,
+                        "order": len(have)})
+            have.append(name.lower())
+            log.info(tr("De ingebouwde SABnzbd heeft nu de categorie {name}, met een eigen map", name=name))
 
     # --- vanuit de app ---
     def ensure(self) -> None:
@@ -877,8 +917,8 @@ class SabEmbed:
         self._run("remove", work, "sabnzbd-verwijderen")
 
     def settings_changed(self, old: dict, new: dict) -> None:
-        """Na Opslaan bij Instellingen: aangezet (dan starten), uitgezet (dan stoppen) of andere Usenet-gegevens
-        (dan doorgeven). Op de achtergrond: Opslaan wacht er niet op."""
+        """Na Opslaan bij Instellingen: aangezet (dan starten), uitgezet (dan stoppen), of andere Usenet-gegevens
+        of categorieën (dan doorgeven). Op de achtergrond: Opslaan wacht er niet op."""
         was, now = self.enabled(old), self.enabled(new)
         if not self.installed() or (not was and not now):
             return
@@ -886,7 +926,8 @@ class SabEmbed:
             work = self.stop
         elif not was:
             work = self.start
-        elif server_of(old) != server_of(new):
+        elif (server_of(old) != server_of(new)
+              or dl.category_names(old, dl.SABNZBD) != dl.category_names(new, dl.SABNZBD)):
             work = lambda: self.configure() if self.running() else None  # noqa: E731
         else:
             return

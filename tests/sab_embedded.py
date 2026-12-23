@@ -13,15 +13,17 @@ Wat er gebeurt, precies zoals bij een gebruiker:
    de test hier), pakt het uit, start SABnzbd.exe en stelt hem in;
 3. nakijken: de handtekening van SABnzbd.exe (Authenticode), dat hij alleen op 127.0.0.1 luistert, dat de
    Usenet-server en de downloadmappen erin staan, dat hij niet zelf naar updates kijkt;
-4. een NZB in de wachtrij: de app laat die zien; stoppen en starten vanuit de app: de wachtrij is er nog;
-5. een ander programma gaat op de poort van SABnzbd luisteren terwijl die uit staat, en antwoordt zoals SABnzbd:
+4. een categorie die je bij Instellingen invult en die SABnzbd nog niet kent: de app maakt hem aan met een eigen
+   map, een categorie die er al is blijft zoals hij is, en een NZB komt onder de ingevulde categorie binnen;
+5. een NZB in de wachtrij: de app laat die zien; stoppen en starten vanuit de app: de wachtrij is er nog;
+6. een ander programma gaat op de poort van SABnzbd luisteren terwijl die uit staat, en antwoordt zoals SABnzbd:
    het krijgt geen enkel verzoek van de app (de app zoekt bij Windows op welk programma er luistert), en SABnzbd
    start daarna op een andere poort, met dezelfde wachtrij;
-6. de app opnieuw starten zoals na bijwerken (code 75): SABnzbd draait door en wordt overgenomen;
-7. het zwarte venster sluiten: SABnzbd stopt mee. Dat gaat met het gewone zwarte venster van Windows (conhost):
+7. de app opnieuw starten zoals na bijwerken (code 75): SABnzbd draait door en wordt overgenomen;
+8. het zwarte venster sluiten: SABnzbd stopt mee. Dat gaat met het gewone zwarte venster van Windows (conhost):
    start je een programma in een nieuw venster, dan geeft Windows 11 en Server 2025 het door aan Windows Terminal,
    en dat venster is van buitenaf niet te sluiten zoals een gebruiker het kruisje aanklikt;
-8. de app weer starten: SABnzbd start vanzelf mee; daarna verwijderen: alles van SABnzbd weg, downloads blijven.
+9. de app weer starten: SABnzbd start vanzelf mee; daarna verwijderen: alles van SABnzbd weg, downloads blijven.
 """
 import ctypes
 import http.server
@@ -103,6 +105,85 @@ def sab(ini: Path, **params) -> dict:
     data = urllib.parse.urlencode({**params, "apikey": misc["api_key"], "output": "json"}).encode()
     with urllib.request.urlopen(f"http://127.0.0.1:{misc['port']}/api", data=data, timeout=20) as r:
         return json.loads(r.read())
+
+
+def add_nzb(ini: Path, name: str, category: str = "") -> str:
+    """Een NZB rechtstreeks aan SABnzbd geven, gepauzeerd (er wordt niets opgehaald). Geeft het nummer in de
+    wachtrij terug."""
+    misc = read_misc(ini)
+    boundary = "----proef"
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"name\"; filename=\"proef.nzb\"\r\n"
+            f"Content-Type: application/x-nzb\r\n\r\n").encode() + NZB + f"\r\n--{boundary}--\r\n".encode()
+    params = {"mode": "addfile", "apikey": misc["api_key"], "output": "json", "nzbname": name, "priority": "-2"}
+    if category:
+        params["cat"] = category
+    req = urllib.request.Request(f"http://127.0.0.1:{misc['port']}/api?{urllib.parse.urlencode(params)}", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        added = json.loads(r.read())
+    if not added.get("status") or not added.get("nzo_ids"):
+        raise Failed(f"SABnzbd nam de NZB niet aan: {added}")
+    return added["nzo_ids"][0]
+
+
+def categories(ini: Path, said) -> None:
+    """Een categorie die je bij Instellingen invult. said(tekst) = hoe vaak die tekst in het logboek van de app staat.
+    Na afloop is de wachtrij van SABnzbd weer leeg."""
+    def cats() -> dict:
+        return {c["name"]: c for c in sab(ini, mode="get_config", section="categories")["config"]["categories"]}
+
+    first = sab(ini, mode="get_cats")["categories"]
+    print(f"een verse SABnzbd heeft: {first}", flush=True)
+    if "*" not in first or "software" not in first or {"boeken", "muziek & audio"} & set(first):
+        raise Failed(f"Een verse SABnzbd heeft andere categorieën dan verwacht: {first}")
+    test = call("GET", "/test/sab")
+    if test.get("categories") != first or test.get("unknown") != []:
+        raise Failed(f"De testknop van de app noemt andere categorieën: {test}")
+    pushes = said("gebruikt nu Usenet-server")
+
+    # Opslaan bij Instellingen: de categorie die SABnzbd nog niet kent, komt erbij, met een eigen map
+    call("POST", "/settings", {"sab_cat_muziek": "Muziek & Audio"})
+    wait_for(lambda: "muziek & audio" in sab(ini, mode="get_cats")["categories"],
+             "de categorie uit Instellingen staat in SABnzbd", 30)
+    # De testknop maakt wat nog ontbreekt meteen aan, en noemt wat SABnzbd echt niet kent
+    call("POST", "/settings", {"sab_cat_boeken": "Boeken", "sab_cat_spellen": "spel/len",
+                               "sab_cat_applicaties": "SOFTWARE"})
+    test = call("GET", "/test/sab")
+    if not test["ok"] or test.get("unknown") != ["spel/len"] or test["categories"] != [*first, "muziek & audio", "boeken"]:
+        raise Failed(f"De testknop van de app na het invullen van categorieën: {test}")
+    now = cats()
+    if (now["muziek & audio"]["dir"], now["boeken"]["dir"]) != ("Muziek & Audio", "Boeken"):
+        raise Failed(f"De nieuwe categorieën hebben geen eigen map: {now['muziek & audio']}, {now['boeken']}")
+    changed = [name for name in first if now[name]["dir"]]
+    if changed:
+        raise Failed(f"De app heeft een categorie veranderd die er al was: {[now[n] for n in changed]}")
+    text = ini.read_text(encoding="utf-8", errors="replace")
+    if "[[boeken]]" not in text or "[[muziek & audio]]" not in text or "spel/len" in text:
+        raise Failed("De categorieën staan niet (of verkeerd) in sabnzbd.ini")
+
+    # Wat je daarna zelf in SABnzbd verandert, blijft staan
+    sab(ini, mode="set_config", section="categories", keyword="boeken", dir="Lezen")
+    call("POST", "/settings", {"sab_cat_erotiek": "boeken"})
+    test = call("GET", "/test/sab")
+    if cats()["boeken"]["dir"] != "Lezen" or test.get("unknown") != ["spel/len"]:
+        raise Failed(f"De app heeft een bestaande categorie overschreven: {cats()['boeken']}, {test}")
+    made = said("heeft nu de categorie")
+    if made != 2 or said("gebruikt nu Usenet-server") != pushes:
+        raise Failed(f"{made} categorieën aangemaakt (verwacht 2), of de Usenet-gegevens zijn opnieuw doorgegeven")
+
+    # Versturen met de naam zoals je hem invulde: de download komt onder die categorie binnen (hoofdletters maken
+    # niet uit); een naam die SABnzbd niet kent, slaat hij over
+    sent = {"Boeken": "boeken", "Muziek & Audio": "muziek & audio", "SOFTWARE": "software", "spel/len": "*", "": "*"}
+    ids = {add_nzb(ini, f"Proef categorie {n}", category): want for n, (category, want) in enumerate(sent.items())}
+    slots = wait_for(lambda: (lambda q: q if len(q) == len(ids) else None)(sab(ini, mode="queue")["queue"]["slots"]),
+                     "de proef-NZB's staan in de wachtrij van SABnzbd", 30)
+    got = {slot["nzo_id"]: slot["cat"] for slot in slots}
+    if got != ids:
+        raise Failed(f"De downloads kwamen onder een andere categorie binnen: {[(s['filename'], s['cat']) for s in slots]}")
+    print(f"SABnzbd heeft nu: {list(cats())}; de downloads kwamen binnen onder {sorted(set(got.values()))}", flush=True)
+    for nzo_id in ids:
+        sab(ini, mode="queue", name="delete", value=nzo_id, del_files=1)
+    wait_for(lambda: not sab(ini, mode="queue")["queue"]["slots"], "de wachtrij van SABnzbd is weer leeg", 30)
 
 
 def sab_pids() -> list[int]:
@@ -215,9 +296,13 @@ class App:
         wait_for(lambda: call("GET", "/status", timeout=5)["total"] >= 0, "de app start", 90)
         self.pid = wait_for(app_pid, "het proces van de app is te vinden", 20)
 
+    def said(self, text: str) -> int:
+        """Hoe vaak deze tekst in het logboek van de app staat."""
+        return self.log.read_text(encoding="utf-8", errors="replace").count(text)
+
     def pushes(self) -> int:
         """Hoe vaak de app de Usenet-gegevens aan SABnzbd heeft doorgegeven (dat schrijft hij in zijn logboek)."""
-        return self.log.read_text(encoding="utf-8", errors="replace").count("gebruikt nu Usenet-server")
+        return self.said("gebruikt nu Usenet-server")
 
     def window(self) -> tuple[int, str]:
         """Het venster waarin de app draait en de soort (bij het gewone zwarte venster ConsoleWindowClass)."""
@@ -367,18 +452,11 @@ def run(built: Path) -> None:
         if app.pushes() != 2:
             raise Failed(f"De Usenet-gegevens zijn {app.pushes()} keer doorgegeven, verwacht 2 keer")
 
+        step("Een categorie uit Instellingen: de app maakt hem aan in SABnzbd, met een eigen map")
+        categories(ini, app.said)
+
         step("Een NZB in de wachtrij, stoppen en starten vanuit de app")
-        boundary = "----proef"
-        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"name\"; filename=\"proef.nzb\"\r\n"
-                f"Content-Type: application/x-nzb\r\n\r\n").encode() + NZB + f"\r\n--{boundary}--\r\n".encode()
-        q = urllib.parse.urlencode({"mode": "addfile", "apikey": misc["api_key"], "output": "json",
-                                    "nzbname": "Proef van Spotvervanger", "priority": "-2"})
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api?{q}", data=body,
-                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            added = json.loads(r.read())
-        if not added.get("status") or not added.get("nzo_ids"):
-            raise Failed(f"SABnzbd nam de NZB niet aan: {added}")
+        add_nzb(ini, "Proef van Spotvervanger")
         queue = wait_for(lambda: (lambda x: x if x.get("ok") and x.get("slots") else None)(call("GET", "/queue")),
                          "de NZB staat in de wachtrij van de app", 30)
         if [s["name"] for s in queue["slots"]] != ["Proef van Spotvervanger"]:

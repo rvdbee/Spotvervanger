@@ -41,6 +41,7 @@ from .nntp import NNTPError, login_tip
 from .nzbfolder import NzbFolder, clean_subdir
 from .nzbget import clean_url as nzbget_url, split_login
 from .releases import quality_label
+from . import sabembed
 from .sabembed import SabEmbed
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label
 from .service import SpotService, post_host
@@ -220,7 +221,7 @@ def nzb_example() -> str:
 # Tekstvelden waar bij plakken makkelijk een spatie voor of achter komt (uit een wachtwoordmanager of een mail). De
 # server weigert dan de inlog terwijl alles goed lijkt; bij het opslaan gaan die spaties eraf (sinds 9.5).
 TRIMMED = ("nntp_host", "nntp_user", "nntp_pass", "nntp_post_host", "sab_url", "sab_apikey", "nzbget_url",
-           "nzbget_user", "nzbget_pass", "nzbget_cat_films", "nzbget_cat_series", "nzbget_cat_other", "nzb_dir")
+           "nzbget_user", "nzbget_pass", *dl.category_settings(dl.SABNZBD), *dl.category_settings(dl.NZBGET), "nzb_dir")
 FORGOTTEN = (  # (instelling, voor het logboek, melding in de interface)
     ("nntp_pass", "Usenet-wachtwoord",
      N_("Je Usenet-wachtwoord is gewist, omdat de server is gewijzigd. Vul het opnieuw in.")),
@@ -1858,7 +1859,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         clean.pop("newznab_key", None)  # die maakt de app zelf (/api/newznab/key)
         if clean.get("newznab_enabled") is True and not db.settings().get("newznab_key"):
             clean["newznab_key"] = newznab.new_key()
-        for k in ("nzb_dir_films", "nzb_dir_series"):  # een submap is één naam, geen pad
+        for k in dl.category_settings(dl.FOLDER):  # een submap is één naam, geen pad
             if k in clean:
                 clean[k] = clean_subdir(clean[k])
         if "desc_days" in clean:
@@ -1907,8 +1908,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             if emb.enabled() and not emb.running():  # de ingebouwde: zeggen wat er aan de hand is, niet 'adres klopt niet'
                 return {"ok": False, "error": tr_msg(emb.waiting_text())}
+            if emb.enabled():  # een ingevulde categorie die hij nog niet kent, maakt de app nu aan (zie sabembed.py)
+                emb.configure()
             sab = svc.sab()
-            return {"ok": True, "version": sab.version(), "categories": sab.categories()}
+            version, categories = sab.version(), sab.categories()
+            # SABnzbd negeert een categorie die hij niet kent: de download komt dan zonder categorie binnen. De
+            # testknop zegt het erbij (sinds 10.0b3), want anders merk je het pas aan waar je downloads terechtkomen.
+            known = {str(c).lower() for c in categories} | set(sabembed.NO_CATEGORY)
+            unknown = [name for name in dl.category_names(db.settings(), dl.SABNZBD)
+                       if categories and name.lower() not in known]
+            return {"ok": True, "version": version, "categories": categories, "unknown": unknown}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": tr_msg(e)}
 

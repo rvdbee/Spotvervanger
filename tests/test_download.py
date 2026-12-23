@@ -134,6 +134,34 @@ def test_client_choice_and_what_is_needed():
     assert [dl.category_for(s, c) for c in ("films", "series", "muziek")] == ["films", "", ""]
 
 
+def test_every_category_has_its_own_field():
+    """Sinds 10.0b3 heeft elke categorie van Spotvervanger een eigen veld, bij SABnzbd, NZBGet en de map. Leeg laten
+    doet wat het altijd deed: boeken, muziek, spellen, applicaties en erotiek volgen 'overig' (bij een map: geen
+    submap), en bij films en series is leeg gewoon leeg."""
+    from spotapp import spotnet
+    assert dl.SPOT_CATEGORIES == tuple(spotnet.CATEGORIES)
+    for kind, prefix, other in (("sabnzbd", "sab_cat_", True), ("nzbget", "nzbget_cat_", True), ("folder", "nzb_dir_", False)):
+        keys = dl.category_settings(kind)
+        assert keys == tuple(prefix + c for c in spotnet.CATEGORIES) + ((prefix + "other",) if other else ())
+        for key in keys:  # elk veld bestaat als instelling, en de nieuwe zijn leeg: na bijwerken verandert er niets
+            assert key in DEFAULT_SETTINGS and key in transfer.DEVICE_SETTINGS, key
+            if not key.endswith(("_films", "_series")):
+                assert DEFAULT_SETTINGS[key] == "", key
+        base = dict(DEFAULT_SETTINGS, download_client=kind)
+        was = {"sabnzbd": ["movies", "tv", ""], "nzbget": ["Movies", "Series", ""], "folder": ["", "", ""]}[kind]
+        assert [dl.category_for(base, c) for c in ("films", "series", "muziek")] == was
+        s = {**base, prefix + "other": "Rest", prefix + "boeken": " Boeken ", prefix + "erotiek": "18+",
+             prefix + "films": "", prefix + "series": "TV"}
+        rest = "Rest" if other else ""
+        got = {c: dl.category_for(s, c) for c in spotnet.CATEGORIES}
+        assert got == {"films": "", "series": "TV", "boeken": "Boeken", "muziek": rest, "spellen": rest,
+                       "applicaties": rest, "erotiek": "18+"}, (kind, got)
+        assert dl.category_for(s, "iets-nieuws") == rest  # een categorie uit een nieuwere versie: zoals overig
+        # De ingevulde namen, elk één keer, in de volgorde van het scherm
+        twice = {**s, prefix + "muziek": "boeken", prefix + "spellen": "  "}
+        assert dl.category_names(twice, kind) == ["TV", "Boeken", "18+"] + (["Rest"] if other else [])
+
+
 def test_nzbget_password_is_a_secret():
     assert "nzbget_pass" in SECRET_KEYS
     # Alles van het downloadprogramma hoort bij het apparaat: nooit in een export van de database
@@ -435,6 +463,11 @@ def test_send_to_nzbget(env):
     assert [a["category"] for a in fake.added[3:]] == ["Films", "Overig"]
     test = client.get("/api/test/nzbget").json()
     assert test == {"ok": True, "version": "21.0", "categories": ["Movies", "Series"]}
+    # Sinds 10.0b3: een eigen categorie voor muziek (en elke andere categorie); spaties eromheen gaan eraf
+    out = _choose(client, "nzbget", nzbget_cat_muziek="  Muziek ")
+    assert out["nzbget_cat_muziek"] == "Muziek"
+    client.post("/api/send", json={"messageids": ["w1@spot.net", "m1@spot.net"]})
+    assert [a["category"] for a in fake.added[5:]] == ["Films", "Muziek"]
     q = client.get("/api/queue").json()
     assert q["ok"] and q["client"] == "nzbget" and q["status"] == "Idle" and q["count"] == 0
     assert svc.nzbget() is svc.nzbget() and svc.downloader() is svc.nzbget()  # één koppeling, hergebruikt
@@ -482,6 +515,38 @@ def test_send_to_a_folder(env, tmp_path):
     assert client.get("/api/queue").json() == {"ok": True, "client": "folder", "none": True}
     test = client.get("/api/test/folder").json()
     assert test["ok"] is True and str(base) in test["message"]
+    # Sinds 10.0b3: ook een submap voor muziek (en elke andere categorie); het blijft één naam in de map, geen pad
+    out = _choose(client, "folder", nzb_dir_muziek="..\\..\\Muziek/")
+    assert out["nzb_dir_muziek"] == "Muziek"
+    client.post("/api/send", json={"messageids": ["m1@spot.net"]})
+    assert (base / "Muziek" / "Een Album Artiest.nzb").read_bytes() == NZB
+    assert not (tmp_path / "Muziek").exists() and not (tmp_path.parent / "Muziek").exists()
+
+
+def test_sabnzbd_category_per_category_and_unknown_names(env):
+    """Sinds 10.0b3: een eigen categorie van SABnzbd voor elke categorie van Spotvervanger. SABnzbd slaat een
+    categorie die hij niet kent stil over; de testknop noemt daarom de ingevulde namen die SABnzbd niet heeft."""
+    client, svc, fake, sab_calls = env
+    client.post("/api/send", json={"messageids": ["m1@spot.net"]})
+    assert "cat" not in sab_calls[-1].url.params  # zoals altijd: muziek volgt overig, en dat is leeg
+    _choose(client, "sabnzbd", sab_cat_other="rest")
+    client.post("/api/send", json={"messageids": ["m1@spot.net"]})
+    assert sab_calls[-1].url.params["cat"] == "rest"
+    _choose(client, "sabnzbd", sab_cat_muziek="Audio", sab_cat_boeken="Boeken", sab_cat_erotiek="default")
+    client.post("/api/send", json={"messageids": ["m1@spot.net", "w1@spot.net"]})
+    assert [c.url.params["cat"] for c in sab_calls[-2:]] == ["Audio", "movies"]
+    # De SABnzbd van deze test noemt geen categorieën: dan valt er niets te vergelijken en meldt de test niets
+    assert client.get("/api/test/sab").json() == {"ok": True, "version": "4.5.1", "categories": [], "unknown": []}
+
+    def with_categories(req: httpx.Request):
+        if req.url.params.get("mode") == "get_cats":
+            return httpx.Response(200, json={"categories": ["*", "movies", "tv", "audio", "software"]})
+        return httpx.Response(200, json={"version": "4.5.1"})
+    svc._sab_transport = httpx.MockTransport(with_categories)
+    svc._sab = None
+    test = client.get("/api/test/sab").json()
+    # Hoofdletters maken voor SABnzbd niet uit; 'default' leest SABnzbd als geen categorie
+    assert test["ok"] and test["unknown"] == ["Boeken", "rest"], test
 
 
 def test_folder_missing_gives_one_clear_message(env, tmp_path):

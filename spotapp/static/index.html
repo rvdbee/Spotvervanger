@@ -14,7 +14,7 @@
   <button id="btn-menu" class="btn ghost menu-btn" type="button" title="Menu: categorieën en filters" aria-expanded="false" aria-controls="side"><span class="ico-menu" aria-hidden="true"></span><span id="menu-dot" class="menu-dot hidden"></span></button>
   <div class="brand">Spot<span>vervanger</span></div>
   <div class="search">
-    <input id="q" type="search" placeholder="Zoeken op titel, afzender of tag  ( / )   tip: -cam sluit uit" autocomplete="off">
+    <span class="q-wrap"><input id="q" type="search" placeholder="Zoeken op titel, afzender of tag  ( / )   tip: -cam sluit uit" autocomplete="off"><button type="button" id="q-clear" class="q-clear" title="Zoekveld leegmaken"><span aria-hidden="true">×</span></button></span>
     <label id="q-desc-box" class="q-desc hidden" title="Ook in de omschrijvingen uit de zoekdatabase zoeken (Instellingen). Hele woorden; seizoen* vindt ook seizoenen."><input type="checkbox" id="q-desc"> Ook zoeken in omschrijvingen</label>
   </div>
   <div class="top-right">
@@ -158,6 +158,16 @@
           <div class="row2"><label>Categorie films <input name="sab_cat_films"></label>
           <label>Categorie series <input name="sab_cat_series"></label></div>
           <label>Categorie overig <input name="sab_cat_other" placeholder="(leeg = standaard)"></label>
+          <details class="more-cats">
+            <summary>Meer categorieën: boeken, muziek, spellen, applicaties en erotiek</summary>
+            <div class="row2"><label>Categorie boeken <input name="sab_cat_boeken" placeholder="(leeg = zoals overig)"></label>
+            <label>Categorie muziek <input name="sab_cat_muziek" placeholder="(leeg = zoals overig)"></label></div>
+            <div class="row2"><label>Categorie spellen <input name="sab_cat_spellen" placeholder="(leeg = zoals overig)"></label>
+            <label>Categorie applicaties <input name="sab_cat_applicaties" placeholder="(leeg = zoals overig)"></label></div>
+            <label>Categorie erotiek <input name="sab_cat_erotiek" placeholder="(leeg = zoals overig)"></label>
+          </details>
+          <p class="hint" data-dl="sabnzbd">Vul de namen in zoals de categorieën in SABnzbd heten. Een categorie die SABnzbd niet kent, slaat hij over: de download komt dan zonder categorie binnen.</p>
+          <p class="hint hidden" data-dl="embedded">Een categorie die de ingebouwde SABnzbd nog niet kent, maakt Spotvervanger daar voor je aan, met een eigen map bij je downloads.</p>
           <button type="button" class="btn small" id="test-sab">Test SABnzbd</button> <span id="test-sab-res" class="muted"></span>
         </div>
         <div data-dl="nzbget" class="hidden">
@@ -168,6 +178,14 @@
           <div class="row2"><label>Categorie films <input name="nzbget_cat_films"></label>
           <label>Categorie series <input name="nzbget_cat_series"></label></div>
           <label>Categorie overig <input name="nzbget_cat_other" placeholder="(leeg = standaard)"></label>
+          <details class="more-cats">
+            <summary>Meer categorieën: boeken, muziek, spellen, applicaties en erotiek</summary>
+            <div class="row2"><label>Categorie boeken <input name="nzbget_cat_boeken" placeholder="(leeg = zoals overig)"></label>
+            <label>Categorie muziek <input name="nzbget_cat_muziek" placeholder="(leeg = zoals overig)"></label></div>
+            <div class="row2"><label>Categorie spellen <input name="nzbget_cat_spellen" placeholder="(leeg = zoals overig)"></label>
+            <label>Categorie applicaties <input name="nzbget_cat_applicaties" placeholder="(leeg = zoals overig)"></label></div>
+            <label>Categorie erotiek <input name="nzbget_cat_erotiek" placeholder="(leeg = zoals overig)"></label>
+          </details>
           <button type="button" class="btn small" id="test-nzbget">Test NZBGet</button> <span id="test-nzbget-res" class="muted"></span>
         </div>
         <div data-dl="folder" class="hidden">
@@ -176,6 +194,14 @@
           <p class="hint hidden" id="dl-docker">In Docker moet de map als volume aan de container gekoppeld zijn (zie docs/docker.md), bijvoorbeeld op /nzb.</p>
           <div class="row2"><label>Submap voor films <input name="nzb_dir_films" placeholder="(leeg = geen submap)"></label>
           <label>Submap voor series <input name="nzb_dir_series" placeholder="(leeg = geen submap)"></label></div>
+          <details class="more-cats">
+            <summary>Meer submappen: boeken, muziek, spellen, applicaties en erotiek</summary>
+            <div class="row2"><label>Submap voor boeken <input name="nzb_dir_boeken" placeholder="(leeg = geen submap)"></label>
+            <label>Submap voor muziek <input name="nzb_dir_muziek" placeholder="(leeg = geen submap)"></label></div>
+            <div class="row2"><label>Submap voor spellen <input name="nzb_dir_spellen" placeholder="(leeg = geen submap)"></label>
+            <label>Submap voor applicaties <input name="nzb_dir_applicaties" placeholder="(leeg = geen submap)"></label></div>
+            <label>Submap voor erotiek <input name="nzb_dir_erotiek" placeholder="(leeg = geen submap)"></label>
+          </details>
           <button type="button" class="btn small" id="test-folder">Test map</button> <span id="test-folder-res" class="muted"></span>
         </div>
       </fieldset>

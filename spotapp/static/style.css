@@ -56,9 +56,19 @@ a { color: var(--link); }  /* geldt ook voor bezochte links */
 .search { flex: 1; max-width: 720px; }
 .search input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .search input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+/* Kruisje om het zoekveld leeg te maken (sinds 10.0b3). Chrome, Edge en Safari zetten zelf een kruisje in een
+   zoekveld, Firefox niet; dat van de browser gaat weg, zodat er overal één staat dat hetzelfde werkt. Het staat er
+   alleen als er tekst in het veld staat. */
+.q-wrap { position: relative; display: block; }
+.q-wrap input { padding-right: 38px; }
+.q-clear { position: absolute; right: 5px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; }
+.q-clear:hover, .q-clear:focus-visible { background: var(--chip); color: var(--text); }
+#q:placeholder-shown + .q-clear { display: none; }
+#q::-webkit-search-cancel-button { display: none; -webkit-appearance: none; appearance: none; }
 /* Zoeken in omschrijvingen: vinkje naast de zoekbalk (alleen als het in Instellingen aanstaat) */
 .search:has(.q-desc:not(.hidden)) { display: flex; gap: 10px; align-items: center; }
-.search:has(.q-desc:not(.hidden)) input[type=search] { flex: 1; min-width: 0; }
+.search:has(.q-desc:not(.hidden)) .q-wrap { flex: 1; min-width: 0; }
 .q-desc { display: flex; gap: 5px; align-items: center; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer; }
 .badge.desc { background: var(--accent-soft); color: var(--accent); }
 .desc-panel { margin-top: 10px; }
@@ -319,6 +329,9 @@ fieldset label:not(.chk) { display: block; font-size: 13px; color: var(--muted);
 fieldset label input:not([type=checkbox]), fieldset select { display: block; width: 100%; margin-top: 3px; padding: 7px 9px;
   border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+/* Instellingen > Downloadprogramma: de categorie of submap voor boeken, muziek enz. (sinds 10.0b3), ingeklapt */
+.more-cats { margin: 4px 0 8px; }
+.more-cats summary { font-size: 13px; color: var(--link); cursor: pointer; }
 .hint { font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
 /* Afzender blokkeren: 🚫 bij de naam in de lijst, en de lijst in Instellingen */
 .block-btn { border: 0; background: transparent; padding: 0 5px 0 0; font-size: 11px; cursor: pointer; opacity: .45; vertical-align: 1px; }
@@ -411,7 +424,9 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .top { padding: 8px 10px; gap: 8px; }
   .search { order: 5; flex: 1 0 100%; max-width: none; }
   .search:has(.q-desc:not(.hidden)) { flex-wrap: wrap; row-gap: 6px; }
-  .search:has(.q-desc:not(.hidden)) input[type=search] { flex: 1 0 100%; }
+  .search:has(.q-desc:not(.hidden)) .q-wrap { flex: 1 0 100%; }
+  .q-wrap input { padding-right: 44px; }
+  .q-clear { right: 3px; width: 36px; height: 36px; font-size: 24px; }  /* groot genoeg voor een vinger */
   /* Kleiner dan 16 px: dan zoomt iOS in bij het aantikken. Het reactievak en Beschrijving bij Spot plaatsen staan
      er apart bij: hun eigen regel (font: inherit) won het van de algemene, en dan bleven ze 14 en 13 px. */
   input, select, textarea, .cmt-post textarea, fieldset textarea { font-size: 16px; }

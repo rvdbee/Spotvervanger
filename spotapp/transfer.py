@@ -54,6 +54,7 @@ import time
 import zipfile
 from pathlib import Path
 
+from . import downloader as dl
 from . import filters as myfilters
 from . import signing, spotnet
 from .db import CACHE_MB_BULK, DB, DEFAULT_SETTINGS, HIDE_KEY, HIDE_MASK, SCHEMA_VERSION, SECRET_KEYS, parse_settings
@@ -84,12 +85,12 @@ RESULT_KEEP = 3600                     # zo lang meldt de interface na een herst
 
 # Instellingen die bij dit apparaat horen: nooit in een export, en bij importeren blijven die van dit apparaat.
 DEVICE_SETTINGS = {"nntp_host", "nntp_port", "nntp_ssl", "nntp_user", "nntp_pass", "nntp_post_host", "sab_url",
-                   "sab_apikey", "sab_cat_films", "sab_cat_series", "sab_cat_other", "update_check",
+                   "sab_apikey", "update_check",
                    "update_beta", "desc_search", "desc_days", "desc_connections",
                    # Sinds 9.5: het downloadprogramma (SABnzbd, NZBGet of een map) hoort ook bij het apparaat
-                   "download_client", "nzbget_url", "nzbget_user", "nzbget_pass", "nzbget_cat_films",
-                   "nzbget_cat_series", "nzbget_cat_other", "nzb_dir", "nzb_dir_films",
-                   "nzb_dir_series",
+                   "download_client", "nzbget_url", "nzbget_user", "nzbget_pass", "nzb_dir",
+                   # ...met de categorie of submap per categorie van Spotvervanger (sinds 10.0b3 voor elke categorie)
+                   *(key for kind in dl.CLIENTS for key in dl.category_settings(kind)),
                    # Sinds 9.6: de Newznab-API (met zijn eigen API-key) zet je per apparaat aan
                    "newznab_enabled", "newznab_ids",
                    # Sinds 9.6.4: of afbeeldingen ook van andere websites mogen komen, kies je per apparaat zelf

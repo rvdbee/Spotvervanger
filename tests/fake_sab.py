@@ -9,7 +9,10 @@ en met een echte SABnzbd; de echte SABnzbd.exe wordt getest op Windows bij GitHu
   API-key (anders HTTP 403);
 - set_config voor servers (aanmaken of bijwerken; een wachtwoord met bijzondere tekens bewaart hij gecodeerd) en
   voor misc; na elke wijziging schrijft hij sabnzbd.ini opnieuw, met een reservekopie ernaast;
-- get_cats, queue, addfile, fullstatus en shutdown.
+- categorieën: bij de eerste start zijn eigen voorbeelden (*, movies, tv, audio, software, zonder map); set_config
+  voor categories maakt er een aan of werkt hem bij, met de naam in kleine letters; get_cats geeft ze in volgorde;
+  addfile met een categorie die hij niet kent, zet de download zonder categorie (*) in de wachtrij;
+- queue, addfile, fullstatus en shutdown.
 
 Wat hij kreeg, schrijft hij in admin/calls.json naast het ini-bestand, zodat een test dat kan nakijken.
 
@@ -30,6 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from spotapp.sabembed import read_ini  # noqa: E402
 
 VERSION = "5.2.0"
+FIRST_CATEGORIES = ("*", "movies", "tv", "audio", "software")   # sabnzbd/config.py: get_categories
+CATEGORY_KEYS = ("order", "pp", "script", "dir", "newzbin", "priority")
 
 
 def encode_password(pw: str) -> str:
@@ -63,6 +68,10 @@ class Fake:
         self.config = read_ini(ini)
         self.config.setdefault("misc", {})
         self.config.setdefault("servers", {})
+        self.config.setdefault("categories", {})
+        if "*" not in self.config["categories"]:
+            for order, name in enumerate(FIRST_CATEGORIES):
+                self.config["categories"][name] = self.new_category(name, order)
         self.lock = threading.Lock()
         self.calls: list = []
         self.queue: list = []
@@ -70,6 +79,15 @@ class Fake:
         (ini.parent / "admin").mkdir(exist_ok=True)
         (ini.parent / "logs").mkdir(exist_ok=True)
         self.started = time.monotonic()
+
+    @staticmethod
+    def new_category(name: str, order=0) -> dict:
+        return {"name": name, "order": order, "pp": "3" if name == "*" else "", "script": "None" if name == "*" else "Default",
+                "dir": "", "newzbin": "", "priority": 0 if name == "*" else -100}
+
+    def category_names(self) -> list[str]:
+        cats = self.config["categories"]
+        return ["*"] + sorted((n for n in cats if n != "*"), key=lambda n: int(cats[n].get("order") or 0))
 
     def log(self, text: str):
         """Zoals de echte: logs/sabnzbd.log naast het ini-bestand (de app wijst daarnaar als starten mislukt)."""
@@ -83,6 +101,10 @@ class Fake:
         for name, server in self.config["servers"].items():
             lines.append(f"[[{name}]]")
             lines += [f"{k} = {quoted(v)}" for k, v in server.items()]
+        lines.append("[categories]")
+        for name in self.category_names():
+            lines.append(f"[[{name}]]")
+            lines += [f"{k} = {quoted(v)}" for k, v in self.config["categories"][name].items()]
         if self.ini.is_file():
             self.ini.with_name(self.ini.name + ".bak").write_bytes(self.ini.read_bytes())
         self.ini.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -101,14 +123,27 @@ class Fake:
         with self.lock:
             self.note(p)
             if mode == "get_cats":
-                return 200, {"categories": ["*", "movies", "tv", "audio", "software"]}
+                return 200, {"categories": self.category_names()}
             if mode == "queue":
                 return 200, {"queue": {"speed": "0 ", "timeleft": "0:00:00", "paused": False, "status": "Idle",
-                                       "slots": [{"filename": n, "percentage": "0", "timeleft": "0:10:00",
-                                                  "status": "Queued", "size": "1 GB"} for n in self.queue]}}
+                                       "slots": [{"filename": job["name"], "cat": job["cat"], "percentage": "0",
+                                                  "timeleft": "0:10:00", "status": "Queued", "size": "1 GB"}
+                                                 for job in self.queue]}}
             if mode == "addfile":
-                self.queue.append(p.get("nzbname", "?"))
+                cat = p.get("cat", "").lower()
+                if cat in ("", "none", "default") or cat not in self.config["categories"]:
+                    cat = "*"  # sabnzbd/misc.py, cat_to_opts: "Ignore the input category if we don't know it"
+                self.queue.append({"name": p.get("nzbname", "?"), "cat": cat})
                 return 200, {"status": True, "nzo_ids": [f"SABnzbd_nzo_{len(self.queue)}"]}
+            if mode == "set_config" and p.get("section") == "categories":
+                name = (p.get("keyword") or p.get("name") or "").lower().strip("[]")
+                if not name:
+                    return 200, {"config": {"categories": []}}
+                cats = self.config["categories"]
+                cat = cats.setdefault(name, self.new_category(name))
+                cat.update({k: p[k] for k in CATEGORY_KEYS if k in p})
+                self.save()
+                return 200, {"config": {"categories": [dict(cat)]}}
             if mode == "fullstatus":
                 return 200, {"status": {"version": VERSION, "completedir": self.config["misc"].get("complete_dir", ""),
                                         "downloaddir": self.config["misc"].get("download_dir", "")}}

@@ -573,3 +573,164 @@ def test_markup_of_random_texts_is_only_what_the_app_makes(demo_url, tmp_path):
     for tag in ("A", "B", "I", "U", "SPAN", "BLOCKQUOTE"):
         assert loose["tags"].get(tag, 0) > 0, loose["tags"]
     assert links["tags"].get("A", 0) > count // 2, links["tags"]
+
+
+# Sinds 10.0b3, drie wensen van een gebruiker. (1) Een kruisje in het zoekveld: het staat er alleen als er tekst staat,
+# en een klik maakt het veld leeg en toont meteen weer alles. (2) Het vinkje "Varianten samenvoegen" staat na
+# opnieuw laden zoals je het achterliet (het stond altijd weer aan). (3) Bij Instellingen heeft elke categorie een
+# eigen veld; die voor boeken, muziek enz. zitten ingeklapt en klappen open als daar iets is ingevuld.
+WISHES_JS = r"""
+const screens = [
+  { name: "pc", width: 1280, height: 800 },
+  { name: "telefoon", width: 402, height: 874 },
+];
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" });
+    const page = await ctx.newPage();
+    const errors = [], asked = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("request", (r) => { if (r.url().includes("/api/spots?")) asked.push(new URL(r.url()).searchParams); });
+    const rows = () => page.evaluate(() => document.querySelectorAll("#rows tr[data-mid]").length);
+    const settle = async (n) => {
+      await page.waitForFunction((want) => document.querySelectorAll("#rows tr[data-mid]").length === want, n);
+      return rows();
+    };
+    const look = () => page.evaluate(() => {
+      const q = document.querySelector("#q"), x = document.querySelector("#q-clear");
+      const a = q.getBoundingClientRect(), b = x.getBoundingClientRect();
+      return { value: q.value, q: state.q, shown: getComputedStyle(x).display !== "none", size: Math.round(b.width),
+               inside: b.left > a.left + a.width / 2 && b.right <= a.right && b.top >= a.top && b.bottom <= a.bottom,
+               focus: document.activeElement === q };
+    });
+    const menu = async () => {
+      if (await page.isVisible("#btn-menu")) { await page.click("#btn-menu"); await page.waitForTimeout(400); }
+    };
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForTimeout(300);
+    await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));  // de welkomstmelding
+    const all = await rows();
+
+    // (1) Het kruisje
+    const empty = await look();
+    await page.fill("#q", "Diepzee");
+    await page.waitForFunction(() => state.q === "Diepzee" && document.querySelector("#list-title").textContent.includes("Diepzee"));
+    await page.waitForTimeout(300);
+    const typed = { ...(await look()), rows: await rows() };
+    // Chrome en Safari zetten zelf ook een kruisje in een zoekveld; dat mag er niet naast staan. Een foto van het
+    // stukje links van ons kruisje is daarom gelijk aan die met het kruisje van de browser uitdrukkelijk weg, en
+    // anders dan die met het kruisje van de browser uitdrukkelijk aan (zo is te zien dat de proef iets meet).
+    const strip = async (css) => {
+      // (een regel erbij in het eigen stijlblad: een los stukje stijl houdt de app tegen)
+      const at = css ? await page.evaluate((rule) => document.styleSheets[0].insertRule(rule, document.styleSheets[0].cssRules.length),
+                                           `#q::-webkit-search-cancel-button { ${css} }`) : -1;
+      const clip = await page.evaluate(() => {
+        const q = document.querySelector("#q").getBoundingClientRect();
+        const x = document.querySelector("#q-clear").getBoundingClientRect();
+        return { x: Math.round(x.left) - 44, y: Math.round(q.top) + 4, width: 40, height: Math.round(q.height) - 8 };
+      });
+      const shot = (await page.screenshot({ clip })).toString("base64");
+      if (at >= 0) await page.evaluate((n) => document.styleSheets[0].deleteRule(n), at);
+      return shot;
+    };
+    const own = await strip("");
+    const twin = { none: own === await strip("display: none !important;"),
+                   forced: own === await strip("display: block !important; -webkit-appearance: auto !important; appearance: auto !important; opacity: 1 !important;") };
+    await page.click("#q-clear");
+    const cleared = { rows: await settle(all), ...(await look()) };
+    // Typen en meteen op het kruisje, vóór het zoeken na een tel begint: er volgt geen zoekopdracht alsnog
+    await page.type("#q", "Krimp");
+    await page.click("#q-clear");
+    await page.waitForTimeout(600);
+    const quick = { ...(await look()), rows: await rows(), searched: asked.some((p) => p.get("q") === "Krimp") };
+
+    // (2) Varianten samenvoegen
+    await menu();
+    const first = await page.isChecked("#f-group");
+    await page.uncheck("#f-group");
+    await page.waitForFunction((n) => document.querySelectorAll("#rows tr[data-mid]").length > n, all);
+    const loose = await rows();
+    await page.reload();
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForTimeout(400);
+    const kept = { checked: await page.evaluate(() => document.querySelector("#f-group").checked),
+                   group: await page.evaluate(() => state.group), rows: await rows(), asked: asked.at(-1).get("group"),
+                   dot: await page.evaluate(() => !document.querySelector("#menu-dot").classList.contains("hidden")) };
+    await menu();
+    await page.check("#f-group");
+    await settle(all);
+    await page.reload();
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForTimeout(400);
+    const back = { checked: await page.evaluate(() => document.querySelector("#f-group").checked), rows: await rows(),
+                   asked: asked.at(-1).get("group"),
+                   dot: await page.evaluate(() => !document.querySelector("#menu-dot").classList.contains("hidden")) };
+
+    // (3) Instellingen: de velden per categorie
+    const boxes = () => page.evaluate(() => {
+      const seen = (el) => !!el && el.checkVisibility();   // ook niet in een ingeklapt deel
+      const f = document.querySelector("#settings-form");
+      return { open: [...document.querySelectorAll("#dl-box details")].map((d) => d.open),
+               boeken: seen(f.elements.sab_cat_boeken), films: seen(f.elements.sab_cat_films),
+               fields: ["sab_cat_", "nzbget_cat_", "nzb_dir_"].map((p) => ["boeken", "muziek", "spellen", "applicaties", "erotiek"]
+                 .every((c) => f.elements[p + c] instanceof HTMLInputElement)),
+               hints: [...document.querySelectorAll("#dl-box p.hint[data-dl]")].map((p) => [p.dataset.dl, seen(p)]) };
+    });
+    const openSettings = async () => {
+      await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));
+      await page.click("#btn-settings");
+      await page.waitForSelector("#settings:not(.hidden)");
+      await page.waitForTimeout(300);
+    };
+    await openSettings();
+    const closed = await boxes();
+    await page.click('#dl-box [data-dl~="sabnzbd"] summary');
+    await page.fill('#settings-form [name="sab_cat_boeken"]', "boeken");
+    const opened = await boxes();
+    await page.click("#settings-form .modal-actions button");
+    await page.waitForSelector("#settings", { state: "hidden" });
+    await openSettings();
+    const again = { ...(await boxes()), value: await page.inputValue('#settings-form [name="sab_cat_boeken"]') };
+    await page.fill('#settings-form [name="sab_cat_boeken"]', "");   // weer zoals het was
+    await page.click("#settings-form .modal-actions button");
+    await page.waitForSelector("#settings", { state: "hidden" });
+
+    out.push({ screen: s.name, all, empty, typed, twin, cleared, quick, first, loose, kept, back, closed, opened, again, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_search_cross_remembered_variants_and_fields_per_category(demo_url, tmp_path):
+    out = _run_js(tmp_path, "wensen.js", WISHES_JS, demo_url)
+    assert [s["screen"] for s in out] == ["pc", "telefoon"]
+    for s in out:
+        assert not s["errors"], s
+        # (1) Zonder tekst geen kruisje; met tekst staat het rechts in het veld, groot genoeg om te raken
+        assert not s["empty"]["shown"] and s["empty"]["value"] == "", s["empty"]
+        assert s["typed"]["shown"] and s["typed"]["inside"] and s["typed"]["q"] == "Diepzee", s["typed"]
+        assert 0 < s["typed"]["rows"] < s["all"] and s["typed"]["size"] >= (36 if s["screen"] == "telefoon" else 28), s
+        assert s["twin"] == {"none": True, "forced": False}, s["twin"]   # geen tweede kruisje van de browser ernaast
+        # Eén klik: veld leeg, alles staat er weer, het kruisje is weg en de cursor staat in het veld
+        assert s["cleared"] == {"rows": s["all"], "value": "", "q": "", "shown": False, "size": 0, "inside": False,
+                                "focus": True}, s["cleared"]
+        assert s["quick"]["value"] == "" and s["quick"]["q"] == "" and s["quick"]["rows"] == s["all"], s["quick"]
+        assert not s["quick"]["searched"] and not s["quick"]["shown"], s["quick"]
+        # (2) Uitgezet blijft uitgezet na opnieuw laden (meer regels: elke variant apart), en weer aangezet ook
+        assert s["first"] is True and s["loose"] > s["all"], s
+        # (de stip op de menuknop van de telefoon zegt dat er links iets anders staat dan gewoonlijk)
+        assert s["kept"] == {"checked": False, "group": False, "rows": s["loose"], "asked": "false", "dot": True}, s["kept"]
+        assert s["back"] == {"checked": True, "rows": s["all"], "asked": "true", "dot": False}, s["back"]
+        # (3) Elke categorie heeft een veld bij SABnzbd, NZBGet en de map. Ingeklapt zolang er niets is ingevuld;
+        # films en series staan er gewoon. Is er iets ingevuld, dan staat dat deel de volgende keer open.
+        assert s["closed"]["open"] == [False, False, False] and s["closed"]["fields"] == [True, True, True], s["closed"]
+        assert s["closed"]["films"] and not s["closed"]["boeken"], s["closed"]
+        assert s["closed"]["hints"] == [["sabnzbd", True], ["embedded", False]], s["closed"]  # de uitleg bij deze keuze
+        assert s["opened"]["open"] == [True, False, False] and s["opened"]["boeken"], s["opened"]
+        assert s["again"]["open"] == [True, False, False] and s["again"]["boeken"] and s["again"]["value"] == "boeken", s["again"]

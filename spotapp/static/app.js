@@ -55,6 +55,10 @@ const state = {
 };
 const DESC_KEY = "spotapp-q-desc";
 try { state.desc = localStorage.getItem(DESC_KEY) === "1"; } catch { /* leeg */ }
+// Het vinkje "Varianten samenvoegen" blijft ook bewaard in de browser (sinds 10.0b3): het stond na F5 of opnieuw
+// openen altijd weer aan. Alleen als het is uitgezet staat er iets; zonder keuze blijft het aan, zoals altijd.
+const GROUP_KEY = "spotapp-group";
+try { state.group = localStorage.getItem(GROUP_KEY) !== "0"; } catch { /* leeg */ }
 // Alleen als zoeken in omschrijvingen in Instellingen aanstaat
 const descOn = () => !!(state.desc && state.status?.desc_search);
 const isNew = (s) => (s.artnum || 0) > state.newAfter || state.newAlso.has(s.artnum);
@@ -1968,21 +1972,36 @@ $(".side-section").addEventListener("click", () => setTimeout(menuDot));
 
 $("#f-nlsub").onchange = (e) => { state.nlsub = e.target.checked; refreshCurrent(); };
 $("#f-hidedl").onchange = (e) => { state.hideDl = e.target.checked; refreshCurrent(); };
-$("#f-group").onchange = (e) => { state.group = e.target.checked; refreshCurrent(); };
+$("#f-group").checked = state.group;  // zoals het de vorige keer stond (zie GROUP_KEY)
+menuDot();
+$("#f-group").onchange = (e) => {
+  state.group = e.target.checked;
+  try { localStorage.setItem(GROUP_KEY, state.group ? "1" : "0"); } catch { /* dan alleen voor nu */ }
+  refreshCurrent();
+};
 $("#f-new").onchange = (e) => { state.onlyNew = e.target.checked; if (state.view !== "list") setView("list"); refreshCurrent(); };
 
 let qTimer;
-$("#q").addEventListener("input", (e) => {
+function searchNow() {
   clearTimeout(qTimer);
-  qTimer = setTimeout(() => {
-    state.q = e.target.value.trim();
-    if (state.view !== "list") setView("list");
-    loadList().catch(toastError);
-  }, 180);
+  state.q = $("#q").value.trim();
+  if (state.view !== "list") setView("list");
+  loadList().catch(toastError);
+}
+$("#q").addEventListener("input", () => {
+  clearTimeout(qTimer);
+  qTimer = setTimeout(searchNow, 180);
 });
 $("#q").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { clearTimeout(qTimer); state.q = e.target.value.trim(); if (state.view !== "list") setView("list"); loadList().catch(toastError); }
+  if (e.key === "Enter") searchNow();
 });
+// Het kruisje in het zoekveld (sinds 10.0b3): veld leeg, de lijst meteen zonder zoekwoorden, en de cursor terug in
+// het veld. Het staat er alleen als er tekst in het veld staat (style.css).
+$("#q-clear").onclick = () => {
+  $("#q").value = "";
+  searchNow();
+  $("#q").focus();
+};
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q").focus(); }
   if (e.key === "Escape") {
@@ -2193,6 +2212,8 @@ async function openSettings() {
   syncProvider();
   syncEroticBoxes();
   syncDownloadBoxes();
+  // Meer categorieën of submappen (sinds 10.0b3): opengeklapt als daar iets is ingevuld, anders dicht
+  for (const more of $$("#dl-box details")) more.open = $$("input", more).some((el) => el.value.trim());
   f.elements.nzb_dir.placeholder = state.status?.nzb_example || "";
   $("#dl-docker").classList.toggle("hidden", !state.status?.docker);
   for (const which of ["sab", "nzbget", "folder", "nntp"]) $(`#test-${which}-res`).textContent = "";
@@ -2654,7 +2675,9 @@ for (const which of ["sab", "nzbget", "folder", "nntp"]) {
       return;
     }
     const app = which === "nzbget" ? "NZBGet" : "SABnzbd";
-    out.textContent = r.ok ? (r.message || t("OK, {app} {version}", { app, version: r.version }) + (r.categories?.length ? " · " + t("categorieën: {list}", { list: r.categories.join(", ") }) : ""))
+    out.textContent = r.ok ? (r.message || t("OK, {app} {version}", { app, version: r.version }) + (r.categories?.length ? " · " + t("categorieën: {list}", { list: r.categories.join(", ") }) : "")
+      // Een ingevulde categorie die SABnzbd niet kent, slaat hij stil over (sinds 10.0b3 zegt de test het erbij)
+      + (r.unknown?.length ? " · " + t("✗ onbekend in {app}: {list}", { app, list: r.unknown.join(", ") }) : ""))
       : "✗ " + r.error;
   };
 }

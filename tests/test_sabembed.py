@@ -367,6 +367,96 @@ def test_usenet_account_is_only_sent_when_it_changes(emb, db):
     assert sabembed.decode_password(server["password"]) == "nieuw wachtwoord" and server["connections"] == "12"
 
 
+# ---------- categorieën (sinds 10.0b3) ----------
+@pytest.mark.parametrize("name,ok", [
+    ("boeken", True), ("Films 4K", True), ("E-books", True), ("Muziek & Audio", True), ("é-boeken", True),
+    ("", False), ("*", False), ("Default", False), ("none", False), ("..", False), ("a/b", False),
+    ("C:\\Boeken", False), ("con", False), ("boeken.", False), (" boeken", False), ("[boeken]", False),
+    ("a,b", False), ("a=b", False), ("a#b", False), ("jan's", False), ("x" * 41, False),
+])
+def test_only_a_plain_name_becomes_a_category(name, ok):
+    """De app maakt in de ingebouwde SABnzbd alleen een categorie aan met een gewone naam: die wordt ook de naam van
+    de map. Geen pad, niets wat in sabnzbd.ini iets betekent, en niet wat SABnzbd leest als 'geen categorie'."""
+    assert sabembed.creatable(name) is ok
+
+
+def test_filled_in_category_is_created_with_its_own_folder(emb, db, monkeypatch):
+    """Een categorie die je bij Instellingen invult en die de ingebouwde SABnzbd nog niet kent, maakt de app aan, met
+    een eigen map. SABnzbd slaat een categorie die hij niet kent stil over: zonder dit deed het veld niets."""
+    def made():
+        return [c for c in calls(emb) if c.get("section") == "categories"]
+
+    def cats():
+        return sabembed.read_ini(emb.ini)["categories"]
+    assert not made() and list(cats()) == ["*", "movies", "tv", "audio", "software"]  # de voorbeelden van SABnzbd zelf
+    asked = len(calls(emb))
+    emb.configure()
+    assert len(calls(emb)) == asked  # films en series staan er al: SABnzbd hoort niets
+    db.save_settings({"sab_cat_boeken": "Boeken", "sab_cat_muziek": "AUDIO", "sab_cat_spellen": "a/b",
+                      "sab_cat_erotiek": "boeken", "sab_cat_other": "Default"})
+    emb.configure()
+    # Eén nieuwe, ook al staat hij twee keer ingevuld: de naam in kleine letters, de map zoals jij hem schreef
+    assert [(c["keyword"], c["dir"], c["order"]) for c in made()] == [("boeken", "Boeken", "5")]
+    assert cats()["boeken"]["dir"] == "Boeken" and list(cats())[-1] == "boeken"
+    # Wat er al was, blijft zoals het was (hoofdletters maken niet uit): audio heeft nog steeds geen eigen map
+    assert cats()["audio"]["dir"] == "" and cats()["movies"]["dir"] == ""
+    # Geen pad, en niet wat SABnzbd leest als 'geen categorie': dat maakt de app niet aan
+    assert "a/b" not in cats() and "default" not in cats()
+    asked = len(calls(emb))
+    emb.configure()
+    assert len(calls(emb)) == asked  # staat er nu: niets meer te vragen
+    # Wat je daarna zelf in SABnzbd aan de categorie verandert, laat de app met rust
+    emb._call({"mode": "set_config", "section": "categories", "keyword": "boeken", "dir": "D:\\Lezen"})
+    emb.configure()
+    assert cats()["boeken"]["dir"] == "D:\\Lezen" and len(made()) == 2
+    # Staat een categorie niet in sabnzbd.ini, dan zegt SABnzbd zelf of hij er is, vóór de app iets aanmaakt
+    real = sabembed.read_ini
+    monkeypatch.setattr(sabembed, "read_ini", lambda path: {k: v for k, v in real(path).items() if k != "categories"})
+    emb.configure()
+    assert calls(emb)[-1]["mode"] == "get_cats" and len(made()) == 2
+    monkeypatch.setattr(sabembed, "read_ini", real)
+    assert cats()["boeken"]["dir"] == "D:\\Lezen" and cats()["movies"]["dir"] == ""
+
+
+def test_spot_arrives_in_the_category_you_filled_in(emb, db, tmp_path):
+    """Vóór het versturen zorgt de app dat de categorie er is (ook als Opslaan dat op de achtergrond nog niet deed):
+    de download komt dan onder die categorie binnen, en niet zonder categorie."""
+    svc = SpotService(db, tmp_path / "cache")
+    svc.embedded = emb
+    db.save_settings({"sab_cat_boeken": "Boeken"})
+    emb.ensure()
+    category = dl.category_for(db.settings(), "boeken")
+    svc.sab().add_nzb(b"<nzb/>", "Een boek", category)
+    svc.sab().add_nzb(b"<nzb/>", "Een film", dl.category_for(db.settings(), "films"))
+    svc.sab().add_nzb(b"<nzb/>", "Iets anders", "bestaat-niet")
+    slots = emb._call({"mode": "queue"})["queue"]["slots"]
+    assert [(x["filename"], x["cat"]) for x in slots] == [("Een boek", "boeken"), ("Een film", "movies"),
+                                                           ("Iets anders", "*")]
+
+
+def test_changed_categories_follow_after_saving(rig, tmp_path):
+    """Opslaan bij Instellingen geeft een nieuwe categorie door (op de achtergrond), en de testknop maakt wat nog
+    ontbreekt meteen aan en noemt alleen wat de ingebouwde SABnzbd echt niet kent."""
+    app, emb = _app(tmp_path, rig)
+    pc = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))
+    pc.post("/api/settings", json={"nntp_host": "news.example.nl", "nntp_user": "ikke", "nntp_pass": "pw"})
+    assert pc.post("/api/sabnzbd/install").status_code == 200
+    wait(emb)
+    assert pc.get("/api/test/sab").json()["unknown"] == []
+    pc.post("/api/settings", json={"sab_cat_muziek": "Muziek"})
+    wait_for(lambda: "muziek" in sabembed.read_ini(emb.ini)["categories"])
+    pc.post("/api/settings", json={"sab_cat_boeken": "Strips", "sab_cat_spellen": "spel/len"})
+    t = pc.get("/api/test/sab").json()
+    assert t["ok"] and t["categories"][-2:] == ["muziek", "strips"] and t["unknown"] == ["spel/len"], t
+    assert sabembed.read_ini(emb.ini)["categories"]["strips"]["dir"] == "Strips"
+    # Een andere instelling opslaan vraagt SABnzbd niets over categorieën
+    wait_for(lambda: not any(th.name == "sabnzbd-instellingen" for th in threading.enumerate()))
+    asked = len(calls(emb))
+    pc.post("/api/settings", json={"hide_erotiek": False})
+    time.sleep(0.3)
+    assert len(calls(emb)) == asked
+
+
 def test_no_account_yet_installs_and_follows_later(rig, tmp_path):
     db = DB(tmp_path / "leeg.db")
     emb = rig.make(db)
