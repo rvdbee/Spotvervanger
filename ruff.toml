@@ -1,0 +1,22 @@
+# De stijlcontrole van de bouwstraat (stap 'Stijlcontrole' in .github/workflows/release.yml, sinds 10.0b3). Welke
+# versie van ruff er draait ligt vast in tools/ci/lint.lock. Zelf draaien: ruff check .
+# Bewust een korte lijst: alleen regels die echte vergissingen vinden, geen smaak.
+target-version = "py313"
+line-length = 120
+extend-exclude = ["tests/fixtures"]  # daar staat oude code, bewaard zoals hij was
+
+[lint]
+select = [
+    "E9",      # code die niet te ontleden is
+    "F",       # ongebruikte imports en variabelen, onbekende namen, een functie die twee keer bestaat
+    "PLE",     # wat pylint een fout noemt
+    "B",       # veelgemaakte vergissingen (bugbear)
+    "BLE001",  # een kale 'except Exception' is een bewuste keuze: met  # noqa: BLE001 en de reden erbij
+]
+ignore = [
+    "B904",  # 'raise ... from' is hier een keuze per geval
+    "B905",  # zip() zonder strict=
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["B007", "B028", "BLE001"]

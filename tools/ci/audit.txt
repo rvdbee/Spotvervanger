@@ -1,0 +1,3 @@
+# Waarmee de bouwstraat (.github/workflows/release.yml) de meegeleverde pakketten naloopt op bekende kwetsbaarheden.
+# Niet voor de app zelf. De lijst met kwetsbaarheden haalt pip-audit elke keer vers op; alleen het programma ligt vast.
+pip-audit>=2.10
