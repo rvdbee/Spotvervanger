@@ -1,0 +1,373 @@
+"""De ingebouwde SABnzbd testen met de echte SABnzbd.exe, op Windows.
+
+    python tests/sab_embedded.py dist/Spotvervanger-<versie>
+
+Draait in GitHub Actions na het maken van de Windows-zip, met de app uit die zip en de Python die erin zit. Geen
+pytest-bestand: het heeft Windows, het gebouwde pakket en internet nodig (de tests met een nagemaakte SABnzbd
+staan in tests/test_sabembed.py en draaien overal).
+
+Wat er gebeurt, precies zoals bij een gebruiker:
+1. de app starten in een eigen zwart venster en Usenet-gegevens invullen;
+2. 'SABnzbd ophalen en instellen': de app haalt het vastgelegde zip-pakket van het SABnzbd-team van GitHub en
+   controleert grootte en SHA-256 (klopt wat in spotapp/sabembed.py staat niet met het echte bestand, dan faalt
+   de test hier), pakt het uit, start SABnzbd.exe en stelt hem in;
+3. nakijken: de handtekening van SABnzbd.exe (Authenticode), dat hij alleen op 127.0.0.1 luistert, dat de
+   Usenet-server en de downloadmappen erin staan, dat hij niet zelf naar updates kijkt;
+4. een NZB in de wachtrij: de app laat die zien; stoppen en starten vanuit de app: de wachtrij is er nog;
+5. de app opnieuw starten zoals na bijwerken (code 75): SABnzbd draait door en wordt overgenomen;
+6. het zwarte venster sluiten: SABnzbd stopt mee;
+7. de app weer starten: SABnzbd start vanzelf mee; daarna verwijderen: alles van SABnzbd weg, downloads blijven.
+"""
+import ctypes
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+APP_PORT = 8772
+API = f"http://127.0.0.1:{APP_PORT}/api"
+NZB = b"""<?xml version="1.0" encoding="UTF-8"?>
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <file poster="test@example.invalid" date="1700000000" subject="&quot;proef.bin&quot; yEnc (1/1)">
+  <groups><group>alt.binaries.test</group></groups>
+  <segments><segment bytes="1000" number="1">proef-sab-embedded@example.invalid</segment></segments>
+ </file>
+</nzb>
+"""
+
+
+class Failed(Exception):
+    pass
+
+
+def step(text: str):
+    print(f"--- {text}", flush=True)
+
+
+def call(method: str, path: str, body: dict | None = None, timeout: float = 60):
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json"} if data else {}
+    if method != "GET":  # elke wijziging met het CSRF-token, zoals de browser
+        headers["X-CSRF-Token"] = call("GET", "/auth")["csrf"]
+    req = urllib.request.Request(API + path, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"null")
+
+
+def wait_for(check, what: str, timeout: float = 120, every: float = 0.5):
+    end = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < end:
+        try:
+            last = check()
+            if last:
+                return last
+        except (OSError, ValueError, urllib.error.URLError) as e:
+            last = e
+        time.sleep(every)
+    raise Failed(f"Na {timeout:.0f} seconden nog niet: {what} (laatste: {last!r})")
+
+
+def read_misc(ini: Path) -> dict:
+    """[misc] uit sabnzbd.ini (bewust los van de code van de app)."""
+    out, inside = {}, False
+    for raw in ini.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            inside = line == "[misc]"
+        elif inside and "=" in line:
+            k, _, v = line.partition("=")
+            out[k.strip()] = v.strip().strip('"')
+    return out
+
+
+def sab(ini: Path, **params) -> dict:
+    """Rechtstreeks de API van de echte SABnzbd, zoals hij in sabnzbd.ini staat."""
+    misc = read_misc(ini)
+    data = urllib.parse.urlencode({**params, "apikey": misc["api_key"], "output": "json"}).encode()
+    with urllib.request.urlopen(f"http://127.0.0.1:{misc['port']}/api", data=data, timeout=20) as r:
+        return json.loads(r.read())
+
+
+def sab_pids() -> list[int]:
+    out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq SABnzbd.exe", "/FO", "CSV", "/NH"],
+                         capture_output=True, text=True).stdout
+    return [int(m.group(1)) for m in re.finditer(r'"SABnzbd\.exe","(\d+)"', out)]
+
+
+def listening(port: int, host: str = "127.0.0.1") -> bool:
+    with socket.socket() as s:
+        s.settimeout(3)
+        return s.connect_ex((host, port)) == 0
+
+
+def lan_address() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # er wordt niets verstuurd; zo weet je het eigen adres
+            return s.getsockname()[0]
+    except OSError:
+        return ""
+
+
+class App:
+    """De app uit het pakket, in een eigen zwart venster (zoals start.bat hem start)."""
+
+    def __init__(self, root: Path, data: Path):
+        version = (root / "app" / "current.txt").read_text(encoding="utf-8").strip()
+        self.python = root / "app" / version / "python" / "python.exe"
+        self.root, self.data, self.proc = root, data, None
+        self.log = data.parent / "app.log"
+
+    def start(self):
+        """Een eigen venster (zoals bij start.bat); wat de app daarin zou schrijven, komt in app.log."""
+        env = dict(os.environ, SPOTAPP_DATA=str(self.data), SPOTAPP_RESTART="1", PYTHONIOENCODING="utf-8")
+        with open(self.log, "ab") as out:
+            self.proc = subprocess.Popen(
+                [str(self.python), "-m", "spotapp", "--no-browser", "--port", str(APP_PORT), "--data", str(self.data)],
+                cwd=str(self.root), env=env, stdout=out, stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NEW_CONSOLE)
+        wait_for(lambda: call("GET", "/status", timeout=5)["total"] >= 0, "de app start", 90)
+
+    def pushes(self) -> int:
+        """Hoe vaak de app de Usenet-gegevens aan SABnzbd heeft doorgegeven (dat schrijft hij in zijn logboek)."""
+        return self.log.read_text(encoding="utf-8", errors="replace").count("gebruikt nu Usenet-server")
+
+    def close_window(self) -> bool:
+        """Het zwarte venster sluiten zoals met het kruisje: Windows stuurt de app dan CTRL_CLOSE_EVENT."""
+        k32, u32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32", use_last_error=True)
+        k32.GetConsoleWindow.restype = ctypes.c_void_p
+        u32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        k32.FreeConsole()
+        if not k32.AttachConsole(self.proc.pid):
+            print(f"AttachConsole mislukt (fout {ctypes.get_last_error()})", flush=True)
+            return False
+        hwnd = k32.GetConsoleWindow()
+        k32.FreeConsole()  # anders krijgt deze test het sluiten zelf ook
+        if not hwnd:
+            print("Het venster van de app is niet gevonden", flush=True)
+            return False
+        return bool(u32.PostMessageW(hwnd, 0x0010, None, None))  # WM_CLOSE
+
+    def kill(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait(20)
+
+
+def run(built: Path) -> None:
+    work = Path(tempfile.mkdtemp(prefix="sab-embedded-"))
+    root = work / "Spotvervanger"
+    shutil.copytree(built, root)  # een eigen kopie: de gebouwde map blijft zoals hij is
+    data = work / "data"
+    emb_dir = data / "sabnzbd"
+    ini = emb_dir / "sabnzbd.ini"
+    app = App(root, data)
+    before = sab_pids()
+    if before:
+        raise Failed(f"Er draait al een SABnzbd.exe op deze computer: {before}")
+    try:
+        step("De app starten en Usenet-gegevens invullen")
+        app.start()
+        status = call("GET", "/status")
+        if status.get("sab_embed") is not True:
+            raise Failed("De app biedt de ingebouwde SABnzbd niet aan")
+        info = call("GET", "/sabnzbd")
+        if not info["available"] or info["installed"] or info["running"] or not info["can_manage"]:
+            raise Failed(f"Onverwachte beginstand: {info}")
+        pinned = info["pinned"]
+        call("POST", "/settings", {"nntp_host": "news.example.invalid", "nntp_port": 563, "nntp_ssl": True,
+                                   "nntp_user": "proef gebruiker", "nntp_pass": "Geheim #1, met 'tekens' é",
+                                   "download_client": "sabnzbd", "sab_embedded": True})
+
+        step(f"SABnzbd {pinned} ophalen, controleren, uitpakken, starten en instellen")
+        started = time.monotonic()
+        for attempt in range(3):  # een hapering bij GitHub: nog eens (een verkeerde download is geen hapering)
+            call("POST", "/sabnzbd/install")
+            info = wait_for(lambda: (lambda i: i if not i["phase"] else None)(call("GET", "/sabnzbd")),
+                            "SABnzbd ophalen en starten", 600, 1)
+            if "ophalen mislukt" not in info["error"] and "onvolledig" not in info["error"]:
+                break
+            print(f"poging {attempt + 1}: {info['error']}", flush=True)
+            time.sleep(20)
+        print(f"klaar na {time.monotonic() - started:.0f} s: {info}", flush=True)
+        if info["error"] or info["installed"] != pinned or not info["running"] or not info["enabled"]:
+            raise Failed(f"Ophalen of starten is mislukt: {info}")
+        exe = emb_dir / "program" / pinned / "SABnzbd.exe"
+        if not exe.is_file() or (emb_dir / ".download").exists():
+            raise Failed("SABnzbd.exe staat niet waar hij hoort, of de download is niet opgeruimd")
+
+        step("De handtekening van SABnzbd.exe (Authenticode)")
+        ps = ("$s = Get-AuthenticodeSignature -LiteralPath $env:SAB_EXE; "
+              "Write-Output ($s.Status.ToString() + '|' + $s.SignerCertificate.Subject)")
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                             capture_output=True, text=True, env=dict(os.environ, SAB_EXE=str(exe))).stdout.strip()
+        print(out, flush=True)
+        if not out.startswith("Valid|"):
+            raise Failed(f"SABnzbd.exe heeft geen geldige handtekening: {out}")
+
+        step("Nakijken hoe SABnzbd is ingesteld")
+        misc = read_misc(ini)
+        port = int(misc["port"])
+        for key, want in (("host", "127.0.0.1"), ("auto_browser", "0"), ("check_new_rel", "0"), ("tray_icon", "0")):
+            if misc.get(key) != want:
+                raise Failed(f"sabnzbd.ini: {key} = {misc.get(key)!r}, verwacht {want!r}")
+        if info["url"] != f"http://127.0.0.1:{port}":
+            raise Failed(f"De app noemt een ander adres dan sabnzbd.ini: {info['url']} en poort {port}")
+        version = sab(ini, mode="version")["version"]
+        if version != pinned:
+            raise Failed(f"Er draait SABnzbd {version}, niet {pinned}")
+        lan = lan_address()
+        if lan and not lan.startswith("127.") and listening(port, lan):
+            raise Failed(f"SABnzbd luistert ook op {lan}; dat hoort alleen 127.0.0.1 te zijn")
+        print(f"SABnzbd {version} luistert op 127.0.0.1:{port}" + (f", niet op {lan}" if lan else ""), flush=True)
+        servers = sab(ini, mode="get_config", section="servers")["config"]["servers"]
+        mine = [s for s in servers if s.get("name") == "spotvervanger"]
+        if len(servers) != 1 or not mine:
+            raise Failed(f"Onverwachte servers in SABnzbd: {[s.get('name') for s in servers]}")
+        srv = mine[0]
+        got = (srv["host"], int(srv["port"]), bool(int(srv["ssl"])), srv["username"], int(srv["connections"]), bool(int(srv["enable"])))
+        if got != ("news.example.invalid", 563, True, "proef gebruiker", 12, True):
+            raise Failed(f"De Usenet-server staat anders in SABnzbd: {got}")
+        if "Geheim" in json.dumps(srv):
+            raise Failed("SABnzbd geeft het wachtwoord terug via de API")
+        text = ini.read_text(encoding="utf-8", errors="replace")
+        if "[[spotvervanger]]" not in text:
+            raise Failed("De server staat niet in sabnzbd.ini")
+        folders = sab(ini, mode="fullstatus", skip_dashboard=1)["status"]
+        done, busy = Path(folders["completedir"]), Path(folders["downloaddir"])
+        if (done.name, done.parent.name, busy.name) != ("complete", "Spotvervanger", "incomplete") or not done.is_dir():
+            raise Failed(f"De downloadmappen staan anders: {done} en {busy}")
+        if os.path.normcase(info["folder"]) != os.path.normcase(str(done)):
+            raise Failed(f"De app noemt een andere map dan SABnzbd: {info['folder']} en {done}")
+        if (emb_dir / "Downloads").exists():
+            raise Failed("SABnzbd heeft toch een map Downloads in de map data van de app gemaakt")
+        print(f"downloads in {done}", flush=True)
+        test = call("GET", "/test/sab")
+        if not test["ok"] or test["version"] != pinned:
+            raise Failed(f"De testknop van de app: {test}")
+
+        step("Andere Usenet-gegevens komen aan; gelijke gegevens worden niet opnieuw gestuurd")
+        if app.pushes() != 1:
+            raise Failed(f"De Usenet-gegevens zijn {app.pushes()} keer doorgegeven, verwacht 1 keer")
+        call("POST", "/settings", {"hide_erotiek": True})
+        call("POST", "/settings", {"nntp_user": "andere gebruiker"})
+        wait_for(lambda: sab(ini, mode="get_config", section="servers")["config"]["servers"][0]["username"]
+                 == "andere gebruiker", "de nieuwe gebruikersnaam staat in SABnzbd", 30)
+        if app.pushes() != 2:
+            raise Failed(f"De Usenet-gegevens zijn {app.pushes()} keer doorgegeven, verwacht 2 keer")
+
+        step("Een NZB in de wachtrij, stoppen en starten vanuit de app")
+        boundary = "----proef"
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"name\"; filename=\"proef.nzb\"\r\n"
+                f"Content-Type: application/x-nzb\r\n\r\n").encode() + NZB + f"\r\n--{boundary}--\r\n".encode()
+        q = urllib.parse.urlencode({"mode": "addfile", "apikey": misc["api_key"], "output": "json",
+                                    "nzbname": "Proef van Spotvervanger", "priority": "-2"})
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api?{q}", data=body,
+                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            added = json.loads(r.read())
+        if not added.get("status") or not added.get("nzo_ids"):
+            raise Failed(f"SABnzbd nam de NZB niet aan: {added}")
+        queue = wait_for(lambda: (lambda x: x if x.get("ok") and x.get("slots") else None)(call("GET", "/queue")),
+                         "de NZB staat in de wachtrij van de app", 30)
+        if [s["name"] for s in queue["slots"]] != ["Proef van Spotvervanger"]:
+            raise Failed(f"Onverwachte wachtrij: {queue}")
+        pid = sab_pids()
+        if len(pid) != 1:
+            raise Failed(f"Verwacht één SABnzbd.exe, gevonden: {pid}")
+        call("POST", "/sabnzbd/stop")
+        wait_for(lambda: not call("GET", "/sabnzbd")["phase"], "stoppen is klaar", 60)
+        wait_for(lambda: not sab_pids(), "SABnzbd.exe is gestopt", 30)
+        if listening(port):
+            raise Failed("Na stoppen luistert er nog iets op de poort van SABnzbd")
+        queue = call("GET", "/queue")
+        if queue.get("ok") or not queue.get("down") or "start vanzelf" not in queue.get("error", ""):
+            raise Failed(f"De wachtrij zegt niet dat SABnzbd gestopt is: {queue}")
+        call("POST", "/sabnzbd/start")
+        info = wait_for(lambda: (lambda i: i if not i["phase"] else None)(call("GET", "/sabnzbd")), "starten is klaar", 180)
+        if not info["running"] or info["error"] or int(read_misc(ini)["port"]) != port:
+            raise Failed(f"Opnieuw starten is mislukt: {info}, poort {read_misc(ini)['port']}")
+        queue = wait_for(lambda: (lambda x: x if x.get("ok") else None)(call("GET", "/queue")), "de wachtrij is terug", 30)
+        if [s["name"] for s in queue["slots"]] != ["Proef van Spotvervanger"]:
+            raise Failed(f"De wachtrij is niet bewaard: {queue}")
+
+        step("De app opnieuw starten zoals na bijwerken: SABnzbd draait door en wordt overgenomen")
+        pid = sab_pids()
+        call("POST", "/restart")
+        code = app.proc.wait(60)
+        if code != 75:
+            raise Failed(f"De app stopte met code {code}, verwacht 75")
+        time.sleep(2)
+        if sab_pids() != pid or sab(ini, mode="version")["version"] != pinned:
+            raise Failed(f"SABnzbd is gestopt bij het opnieuw starten van de app: {sab_pids()} (was {pid})")
+        app.start()
+        info = wait_for(lambda: (lambda i: i if i["running"] and not i["phase"] else None)(call("GET", "/sabnzbd")),
+                        "de app neemt de draaiende SABnzbd over", 60)
+        if sab_pids() != pid:
+            raise Failed(f"Er is een tweede SABnzbd gestart: {sab_pids()} (was {pid})")
+
+        step("Het zwarte venster sluiten: SABnzbd stopt mee")
+        if not app.close_window():
+            raise Failed("Het venster van de app kon niet worden gesloten")
+        try:
+            app.proc.wait(30)
+        except subprocess.TimeoutExpired:
+            raise Failed("De app draait nog 30 seconden na het sluiten van het venster") from None
+        wait_for(lambda: not sab_pids(), "SABnzbd.exe stopt na het sluiten van het venster", 40)
+        print("SABnzbd is gestopt", flush=True)
+
+        step("De app weer starten: SABnzbd start vanzelf mee, met dezelfde wachtrij")
+        app.start()
+        info = wait_for(lambda: (lambda i: i if i["running"] and not i["phase"] else None)(call("GET", "/sabnzbd")),
+                        "SABnzbd start mee met de app", 180)
+        if info["error"] or len(sab_pids()) != 1:
+            raise Failed(f"Meestarten is mislukt: {info}, {sab_pids()}")
+        queue = wait_for(lambda: (lambda x: x if x.get("ok") else None)(call("GET", "/queue")), "de wachtrij is terug", 30)
+        if [s["name"] for s in queue["slots"]] != ["Proef van Spotvervanger"]:
+            raise Failed(f"De wachtrij is niet bewaard: {queue}")
+        # Stoppen, starten, overnemen en meestarten: de gegevens stonden er al, dus niets opnieuw gestuurd (bij elke
+        # keer doorgeven verbindt SABnzbd opnieuw met de server)
+        if app.pushes() != 2:
+            raise Failed(f"De Usenet-gegevens zijn {app.pushes()} keer doorgegeven, verwacht 2 keer")
+
+        step("Verwijderen: alles van SABnzbd weg, de downloadmap blijft")
+        call("DELETE", "/sabnzbd")
+        info = wait_for(lambda: (lambda i: i if not i["phase"] else None)(call("GET", "/sabnzbd")), "verwijderen is klaar", 120)
+        if info["error"] or info["installed"] or info["running"] or info["enabled"]:
+            raise Failed(f"Verwijderen is mislukt: {info}")
+        if emb_dir.exists() and any(emb_dir.iterdir()):
+            raise Failed(f"Er staat nog iets in {emb_dir}: {[p.name for p in emb_dir.iterdir()]}")
+        if sab_pids() or not done.is_dir():
+            raise Failed(f"Na verwijderen: SABnzbd.exe {sab_pids()}, downloadmap bestaat: {done.is_dir()}")
+        if call("GET", "/settings")["sab_embedded"] is not False:
+            raise Failed("De keuze voor de ingebouwde SABnzbd staat nog aan")
+        print("OK: de ingebouwde SABnzbd werkt met de echte SABnzbd.exe", flush=True)
+    except BaseException:
+        for path in (app.log, emb_dir / "logs" / "sabnzbd.log", emb_dir / "logs" / "sabnzbd.error.log"):
+            if path.is_file():
+                print(f"----- {path.name} (laatste regels) -----")
+                print("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]), flush=True)
+        raise
+    finally:
+        app.kill()
+        for pid in sab_pids():  # alleen wat deze test zelf heeft gestart (vooraf draaide er geen)
+            subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+
+
+if __name__ == "__main__":
+    if sys.platform != "win32":
+        sys.exit("Deze test draait alleen onder Windows")
+    try:
+        run(Path(sys.argv[1]).resolve())
+    except Failed as e:
+        sys.exit(f"MISLUKT: {e}")

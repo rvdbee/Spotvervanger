@@ -73,7 +73,7 @@ env:
   # 9.6.4b1 is eerst een concept om op de iPhone te testen: weer "true". De stabiele 9.6.4 (zelfde code als
   # 9.6.4b1) weer "false": samenvoegen is publiceren.
   # 10.0b1 (de eerste met pakketten voor Linux en macOS) is eerst een concept, om op een echte Mac en Linux-pc te
-  # testen: weer "true".
+  # testen: weer "true". 10.0b2 (de ingebouwde SABnzbd onder Windows) ook: een interne testversie.
   RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -303,6 +303,11 @@ jobs:
           ls -la "../$OUT-windows.zip"
       - name: Bijwerken en terugvallen testen (start.bat, meegeleverde Python)
         run: python "$SRC/tests/package_update.py" "dist/$OUT" "$OUT-windows.zip"
+      - name: Ingebouwde SABnzbd testen met de echte SABnzbd.exe (sinds 10.0)
+        # De app uit de zip haalt het zip-pakket van het SABnzbd-team op dat in spotapp/sabembed.py vastligt
+        # (versie, grootte en SHA-256), start SABnzbd.exe en stelt hem in. Klopt wat daar vastligt niet met het
+        # echte bestand, of gedraagt SABnzbd zich anders dan de app verwacht, dan faalt de bouw hier.
+        run: python "$SRC/tests/sab_embedded.py" "dist/$OUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: ${{ env.OUT }}-windows
