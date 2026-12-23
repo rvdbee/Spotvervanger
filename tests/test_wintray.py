@@ -21,6 +21,13 @@ ROOT = Path(__file__).resolve().parent.parent
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="alleen onder Windows")
 
 
+@pytest.fixture(autouse=True)
+def as_windows(monkeypatch):
+    """De nagebouwde installaties hieronder zijn die van de Windows-zip (python.exe), op welke computer de tests
+    ook draaien."""
+    monkeypatch.setattr(update, "PLATFORM", "windows-x64")
+
+
 # ---------- instelling en versies ----------
 def test_tray_setting(tmp_path):
     assert wintray.load(tmp_path) == {"tray": False}  # standaard uit
@@ -378,9 +385,12 @@ def test_start_bat_pause_on_windows(tmp_path, code, pause):
     (root / "app" / "9.9").mkdir()
     link = root / "app" / "9.9" / "python"  # de echte Python, via een koppeling (junction) op de plek uit de zip
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), sys.base_prefix], check=True, capture_output=True)
-    (root / "spotapp").mkdir()
-    (root / "spotapp" / "__init__.py").write_text("", encoding="utf-8")
-    (root / "spotapp" / "__main__.py").write_text(FAKE_APP, encoding="utf-8")
+    # Het programma: start.bat kijkt (sinds 10.0) of het op de plek uit de zip staat; deze gewone Python (zonder
+    # python3xx._pth) laadt het uit de map waar start.bat staat.
+    for folder in (root / "app" / "9.9" / "spotapp", root / "spotapp"):
+        folder.mkdir()
+        (folder / "__init__.py").write_text("", encoding="utf-8")
+        (folder / "__main__.py").write_text(FAKE_APP, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "SPOTAPP_"))}
     env["FAKE_EXIT"] = str(code)
     p = subprocess.Popen(wintray.console_command(root / "start.bat", ["--no-browser"]), env=env,

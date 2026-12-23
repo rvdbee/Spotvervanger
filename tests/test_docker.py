@@ -559,7 +559,7 @@ def test_signing_key_never_reaches_a_pull_request():
     assert "signing.generate_key(" in test and "UPDATE_SIGNING_KEY" not in test and "environment:" not in test
     real = release[release.index("\n  sign:\n"):release.index("\n  release:\n")]
     assert "signing.generate_key(" not in real  # op main nooit een wegwerpsleutel
-    assert "needs: [zip, sign, docker]" in release  # zonder echte handtekening geen release
+    assert "needs: [zip, package, sign, docker]" in release  # zonder echte handtekening geen release
 
 
 def test_release_workflow_publishes_an_existing_draft_only_when_told():

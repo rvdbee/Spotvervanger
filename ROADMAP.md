@@ -211,17 +211,17 @@ Uit een doorlichting van de code op snelheid. De app was niet traag, maar bij la
 - [x] Tikken reageert directer op de iPhone (sinds bèta 9.6b4): Safari wacht na een tik niet meer of er een tweede tik volgt. Dubbeltikken om in te zoomen vervalt; knijpen om in te zoomen blijft werken.
 
 ## Versie 9.7 – Kleine verbeteringen
-Gepland, na 9.6 en vóór 10.0. Kleine wensen van gebruikers.
+Geen eigen versie meer. Het logo zit al in 9.6.4; de andere kleine wensen van gebruikers gaan mee in 10.0 (zie daar *Kleine verbeteringen*).
 
 **Docker**
 - [x] Een logo voor de container op je NAS-dashboard (al uitgebracht in 9.6.4). CasaOS haalt het uit het compose-bestand (`x-casaos`), Unraid uit een label in het image. Gewone Docker slaat die regels over. Het pictogram staat ook als groter plaatje (256 pixels) in de repository, en de Docker-uitleg zegt hoe je het bij CasaOS en Unraid instelt.
 
 ## Versie 10.0 – Native Linux-ondersteuning en een Mac-pakket
-Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS komt er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs.
+In ontwikkeling. De eerste testversie (10.0b1) is gebouwd en wordt intern getest; hij is nog niet openbaar. De vinkjes hieronder komen erbij zodra een onderdeel in een openbare bèta zit. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS komt er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs. Installeren en starten staat in [Spotvervanger op Linux en macOS](docs/linux-macos.md).
 
 **Platforms**
 - [ ] Native Linux AMD64 (x64) en Linux ARM64, waaronder Raspberry Pi met een 64-bits besturingssysteem, naast Windows x64, met één gezamenlijke broncode.
-- [ ] macOS op Macs met Apple Silicon (ARM64) en Intel (x64), als kant-en-klaar pakket op dezelfde manier als onder Linux. Het pakket krijgt geen Apple-ondertekening, want daarvoor is een betaald Apple-ontwikkelaarsaccount nodig. De eerste keer sta je Spotvervanger zelf toe via *Systeeminstellingen > Privacy en beveiliging*, of je installeert met één opdracht in Terminal. Daarna werkt bijwerken vanuit de app zonder extra vragen van macOS. Gericht op recente macOS-versies die nog beveiligingsupdates van Apple krijgen; de precieze minimumversie volgt bij het bouwen. De Intel-versie verschijnt zolang GitHub Intel-Macs heeft om op te testen (macOS 26 is de laatste macOS voor Intel-Macs; GitHub noemt nog geen einddatum). Daarna komen er geen nieuwe Intel-versies meer: de laatste Intel-versie blijft gewoon werken, maar krijgt geen updates meer.
+- [ ] macOS op Macs met Apple Silicon (ARM64) en Intel (x64), als kant-en-klaar pakket op dezelfde manier als onder Linux. Het pakket krijgt geen Apple-ondertekening, want daarvoor is een betaald Apple-ontwikkelaarsaccount nodig. De eerste keer sta je Spotvervanger zelf toe via *Systeeminstellingen > Privacy en beveiliging*, of je installeert met één opdracht in Terminal. Daarna werkt bijwerken vanuit de app zonder extra vragen van macOS. Gericht op recente macOS-versies die nog beveiligingsupdates van Apple krijgen; het pakket vraagt macOS 12 of nieuwer. De Intel-versie verschijnt zolang GitHub Intel-Macs heeft om op te testen (macOS 26 is de laatste macOS voor Intel-Macs; GitHub noemt nog geen einddatum). Daarna komen er geen nieuwe Intel-versies meer: de laatste Intel-versie blijft gewoon werken, maar krijgt geen updates meer.
 - [ ] Een kant-en-klaar pakket per platform, met Python erin (onder Linux en macOS bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
 - [ ] Startscripts `start.sh` en `start-demo.sh` (Linux en macOS).
 - [ ] Te gebruiken op een Linux-desktop, op een Mac en op een server zonder scherm (headless).
@@ -248,6 +248,11 @@ Gepland; de uitvoering volgt bij de ontwikkeling van versie 10.0. Bouwt voort op
 **Documentatie**
 - [ ] README in het Nederlands en Engels, met installeren en starten onder Linux en macOS (ook het eenmalig toestaan op de Mac), ondersteunde distributies en minimale systeemeisen.
 - [ ] SECURITY.md en een beschrijving van de updater voor alle platformen.
+
+**Kleine verbeteringen** (wensen van gebruikers, voor alle platformen)
+- [ ] Op een breed scherm schuift de lijst in naast een geopende spot, zodat de kolommen rechts (zoals grootte en datum) zichtbaar blijven. De geopende spot is in de lijst gemarkeerd.
+- [ ] Nieuwe spots vallen beter op, ook in het donkere thema: een gekleurd streepje links en een iets andere achtergrond, naast de vette titel.
+- [ ] Windows: `start.bat` zegt het duidelijk als het uitpakken van de zip niet is afgemaakt (een onderdeel van het programma ontbreekt), in plaats van een kale foutmelding van Python.
 
 **SABnzbd (mogelijke uitbreidingen)**
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
@@ -283,8 +288,8 @@ Releasevolgorde:
 3. 9.4 stabiel: alle onderdelen volledig getest.
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
 5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Eerst de bèta's 9.6b2 en 9.6b4 (9.6b1 en 9.6b3 waren interne testversies), daarna 9.6 stabiel.
-6. 9.7: kleine verbeteringen. Het logo voor de container op je NAS-dashboard zit al in 9.6.4.
-7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen).
+6. 9.7 komt er niet als eigen versie: het logo voor de container op je NAS-dashboard zit al in 9.6.4, de andere kleine verbeteringen gaan mee in 10.0.
+7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen), met de kleine verbeteringen die voor 9.7 gepland stonden. Eerst een interne testversie (10.0b1), daarna openbare bèta's en dan 10.0 stabiel.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -525,17 +530,17 @@ From a review of the code for speed. The app was not slow, but there was somethi
 - [x] Taps respond more directly on the iPhone (since beta 9.6b4): after a tap Safari no longer waits for a second tap. Double-tap zoom is gone; pinch to zoom still works.
 
 ### Version 9.7 – Small improvements
-Planned, after 9.6 and before 10.0. Small wishes from users.
+No longer a version of its own. The logo is already in 9.6.4; the other small wishes from users move into 10.0 (see *Small improvements* there).
 
 **Docker**
 - [x] A logo for the container on your NAS dashboard (already released in 9.6.4). CasaOS takes it from the compose file (`x-casaos`), Unraid from a label in the image. Plain Docker skips those lines. The icon is also in the repository as a larger picture (256 pixels), and the Docker guide explains how to set it in CasaOS and Unraid.
 
 ### Version 10.0 – Native Linux support and a Mac package
-Planned; the work follows when version 10.0 is developed. Builds on the platform-independent code from the Docker version (9.4). For macOS there will be a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs.
+In development. The first test version (10.0b1) has been built and is being tested internally; it is not public yet. The check marks below are added once a part is in a public beta. Builds on the platform-independent code from the Docker version (9.4). For macOS there will be a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs. Installing and starting is described in [Spotvervanger on Linux and macOS](docs/linux-macos.en.md).
 
 **Platforms**
 - [ ] Native Linux AMD64 (x64) and Linux ARM64, including Raspberry Pi with a 64-bit operating system, alongside Windows x64, from one shared codebase.
-- [ ] macOS on Macs with Apple Silicon (ARM64) and Intel (x64), as a ready-made package in the same way as on Linux. The package is not signed by Apple, because that needs a paid Apple developer account. The first time, you allow Spotvervanger yourself in *System Settings > Privacy & Security*, or you install it with one command in Terminal. After that, updating from within the app works without further prompts from macOS. Aimed at recent macOS versions that still get security updates from Apple; the exact minimum version follows during development. The Intel version comes out as long as GitHub has Intel Macs to test on (macOS 26 is the last macOS for Intel Macs; GitHub has not announced an end date yet). After that there are no new Intel versions: the last Intel version keeps working, but gets no more updates.
+- [ ] macOS on Macs with Apple Silicon (ARM64) and Intel (x64), as a ready-made package in the same way as on Linux. The package is not signed by Apple, because that needs a paid Apple developer account. The first time, you allow Spotvervanger yourself in *System Settings > Privacy & Security*, or you install it with one command in Terminal. After that, updating from within the app works without further prompts from macOS. Aimed at recent macOS versions that still get security updates from Apple; the package needs macOS 12 or newer. The Intel version comes out as long as GitHub has Intel Macs to test on (macOS 26 is the last macOS for Intel Macs; GitHub has not announced an end date yet). After that there are no new Intel versions: the last Intel version keeps working, but gets no more updates.
 - [ ] A ready-made package per platform with Python included (on Linux and macOS for example via Python Build Standalone). No separate Python installation or root rights needed.
 - [ ] Start scripts `start.sh` and `start-demo.sh` (Linux and macOS).
 - [ ] Usable on a Linux desktop, on a Mac and on a server without a screen (headless).
@@ -562,6 +567,11 @@ Planned; the work follows when version 10.0 is developed. Builds on the platform
 **Documentation**
 - [ ] README in Dutch and English, with installing and starting on Linux and macOS (including the one-time approval on the Mac), supported distributions and minimum system requirements.
 - [ ] SECURITY.md and a description of the updater for all platforms.
+
+**Small improvements** (wishes from users, for all platforms)
+- [ ] On a wide screen the list slides in next to an opened spot, so the columns on the right (such as size and date) stay visible. The opened spot is marked in the list.
+- [ ] New spots stand out better, also in the dark theme: a coloured stripe on the left and a slightly different background, next to the bold title.
+- [ ] Windows: `start.bat` says so clearly when unzipping was not finished (a part of the program is missing), instead of a bare error message from Python.
 
 **SABnzbd (possible extensions)**
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
@@ -597,8 +607,8 @@ Release order:
 3. 9.4 stable: all parts fully tested.
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
 5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Betas 9.6b2 and 9.6b4 first (9.6b1 and 9.6b3 were internal test versions), then 9.6 stable.
-6. 9.7: small improvements. The logo for the container on your NAS dashboard is already in 9.6.4.
-7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it).
+6. 9.7 will not be a version of its own: the logo for the container on your NAS dashboard is already in 9.6.4, the other small improvements move into 10.0.
+7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it), with the small improvements that were planned for 9.7. An internal test version (10.0b1) first, then public betas and then 10.0 stable.
 
 Further development stays dependent on user feedback and interest.
 

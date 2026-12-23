@@ -1,5 +1,6 @@
-"""Bijwerken vanuit de app (spotapp/update.py). De echte test met start.bat en de meegeleverde Python
-draait op Windows in GitHub Actions (tests/windows_update.py)."""
+"""Bijwerken vanuit de app (spotapp/update.py), hier met de Windows-zip. De pakketten voor Linux en macOS:
+tests/test_package.py. De echte test met het startscript en de meegeleverde Python draait per platform in GitHub
+Actions (tests/package_update.py)."""
 import base64
 import hashlib
 import io
@@ -22,6 +23,12 @@ from spotapp.update import Layout, UpdateError, Updater, parse_version
 
 ROOT = Path(__file__).resolve().parent.parent
 os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")
+
+
+@pytest.fixture(autouse=True)
+def as_windows(monkeypatch):
+    """Deze tests gaan over de Windows-zip, op welke computer ze ook draaien."""
+    monkeypatch.setattr(update, "PLATFORM", "windows-x64")
 
 
 def test_versions_in_order():

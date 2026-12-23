@@ -18,6 +18,11 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 - **Alleen ondertekende updates** (vanaf 9.0b4). Bij elke versie hoort `Spotvervanger-<versie>-update.json` met
   de grootte en SHA-256 van de zip, ondertekend met een geheime RSA-sleutel (3072 bits). De app kent de publieke
   sleutel (`UPDATE_KEYS` in `spotapp/update.py`) en installeert niets als de handtekening ontbreekt of niet klopt.
+  Vanaf 10.0 heeft elk pakket (de Windows-zip, Linux x64 en ARM64, macOS Apple Silicon en Intel) een eigen
+  ondertekend manifest waar het platform in staat; de app neemt alleen het manifest en het pakket van zijn eigen
+  platform aan. Een pakket wordt eerst helemaal nagekeken en pas daarna uitgepakt: alleen gewone bestanden en mappen
+  binnen de map van die versie (geen koppelingen, apparaatbestanden of paden daarbuiten), met een grens aan aantal en
+  grootte, en uit het pakket komt alleen mee of een bestand uitvoerbaar is, niet de eigenaar of andere rechten.
 - **Alleen je eigen pc**: standaard luistert de app alleen op `127.0.0.1`. Verzoeken via een onbekende hostnaam
   en opdrachten van andere websites worden geweigerd, en elke pagina gaat met beveiligingsheaders
   (Content-Security-Policy, X-Frame-Options en dergelijke) de deur uit.
@@ -103,6 +108,13 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   bij een reactie staat in de message-id, die de plaatser zelf kiest. De app controleert de handtekening van
   reacties daarom niet bij het tonen; een reactie zegt niets over wie hem echt schreef. Reacties worden als gewone
   tekst getoond, zonder HTML of scripts.
+- Het pakket voor de Mac (vanaf 10.0) is niet ondertekend of gecontroleerd door Apple (geen Developer ID, geen
+  notarisatie): daar is een betaald ontwikkelaarsaccount op naam voor nodig. macOS vraagt daarom één keer of je het
+  programma wilt toestaan. Start je `start.sh`, dan haalt die het kenmerk *van internet gedownload* van de map `app`
+  en van de startscripts af, zodat macOS niet elk onderdeel apart tegenhoudt; aan je gegevens verandert dat niets. Of
+  een download echt van dit project komt, controleer je met de SHA-256 uit het ondertekende manifest bij de release.
+  Updates controleert de app altijd zelf, met de handtekening hierboven. De pakketten voor Linux en macOS gebruiken
+  de Python van Python Build Standalone, met een vaste release en SHA-256 in de workflow.
 
 ---
 
@@ -122,6 +134,11 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 - **Signed updates only** (from 9.0b4). Every version comes with `Spotvervanger-<version>-update.json` holding the
   size and SHA-256 of the zip, signed with a secret RSA key (3072 bits). The app knows the public key
   (`UPDATE_KEYS` in `spotapp/update.py`) and installs nothing when the signature is missing or invalid.
+  From 10.0 on every package (the Windows zip, Linux x64 and ARM64, macOS Apple Silicon and Intel) has its own signed
+  manifest that names the platform; the app only accepts the manifest and the package of its own platform. A package
+  is checked completely first and only then unpacked: only regular files and folders inside the folder of that
+  version (no links, device files or paths outside it), with a limit on number and size, and the only thing taken
+  from the package is whether a file is executable, not the owner or other permissions.
 - **Your own PC only**: by default the app only listens on `127.0.0.1`. Requests through an unknown host name and
   commands from other websites are refused, and every page is sent with security headers
   (Content-Security-Policy, X-Frame-Options and the like).
@@ -206,3 +223,10 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   comment is in its message-id, which the poster chooses. That is why the app does not check comment signatures
   when showing them; a comment says nothing about who really wrote it. Comments are shown as plain text, without
   HTML or scripts.
+- The package for the Mac (from 10.0) is not signed or checked by Apple (no Developer ID, no notarisation): that
+  takes a paid developer account in a personal name. That is why macOS asks once whether you want to allow the
+  program. When you run `start.sh`, it removes the *downloaded from the internet* mark from the `app` folder and from
+  the start scripts, so that macOS does not block every part separately; this changes nothing about your data.
+  Whether a download really comes from this project can be checked with the SHA-256 from the signed manifest next
+  to the release. The app always checks updates itself, with the signature described above. The packages for Linux
+  and macOS use the Python from Python Build Standalone, with a fixed release and SHA-256 in the workflow.

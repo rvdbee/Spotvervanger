@@ -335,7 +335,7 @@ function rowHtml(s, g, isVariant = false) {
   const showLink = s.kind === "serie" ? `<button class="icon-btn" title="${esc(t("Hele serie bekijken"))}" data-show="${esc(s.messageid)}">▤ ${esc(t("serie"))}</button>` : "";
   const fresh = isVariant ? isNew(s) : g.variants.some(isNew);
   const cmts = s.comments ? `<span class="cmt-n" data-cmts title="${esc(t(s.comments === 1 ? "{n} reactie" : "{n} reacties", { n: s.comments }))}">💬 ${s.comments}</span>` : "";
-  return `<tr data-mid="${esc(s.messageid)}" class="${sel ? "sel" : ""} ${s.downloaded ? "done" : ""} ${isVariant ? "variant" : ""} ${fresh ? "new" : ""}">
+  return `<tr data-mid="${esc(s.messageid)}" class="${sel ? "sel" : ""} ${s.downloaded ? "done" : ""} ${isVariant ? "variant" : ""} ${fresh ? "new" : ""} ${openMid() === s.messageid ? "open" : ""}">
     <td class="c-chk"><input type="checkbox" ${sel ? "checked" : ""} data-chk></td>
     <td class="t-title" title="${esc(s.title)}">${isVariant ? "" : `<span class="t-name">${esc(name)}</span> `}${badges(s)}${cmts}${more}
       <span class="t-raw">${isVariant ? esc(s.title) : (name !== s.title ? esc(s.title) : "")}</span></td>
@@ -834,6 +834,7 @@ async function openDetail(mid, { toComments = false } = {}) {
   state.detail = { mid, seq, cmts: null };
   const s = findSpot(mid);
   $("#drawer").classList.remove("hidden");
+  markOpenRow();
   $("#drawer-body").innerHTML = `<div id="d-head">${s ? detailHead(s, null) : ""}</div>
     <div id="d-desc"><p class="muted">${esc(t("Beschrijving laden…"))}</p></div>
     <section id="d-cmts" class="cmts">${commentsHtml(null)}</section>
@@ -857,10 +858,21 @@ async function openDetail(mid, { toComments = false } = {}) {
   else { state.detail.cmts = c; $("#d-cmts").innerHTML = commentsHtml(c); }
   if (toComments) $("#d-cmts").scrollIntoView({ behavior: "smooth", block: "start" });
 }
-// Telefoon (sinds 9.5): zolang het spotvenster open is, staat de lijst erachter stil (style.css, drawer-open).
-// Het venster gaat op meer plekken open en dicht; daarom hier op één plek bijgehouden.
-new MutationObserver(() => document.body.classList.toggle("drawer-open", !$("#drawer").classList.contains("hidden")))
-  .observe($("#drawer"), { attributes: true, attributeFilter: ["class"] });
+// Telefoon (sinds 9.5): zolang het spotvenster open is, staat de lijst erachter stil. Breed scherm (sinds 10.0): de
+// lijst schuift dan in, naast het venster (style.css, drawer-open). Het venster gaat op meer plekken open en dicht;
+// daarom hier op één plek bijgehouden.
+new MutationObserver(() => {
+  document.body.classList.toggle("drawer-open", !$("#drawer").classList.contains("hidden"));
+  markOpenRow();
+}).observe($("#drawer"), { attributes: true, attributeFilter: ["class"] });
+// De rij van de spot die open is, krijgt een kleur (sinds 10.0): met de lijst naast het venster zie je zo waar je bent.
+function openMid() {
+  return state.detail && !$("#drawer").classList.contains("hidden") ? state.detail.mid : null;
+}
+function markOpenRow() {
+  const mid = openMid();
+  for (const tr of document.querySelectorAll("#rows tr")) tr.classList.toggle("open", !!mid && tr.dataset.mid === mid);
+}
 $("#drawer").addEventListener("click", (e) => {
   const pic = e.target.closest("a.d-img");
   if (pic && e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {

@@ -13,13 +13,13 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
 
 ## What you need
 
-- A Windows PC, or Docker (from 9.4, AMD64 and ARM64: a NAS, Raspberry Pi or server), see
-  [Spotvervanger in Docker](docs/docker.en.md). Linux and macOS work too from the source code, see
-  [Linux and macOS](#linux-and-macos).
+- A Windows PC, a Linux PC or server (from 10.0, x64 and ARM64) or a Mac (from 10.0, Apple Silicon and Intel), see
+  [Linux and macOS](#linux-and-macos). Or Docker (from 9.4, AMD64 and ARM64: a NAS, Raspberry Pi or server), see
+  [Spotvervanger in Docker](docs/docker.en.md).
 - A Usenet subscription, for example with Eweka, and a download program: [SABnzbd](https://sabnzbd.org/), or from
   9.5 [NZBGet](https://nzbget.com/) or a program that watches a folder for NZB files (such as NewsLeecher, Newsbin
   Pro, GrabIt or Download Station), see [Choosing a download program](#choosing-a-download-program).
-- You don't need to install Python: it is included in the zip.
+- You don't need to install Python: it is included in the zip and in the packages for Linux and macOS.
 
 ## Installing and starting (Windows)
 
@@ -288,6 +288,9 @@ stay logged in.
   you also get the next beta.
 - Every version is in its own folder under `app`, with its own Python; `app\current.txt` says which version
   `start.bat` starts. A change in your own `start.bat` is kept when updating.
+- From 10.0 on this works the same on Linux and macOS, with the package from Releases (`start.sh` instead of
+  `start.bat`). The app picks the package for your kind of computer by itself; each package has its own signed
+  manifest.
 - If a new version converts the database, the app first makes a backup in `data\backup`.
 - From 9.1: if a new version fixes an important security problem, you get a notice in the middle of the screen, with
   *Update now* and *Remind me later* (then again after 24 hours). For a major new version (such as 10.0) you get a
@@ -409,6 +412,22 @@ from the log. Everything about installing, HTTPS, SABnzbd, updating, backups and
 
 ## Linux and macOS
 
+From 10.0 on, **Releases** also has a package for Linux (x64 and ARM64) and for the Mac (Apple Silicon and Intel),
+with Python included. Unpack and start, there is nothing to install:
+
+```sh
+tar xzf Spotvervanger-10.0-linux-x64.tar.gz      # or linux-arm64, macos-arm64, macos-x64
+cd Spotvervanger-10.0
+./start.sh                                       # try it with sample spots: ./start-demo.sh
+```
+
+On a Mac you can also double-click `start.command`; macOS asks you to allow it the first time. The app updates itself
+as on Windows. Which file you need, the steps for the Mac, a server without a screen and starting automatically with
+systemd are in [Spotvervanger on Linux and macOS](docs/linux-macos.en.md).
+
+It also works from the source code, with your own Python 3.10 or newer: the first time, `./start.sh` creates an
+environment (`.venv`) with the required packages itself. By hand:
+
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
@@ -427,7 +446,13 @@ Increase the number in `VERSION` and put the change on `main`. GitHub Actions
 Python from python.org set in `EMBED_PYTHON` in that workflow (for a new Python, fill in the version number and the
 SHA-256 from the release page on python.org there) and exactly the packages from `requirements.lock` included, checks those packages for known vulnerabilities
 (pip-audit), tries the zip out on Windows (including updating from a previous version and going back), signs it
-and puts it under Releases. At the same time it builds the Docker image for AMD64 and ARM64 (each on a runner
+and puts it under Releases. From 10.0 on it builds the packages for Linux (x64, ARM64) and macOS (Apple Silicon,
+Intel) in the same way, each on a runner of that kind: with the Python from
+[Python Build Standalone](https://github.com/astral-sh/python-build-standalone) set in `PBS_RELEASE` (for a new
+Python, fill in the release and the four SHA-256 values there, together with `EMBED_PYTHON`), the same packages
+from `requirements.lock`, a trial start, all tests with the Python from the package, updating and going back, and
+for Linux a start on several distributions in a container. Every package gets its own signed manifest. At the same
+time it builds the Docker image for AMD64 and ARM64 (each on a runner
 of that kind), tests it as a container, runs all tests inside it and looks for known vulnerabilities (Grype); both
 images are attached to the release as files, with an SBOM. Only when the release is published does
 [docker-publish.yml](.github/workflows/docker-publish.yml) put exactly those images on `ghcr.io/rvdbee/spotvervanger`,

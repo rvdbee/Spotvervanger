@@ -10,13 +10,13 @@ De app draait op je eigen pc en haalt de spots op met je eigen Usenet-account; e
 
 ## Wat heb je nodig
 
-- Een Windows-pc, of Docker (vanaf 9.4, AMD64 en ARM64: een NAS, Raspberry Pi of server), zie
-  [Spotvervanger in Docker](docs/docker.md). Linux en macOS werken ook vanaf de broncode, zie
-  [Linux en macOS](#linux-en-macos).
+- Een Windows-pc, een Linux-pc of server (vanaf 10.0, x64 en ARM64) of een Mac (vanaf 10.0, Apple Silicon en
+  Intel), zie [Linux en macOS](#linux-en-macos). Of Docker (vanaf 9.4, AMD64 en ARM64: een NAS, Raspberry Pi of
+  server), zie [Spotvervanger in Docker](docs/docker.md).
 - Een Usenet-abonnement, bijvoorbeeld bij Eweka, en een downloadprogramma: [SABnzbd](https://sabnzbd.org/), of
   vanaf 9.5 [NZBGet](https://nzbget.com/) of een programma dat een map met NZB-bestanden in de gaten houdt (zoals
   NewsLeecher, Newsbin Pro, GrabIt of Download Station), zie [Downloadprogramma kiezen](#downloadprogramma-kiezen).
-- Python hoef je niet te installeren: dat zit in de zip.
+- Python hoef je niet te installeren: dat zit in de zip en in de pakketten voor Linux en macOS.
 
 ## Installeren en starten (Windows)
 
@@ -288,6 +288,9 @@ je blijft ingelogd.
   je ook de volgende bèta.
 - Elke versie staat in een eigen map onder `app`, met zijn eigen Python; `app\current.txt` zegt welke versie
   `start.bat` start. Een aanpassing in je eigen `start.bat` blijft bij bijwerken staan.
+- Vanaf 10.0 werkt dit onder Linux en macOS net zo, met het pakket van Releases (`start.sh` in plaats van
+  `start.bat`). De app kiest zelf het pakket voor jouw soort computer; elk pakket heeft een eigen ondertekend
+  manifest.
 - Wordt de database bij een nieuwe versie omgebouwd, dan maakt de app eerst een reservekopie in `data\backup`.
 - Vanaf 9.1: lost een nieuwe versie een belangrijk beveiligingsprobleem op, dan krijg je een melding midden in beeld,
   met *Nu bijwerken* en *Later herinneren* (dan na 24 uur opnieuw). Bij een grote nieuwe versie (zoals 10.0) krijg je
@@ -410,6 +413,22 @@ Windows staat in [Spotvervanger in Docker](docs/docker.md). In Docker staan alle
 
 ## Linux en macOS
 
+Vanaf 10.0 staat er onder **Releases** ook een pakket voor Linux (x64 en ARM64) en voor de Mac (Apple Silicon en
+Intel), met Python erin. Uitpakken en starten, er hoeft niets geïnstalleerd te worden:
+
+```sh
+tar xzf Spotvervanger-10.0-linux-x64.tar.gz      # of linux-arm64, macos-arm64, macos-x64
+cd Spotvervanger-10.0
+./start.sh                                       # proberen met voorbeeldspots: ./start-demo.sh
+```
+
+Op een Mac kun je ook dubbelklikken op `start.command`; macOS vraagt de eerste keer om het toe te staan. De app werkt
+zichzelf bij zoals onder Windows. Welk bestand je nodig hebt, de stappen voor de Mac, een server zonder scherm en
+automatisch starten met systemd staan in [Spotvervanger op Linux en macOS](docs/linux-macos.md).
+
+Vanaf de broncode kan ook, met je eigen Python 3.10 of nieuwer: `./start.sh` maakt de eerste keer zelf een omgeving
+(`.venv`) met de benodigde pakketten. Met de hand:
+
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
@@ -428,7 +447,13 @@ Verhoog het nummer in `VERSION` en zet de wijziging op `main`. GitHub Actions
 van python.org uit `EMBED_PYTHON` in die workflow (een nieuwe Python: daar het versienummer en de SHA-256 van de
 releasepagina op python.org invullen) en precies de pakketten uit `requirements.lock` erin, controleert die pakketten op bekende kwetsbaarheden (pip-audit),
 probeert de zip op Windows uit (ook het bijwerken vanuit een vorige versie en weer terug), ondertekent hem en zet
-hem onder Releases. Tegelijk bouwt hij het Docker-image voor AMD64 en ARM64 (elk op een eigen runner van die
+hem onder Releases. Vanaf 10.0 maakt hij op dezelfde manier de pakketten voor Linux (x64, ARM64) en macOS (Apple
+Silicon, Intel), elk op een eigen runner van die soort: met de Python van
+[Python Build Standalone](https://github.com/astral-sh/python-build-standalone) uit `PBS_RELEASE` (een nieuwe
+Python: daar de release en de vier SHA-256-waarden invullen, samen met `EMBED_PYTHON`), dezelfde pakketten uit
+`requirements.lock`, een proefstart, alle tests met de Python uit het pakket, bijwerken en weer terug, en voor Linux
+een start op een aantal distributies in een container. Elk pakket krijgt een eigen ondertekend manifest. Tegelijk
+bouwt hij het Docker-image voor AMD64 en ARM64 (elk op een eigen runner van die
 soort), test het als container, draait alle tests erin en zoekt bekende kwetsbaarheden (Grype); beide images komen, met een SBOM,
 als bestand bij de release. Pas bij het publiceren van de release zet
 [docker-publish.yml](.github/workflows/docker-publish.yml) precies die images op `ghcr.io/rvdbee/spotvervanger`,

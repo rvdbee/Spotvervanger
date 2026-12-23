@@ -3,6 +3,7 @@ import argparse
 import getpass
 import logging
 import os
+import signal
 import socket
 import ssl
 import sys
@@ -164,6 +165,8 @@ def main():
             print(tr("Spotvervanger {v} draait op {url}", v=update.app_version(), url=url))
         else:
             print(running_text(update.app_version(), url))
+            if app.state.listen == "local" and not runtime.has_display():
+                print(no_display_text())
         if not args.no_browser and not restarted and runtime.opens_browser():
             # na bijwerken laadt de open pagina zichzelf opnieuw
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
@@ -177,6 +180,7 @@ def main():
             wintray.start_tray(app, server, url, update.app_version())
         if lay:
             threading.Thread(target=_mark_started, args=(server, app.state.updater), daemon=True).start()
+        _stop_signals(server)
         server.run(sockets=sockets)
     except Exception as e:
         if trying and update.revert(lay, f"{type(e).__name__}: {e}"):
@@ -201,6 +205,31 @@ def running_text(version: str, url: str) -> str:
         "    " + tr("Laat dit venster open zolang je Spotvervanger gebruikt."),
         "    " + tr("Stoppen: sluit dit venster of druk op Ctrl+C."),
         ""])
+
+
+def no_display_text() -> str:
+    """Linux zonder grafische omgeving (een server, een Raspberry Pi zonder scherm): er is hier geen browser, dus
+    zeggen hoe je de app vanaf een andere computer opent."""
+    return "\n".join([
+        "    " + tr("Deze computer heeft geen grafische omgeving, dus hier gaat geen browser open."),
+        "    " + tr("Openen vanaf een andere computer of je telefoon: stop met Ctrl+C, stel een wachtwoord in met"),
+        "        ./start.sh --set-password",
+        "    " + tr("en start daarna met"),
+        "        ./start.sh --host 0.0.0.0",
+        ""])
+
+
+def _stop_signals(server):
+    """Linux en macOS (niet in Docker, daar regelt supervise.py het): netjes stoppen bij Ctrl+C, bij het sluiten
+    van het terminalvenster (SIGHUP) en bij 'kill' of systemd (SIGTERM). uvicorn vangt SIGINT en SIGTERM zelf af,
+    stopt netjes en geeft het signaal daarna opnieuw af; zonder eigen afhandeling eindigt dat in een foutmelding
+    (KeyboardInterrupt) of een afgebroken proces. SIGHUP kent uvicorn niet: zonder dit zou de app bij het sluiten
+    van het venster midden in zijn werk worden afgebroken."""
+    if runtime.windows() or runtime.docker() or threading.current_thread() is not threading.main_thread():
+        return
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: None)  # uvicorn zet er zijn eigen afhandeling overheen zolang hij draait
+    signal.signal(signal.SIGHUP, lambda *_: server.handle_exit(signal.SIGTERM, None))
 
 
 def listen_host(arg: str | None, authz: auth.Auth) -> str:
