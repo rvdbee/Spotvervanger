@@ -325,9 +325,9 @@ def port_free(port: int) -> bool:
 _lookup_failed = -60.0  # wanneer het opzoeken voor het laatst mislukte (zie listener_exe)
 
 
-def _listeners(port: int) -> list[int]:
-    """De processen (process-id's) die op deze pc op deze TCP-poort luisteren, op 127.0.0.1 of op alle adressen
-    (IPv4: daarlangs praat de app met SABnzbd). Alleen Windows."""
+def _tcp_table() -> bytes:
+    """De tabel van Windows met alles wat op deze pc op een TCP-poort luistert (IPv4), met per rij het proces
+    (MIB_TCPTABLE_OWNER_PID). Alleen Windows."""
     import ctypes
     from ctypes import wintypes
     get = ctypes.WinDLL("iphlpapi", use_last_error=True).GetExtendedTcpTable
@@ -342,21 +342,29 @@ def _listeners(port: int) -> list[int]:
         size = wintypes.DWORD(len(buf))
         err = get(buf, ctypes.byref(size), False, family, listeners_with_pid, 0)
         if err == 0:
-            break
+            return buf.raw
         if err != too_small:
             raise OSError(err, "GetExtendedTcpTable")
-    else:
-        raise OSError(too_small, "GetExtendedTcpTable")
-    raw = buf.raw
-    # MIB_TCPTABLE_OWNER_PID: het aantal rijen, dan per rij zes getallen van 4 bytes: toestand, lokaal adres, lokale
-    # poort (in de eerste twee bytes, hoogste eerst), adres en poort van de andere kant, en het process-id
-    count = min(int.from_bytes(raw[:4], "little"), (len(raw) - 4) // 24)
+    raise OSError(too_small, "GetExtendedTcpTable")
+
+
+def _listening(table: bytes, port: int) -> list[int]:
+    """Uit die tabel: de processen (process-id's) die op deze poort luisteren, op 127.0.0.1 of op alle adressen
+    (daarlangs praat de app met SABnzbd). Wat alleen op een ander adres van de pc luistert, telt niet."""
+    # Eerst het aantal rijen, dan per rij zes getallen van 4 bytes: toestand, lokaal adres (0 = alle adressen),
+    # lokale poort (in de eerste twee bytes, hoogste eerst), adres en poort van de andere kant, en het process-id
+    count = min(int.from_bytes(table[:4], "little"), max(0, len(table) - 4) // 24)
     pids = []
     for i in range(count):
-        row = raw[4 + 24 * i:28 + 24 * i]
+        row = table[4 + 24 * i:28 + 24 * i]
         if int.from_bytes(row[8:10], "big") == port and row[4:8] in (b"\x7f\x00\x00\x01", b"\x00\x00\x00\x00"):
             pids.append(int.from_bytes(row[20:24], "little"))
     return pids
+
+
+def _listeners(port: int) -> list[int]:
+    """De processen (process-id's) die op deze pc op deze TCP-poort luisteren. Alleen Windows."""
+    return _listening(_tcp_table(), port)
 
 
 def _image(pid: int) -> str:

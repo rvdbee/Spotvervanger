@@ -170,9 +170,11 @@ class Server:
     def _context() -> ssl.SSLContext:
         try:  # zoals de app zelf (kent ook de certificaten die de app meeneemt)
             from spotapp import runtime
-            return runtime.ssl_context()
+            ctx = runtime.ssl_context()
         except Exception:  # noqa: BLE001 - los van de app gestart
-            return ssl.create_default_context()
+            ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2  # standaard al zo; hier vastgelegd, zoals in spotapp/nntp.py
+        return ctx
 
     def _line(self) -> bytes:
         line = self.f.readline(MAX_LINE + 1)

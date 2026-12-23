@@ -496,15 +496,33 @@ def test_windows_tells_which_program_listens():
     me = getattr(sys, "_base_executable", "") or sys.executable   # in een venv draait de Python waar die van is
     assert os.path.samefile(sabembed._image(os.getpid()), me)
     assert sabembed._image(0) == "" and sabembed._image(4) == ""   # het systeem zelf: niet op te vragen
-    for host in ("127.0.0.1", "0.0.0.0"):
-        with socket.socket() as s:
-            s.bind((host, 0))
-            port = s.getsockname()[1]
-            assert sabembed._listeners(port) == []   # vastgelegd, maar luistert nog niet
-            s.listen(1)
-            assert sabembed._listeners(port) == [os.getpid()]
-            assert os.path.samefile(sabembed.listener_exe(port), me)
-        assert sabembed._listeners(port) == [] and sabembed.listener_exe(port) == ""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        assert sabembed._listeners(port) == []   # vastgelegd, maar luistert nog niet
+        s.listen(1)
+        assert sabembed._listeners(port) == [os.getpid()]
+        assert os.path.samefile(sabembed.listener_exe(port), me)
+    assert sabembed._listeners(port) == [] and sabembed.listener_exe(port) == ""
+
+
+def test_listeners_are_picked_by_port_and_address():
+    """De tabel van Windows met wat er luistert (zie sabembed._listening), hier nagemaakt: alleen wat op de gevraagde
+    poort luistert, op 127.0.0.1 of op alle adressen, telt mee. Zo is de eigen SABnzbd ook te herkennen als iemand
+    hem in SABnzbd zelf op alle adressen heeft laten luisteren."""
+    def row(address: str, port: int, pid: int) -> bytes:   # toestand 2 = luistert; na de poort twee bytes die niets zeggen
+        return (bytes([2, 0, 0, 0]) + socket.inet_aton(address) + port.to_bytes(2, "big") + b"\xaa\xbb" + bytes(8)
+                + pid.to_bytes(4, "little"))
+    rows = [row("127.0.0.1", 8790, 1111), row("0.0.0.0", 8790, 2222), row("192.168.1.20", 8790, 3333),
+            row("127.0.0.1", 8791, 4444), row("0.0.0.0", 22050, 5555)]   # 22050 is 8790 met de twee bytes omgedraaid
+    table = len(rows).to_bytes(4, "little") + b"".join(rows)
+    assert sabembed._listening(table, 8790) == [1111, 2222]
+    assert sabembed._listening(table, 8791) == [4444]
+    assert sabembed._listening(table, 22050) == [5555]
+    assert sabembed._listening(table, 8792) == []
+    # Een tabel die meer rijen belooft dan erin staan: alleen de hele rijen tellen
+    assert sabembed._listening((99).to_bytes(4, "little") + rows[1] + rows[0][:20], 8790) == [2222]
+    assert sabembed._listening(b"", 8790) == [] and sabembed._listening(bytes(3), 8790) == []
 
 
 def test_elsewhere_nothing_is_ours(tmp_path, monkeypatch):
