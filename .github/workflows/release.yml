@@ -382,10 +382,22 @@ jobs:
         # laadt de app alles, en vindt hij de certificaten voor een beveiligde verbinding?
         if: runner.os == 'Linux'
         run: |
-          LIB=public.ecr.aws/docker/library  # de officiële images, zonder de downloadlimiet van Docker Hub
-          for image in $LIB/almalinux:8 $LIB/debian:11 $LIB/ubuntu:20.04 $LIB/fedora:latest opensuse/leap:15.6; do
+          # Een image ophalen. Een register weigert soms even ("too many requests"): dan het volgende proberen, en
+          # na een pauze opnieuw. Zo valt de job alleen om als het pakket zelf niet werkt.
+          fetch() {
+            for round in 1 2 3; do
+              for registry in docker.io mirror.gcr.io public.ecr.aws/docker; do
+                if docker pull -q "$registry/$1" > /dev/null 2>&1; then echo "$registry/$1"; return 0; fi
+              done
+              sleep $((round * 20))
+            done
+            return 1
+          }
+          for image in library/almalinux:8 library/debian:11 library/ubuntu:20.04 library/fedora:latest opensuse/leap:15.6; do
             echo "::group::$image"
-            docker run --rm -v "$PWD/dist/$OUT:/app:ro" -v "$SRC/tests:/tests:ro" "$image" sh -c "
+            name=$(fetch "$image") || { echo "::error::Het image $image is bij geen enkel register op te halen"; exit 1; }
+            echo "$name"
+            docker run --rm -v "$PWD/dist/$OUT:/app:ro" -v "$SRC/tests:/tests:ro" "$name" sh -c "
                 cd /tmp && /app/start.sh --selftest &&
                 /app/app/$APPVER/python/bin/python3 -I /tests/package_smoke.py tls" \
               || { echo "::error::Het pakket werkt niet in $image"; exit 1; }
