@@ -29,7 +29,6 @@ for _name in ("httpx", "httpcore"):
 
 SABNZBD, NZBGET, FOLDER = "sabnzbd", "nzbget", "folder"
 CLIENTS = (SABNZBD, NZBGET, FOLDER)
-LABELS = {SABNZBD: "SABnzbd", NZBGET: "NZBGet", FOLDER: ""}  # de map heeft geen eigen naam (zie app.js)
 # Per soort de instellingen voor de categorie (SABnzbd, NZBGet) of de submap (map) van films, series en de rest
 CATEGORY_KEYS = {
     SABNZBD: ("sab_cat_films", "sab_cat_series", "sab_cat_other"),

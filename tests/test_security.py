@@ -24,7 +24,7 @@ class Wire:
     def __init__(self):
         self.app_side, self.server = socket.socketpair()
         self.n = NNTP("example.invalid")
-        self.n.sock, self.n.f = self.app_side, self.app_side.makefile("rb")
+        self.n._attach(self.app_side)
 
     def reply(self, data: bytes):
         self.server.sendall(data)

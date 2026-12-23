@@ -111,3 +111,34 @@ def test_service_reuses_connection(tmp_path):
     db.save_settings({"sab_apikey": ""})
     with pytest.raises(SabError, match="API-key"):
         svc.sab()
+
+
+def test_queue_is_asked_once_when_two_parts_want_it(tmp_path):
+    """De pagina vraagt de wachtrij elke 10 seconden op. Wat de wachtrij daarnaast wil weten (het ophalen van
+    omschrijvingen wacht zolang er gedownload wordt), neemt dat antwoord als het vers genoeg is."""
+    asked, down = [], []
+
+    def handler(request):
+        asked.append(request.url.params.get("mode"))
+        if down:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={"queue": {"status": "Downloading", "paused": False, "slots": []}})
+    db = DB(tmp_path / "s.db")
+    db.save_settings({"sab_apikey": "KEY", "sab_url": "http://127.0.0.1:8080"})
+    svc = SpotService(db, tmp_path / "c", sab_transport=httpx.MockTransport(handler))
+    assert svc.queue()["status"] == "Downloading" and asked == ["queue"]
+    assert svc.queue(max_age=15)["status"] == "Downloading" and asked == ["queue"]   # het antwoord van zojuist
+    assert svc.queue()["status"] == "Downloading" and asked == ["queue"] * 2          # de pagina vraagt altijd zelf
+    target, when, out = svc._queue_seen
+    svc._queue_seen = (target, when - 16, out)                                         # te oud: opnieuw vragen
+    svc.queue(max_age=15)
+    assert asked == ["queue"] * 3
+    db.save_settings({"sab_url": "http://127.0.0.1:9090"})                             # een ander adres: ook
+    svc.queue(max_age=15)
+    assert asked == ["queue"] * 4
+    down.append(1)                                                                     # niet bereikbaar: dan is er
+    with pytest.raises(SabError):                                                      # ook geen ouder antwoord meer
+        svc.queue()
+    with pytest.raises(SabError):
+        svc.queue(max_age=15)
+    assert asked == ["queue"] * 6

@@ -35,11 +35,6 @@ COMMENT_GROUP = "free.usenet"
 HCAT_NAMES = {0: "Beeld", 1: "Geluid", 2: "Spellen", 3: "Applicaties"}
 
 # Subcategorieën van hoofdcategorie 0 (Beeld) - de belangrijkste
-FORMAT_A = {
-    0: "DivX", 1: "WMV", 2: "MPG", 3: "DVD5", 4: "HD", 5: "ePub", 6: "Bluray",
-    7: "HD-DVD", 8: "WMVHD", 9: "x264", 10: "DVD9", 11: "PDF", 12: "Bitmap",
-    13: "Vector", 14: "3D", 15: "UHD",
-}
 GENRE_D = {
     0: "Actie", 1: "Avontuur", 2: "Animatie", 3: "Cabaret", 4: "Komedie",
     5: "Misdaad", 6: "Documentaire", 7: "Drama", 8: "Familie", 9: "Fantasie",
@@ -80,7 +75,6 @@ GENRE_B_APPS = {i: n for i, n in enumerate(
      "E-mail", "Foto", "Schermbeveiligingen", "Skins", "Drivers", "Browsers", "Downloadmanagers", "Download",
      "Usenet", "RSS-lezers", "FTP", "Firewalls", "Antivirus", "Antispyware", "Optimalisatie", "Beveiliging",
      "Systeem", "Overig", "Educatief", "Kantoor", "Internet", "Communicatie", "Ontwikkeling", "Spotnet"])}
-TYPE_Z = {0: "Film", 1: "Serie", 2: "Boek", 3: "Erotiek", 4: "Afbeelding"}
 # Beeld, letter c: Nederlandse ondertitels (los, ingebakken, in te schakelen) en Nederlands gesproken of geschreven
 NL_SUBS_C = frozenset({1, 2, 6})
 NL_SPOKEN_C = 11
@@ -93,12 +87,15 @@ CATEGORY_LABELS = {
 }
 
 
+MAX_HEADER = 8192       # een onderwerp of afzender is hooguit een paar honderd tekens; langer is nooit een spot
+
+
 def decode_mime(s: str) -> str:
-    if "=?" not in s:
+    if "=?" not in s or len(s) > MAX_HEADER:  # een lap tekst ontleden kost alleen rekentijd
         return s
     try:
         return str(make_header(decode_header(s)))
-    except Exception:
+    except Exception:  # noqa: BLE001 - niet te ontcijferen: dan de tekst zoals hij binnenkwam
         return s
 
 
@@ -117,11 +114,6 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 def clean_line(s: str) -> str:
     """Tekst voor één regel (titel, tag, afzender): stuurtekens worden een spatie."""
     return _CONTROL.sub(" ", s) if s else s
-
-
-def unspecial_string(s: str) -> str:
-    """Spotnet-escape in headers: '/' en '+' worden als -s en -p geschreven."""
-    return s.replace("-s", "/").replace("-p", "+")
 
 
 _UNSPECIAL_ZIP = {b"A": b"\x00", b"B": b"\r", b"C": b"\n", b"D": b"="}
@@ -410,6 +402,8 @@ def categorize(hcat: int, subcats: dict[str, list[int]]) -> str:
 
 def parse_xover_header(subject: str, from_: str, date: str, messageid: str, artnum: int = 0) -> SpotHeader | None:
     """Ontleedt een XOVER-regel van free.pt naar een SpotHeader."""
+    if len(subject) > MAX_HEADER or len(from_) > MAX_HEADER:
+        return None
     subject = decode_mime(subject)
     from_ = decode_mime(from_)
     lt = from_.find("<")
@@ -528,7 +522,7 @@ def looks_like_dispose(title: str) -> bool:
 def _signed_text(subject: str) -> str:
     """Titel zoals de handtekening hem ziet. Staan er RFC 2047-woorden in (=?...?=), dan eerst omzetten naar
     hun bytes, zoals Spotweb doet; anders blijft de titel zoals hij is."""
-    if "=?" in subject and "?=" in subject:
+    if "=?" in subject and "?=" in subject and len(subject) <= MAX_HEADER:
         try:
             parts = decode_header(subject)
             return b"".join(p if isinstance(p, bytes) else p.encode("latin-1") for p, _ in parts).decode("latin-1")
@@ -543,6 +537,8 @@ def parse_withdrawal(subject: str, from_: str, date: str, messageid: str) -> Wit
     als er niets uit te voeren valt. Zonder sleutelnummer 2 alleen een (ongeldige) Withdrawal als het
     zich voordoet als DISPOSE-bericht; een spot als "Delete iemand@voorbeeld.nl - uitleg" blijft een spot. subject en from_ moeten de onbewerkte headers zijn, als latin-1
     gelezen (zie NNTP.xover), want de handtekening gaat over de oorspronkelijke bytes."""
+    if len(subject) > MAX_HEADER or len(from_) > MAX_HEADER:
+        return None  # geen intrekbericht (en ook geen spot: parse_xover_header weigert hem net zo)
     parts = _address(from_)
     title = _signed_text(subject).split("|", 1)[0].strip(_PHP_WS)
     target = withdraw_target(title)
@@ -572,9 +568,9 @@ def parse_withdrawal(subject: str, from_: str, date: str, messageid: str) -> Wit
         # Eigen sleutel: eerst het rekenwerk (hashcash) dat Spotnet bij zo'n bericht vraagt, dan de handtekening
         if not hashlib.sha1(f"<{w.messageid}>".encode("latin-1")).hexdigest().startswith("0000"):
             return w
-        modulus = signing.unspecial_b64(key)
-        if signing.verify(int.from_bytes(modulus, "big"), 65537, signed, signature):
-            w.spotter = spotter_id(modulus)
+        own = _own_key(key)  # None bij een sleutel van een onbruikbare grootte (zie MAX_KEY_BITS)
+        if own is not None and signing.verify(own[1], 65537, signed, signature):
+            w.spotter = spotter_id(own[0])
     except ValueError:  # ook UnicodeEncodeError en ongeldige base64
         pass
     return w
@@ -629,6 +625,8 @@ def check_header(subject: str, from_: str, messageid: str) -> tuple[bytes, int]:
     """(eigen sleutel of b"", status) van een spot. subject en from_ zijn de onbewerkte headers (latin-1, zie
     parse_withdrawal). Een eigen sleutel komt terug, ook als de handtekening niet klopt: dan zegt de status
     dat iemand zich als die spotter voordoet (of dat het bericht onderweg is veranderd)."""
+    if len(subject) > MAX_HEADER or len(from_) > MAX_HEADER:
+        return b"", SIG_UNKNOWN
     parts = _address(from_)
     if not parts:
         return b"", SIG_UNKNOWN

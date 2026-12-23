@@ -56,7 +56,7 @@ from pathlib import Path
 
 from . import filters as myfilters
 from . import signing, spotnet
-from .db import DB, DEFAULT_SETTINGS, HIDE_KEY, HIDE_MASK, SCHEMA_VERSION, SECRET_KEYS, parse_settings
+from .db import CACHE_MB_BULK, DB, DEFAULT_SETTINGS, HIDE_KEY, HIDE_MASK, SCHEMA_VERSION, SECRET_KEYS, parse_settings
 from .i18n import N_
 from .runtime import keep_private
 
@@ -1060,7 +1060,7 @@ class Transfer:
         ready = check.with_name("ready.sqlite")
         _unlink(ready)
         self._set(phase=(N_("Nieuwe database opbouwen…"), {}), pct=0.0)
-        new = DB(ready)  # het schema van deze versie, met triggers voor tellers, series en zoekindex
+        new = DB(ready, cache_mb=CACHE_MB_BULK)  # het schema van deze versie, met triggers voor tellers, series en zoekindex
         c = new.conn()
         try:
             c.execute("PRAGMA synchronous = OFF")
@@ -1192,12 +1192,10 @@ class Transfer:
             c.execute("DETACH DATABASE imp")
             c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except BaseException:
-            c.close()
-            new.local.c = None
+            new.close()
             _unlink(ready)
             raise
-        c.close()
-        new.local.c = None
+        new.close()
         self._check_cancel()
         info = {"created": int(time.time()), "spots": spots, "backup": bool(backup), "identity": bool(ident),
                 "spotter_id": ident["spotter_id"] if ident else ""}

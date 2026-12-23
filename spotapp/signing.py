@@ -81,7 +81,14 @@ def sign(key: dict, data: bytes, digest: str = "sha1") -> bytes:
     return s.to_bytes(_size(n), "big")
 
 
+MAX_VERIFY_BITS = 8192   # Spotnet gebruikt 384 bits, de updates 4096: groter gebruikt niemand
+MAX_EXPONENT_BITS = 64   # de exponent is in de praktijk altijd 65537
+
+
 def verify(n: int, e: int, data: bytes, signature: bytes, digest: str = "sha1") -> bool:
+    # Een grotere sleutel of exponent dan iemand gebruikt, rekenen we niet na: dat is nooit een geldige handtekening
+    if n.bit_length() > MAX_VERIFY_BITS or not 1 < e < 1 << MAX_EXPONENT_BITS:
+        return False
     s = int.from_bytes(signature, "big")
     if not signature or len(signature) > _size(n) or s >= n:
         return False

@@ -321,6 +321,28 @@ def test_page_refers_to_files_by_their_content(app):
     assert f'"/static/login.js?v={digest(STATIC / "login.js")}"' in login
 
 
+def test_browser_keeps_a_file_as_long_as_its_address_fits(app):
+    """Sinds 10.0b3: met het kenmerk van de inhoud in het adres hoeft de browser script en opmaak niet meer na te
+    vragen (een ander bestand heeft een ander adres). Zonder kenmerk, of met dat van een oudere versie, blijft het
+    navragen; en de pagina zelf wordt nooit bewaard."""
+    for client in (pc(app), phone(app)):
+        refs = dict(re.findall(r'"/static/([\w.-]+\.(?:js|css))\?v=(\w+)"', client.get("/").text))
+        assert set(refs) == {"app.js", "style.css"}
+        for name, token in refs.items():
+            r = client.get(f"/static/{name}?v={token}")
+            assert r.status_code == 200 and r.content == (STATIC / name).read_bytes()
+            assert r.headers["cache-control"] == "public, max-age=31536000, immutable", name
+            again = client.get(f"/static/{name}?v={token}", headers={"If-None-Match": r.headers["etag"]})
+            assert again.status_code == 304 and again.headers["cache-control"] == r.headers["cache-control"]
+            for other in (f"/static/{name}", f"/static/{name}?v=", f"/static/{name}?v=0123456789ab",
+                          f"/static/{name}?v={token}x"):
+                assert "cache-control" not in client.get(other).headers, other
+        assert "cache-control" not in client.get(f"/static/spotvervanger.ico?v={refs['app.js']}").headers
+        assert client.get("/static/bestaat-niet.js?v=1").status_code == 404
+        assert client.get("/").headers["cache-control"] == "no-store"
+        assert client.get("/api/status").headers["cache-control"] == "no-store"
+
+
 def test_changed_file_gets_a_new_address(tmp_path):
     (tmp_path / "app.js").write_text("let a = 1;")
     a = Assets(tmp_path)

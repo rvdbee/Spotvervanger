@@ -464,7 +464,6 @@ def _tar_members(t: tarfile.TarFile, version: str):
 
 def _extract_tar(zpath: Path, version: str, target: Path, platform: str | None) -> dict[str, bytes]:
     top = f"Spotvervanger-{version}/"
-    prefix = f"{top}app/{version}/"
     need = {python_rel(platform), ("spotapp", "__main__.py")}
     # Eerst het hele pakket nakijken; pas als alles klopt, komt er iets op schijf
     with tarfile.open(zpath, "r:gz") as t:
@@ -636,7 +635,7 @@ class Updater:
             notices = self._notices(releases)
         except UpdateError as e:
             cand, err = None, (e.text, e.values)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - wat er ook misgaat: melden, de app draait door
             cand, err = None, (N_("GitHub is niet bereikbaar: {err}"), {"err": str(e)})
         with self.lock:
             self.checked = int(time.time())
@@ -658,7 +657,7 @@ class Updater:
             return {}
         try:
             return notices_for(fetch_manifest(stable), self.version, stable)
-        except Exception as e:  # dan geen pop-up; de gewone melding rechtsboven blijft
+        except Exception as e:  # noqa: BLE001 - dan geen pop-up; de gewone melding rechtsboven blijft
             log.warning(tr("Meldingen bij versie {v} niet gelezen: {err}", v=stable["version"], err=str(e)))
             return {}
 
@@ -803,7 +802,7 @@ class Updater:
             log.info(tr("Versie {v} staat klaar, Spotvervanger start opnieuw...", v=ver))
             self._set(phase="restart")
             self._restart()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - wat er ook misgaat: melden en bij de huidige versie blijven
             err = (e.text, e.values) if isinstance(e, UpdateError) else (N_("Bijwerken mislukt: {err}"),
                                                                          {"err": str(e)})
             log.warning(tr("Bijwerken naar {v} mislukt: {err}", v=ver, err=fmt(*err)))

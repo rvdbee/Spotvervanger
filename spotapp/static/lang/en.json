@@ -1234,5 +1234,10 @@
  "Stoppen": "Stop",
  "Vul hierboven eerst je Usenet-gegevens in en klik op Opslaan; SABnzbd neemt ze dan over.": "First fill in your Usenet details above and click Save; SABnzbd then takes them over.",
  "Zeker weten? Ook de wachtrij en geschiedenis van deze SABnzbd verdwijnen; je downloads blijven staan": "Are you sure? The queue and history of this SABnzbd disappear too; your downloads stay",
- "de API-key van SABnzbd (of kies bij Downloadprogramma de ingebouwde SABnzbd)": "the SABnzbd API key (or choose the built-in SABnzbd under Download program)"
+ "de API-key van SABnzbd (of kies bij Downloadprogramma de ingebouwde SABnzbd)": "the SABnzbd API key (or choose the built-in SABnzbd under Download program)",
+ "De server antwoordt te traag": "The server answers too slowly",
+ "Deze zoekopdracht duurt te lang en is gestopt. Zoek met minder woorden, of met langere woorden.": "This search takes too long and was stopped. Search with fewer words, or with longer words.",
+ "Te veel zoekwoorden: een zoekopdracht mag uit hooguit {n} woorden bestaan.": "Too many search words: a search can have at most {n} words.",
+ "Onverwachte fout bij het ophalen van omschrijvingen": "Unexpected error while fetching descriptions",
+ "Op de poort van de ingebouwde SABnzbd luistert een ander programma. Start de ingebouwde SABnzbd bij Instellingen > Downloadprogramma: hij kiest dan een andere poort.": "Another program is listening on the port of the built-in SABnzbd. Start the built-in SABnzbd under Settings > Download program: it then picks another port."
 }

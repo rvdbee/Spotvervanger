@@ -32,6 +32,11 @@ voor als je terug wilt.
 Starten: SABnzbd.exe -d -f <sabnzbd.ini> -b 0. Met -d toont SABnzbd geen pictogram in het systeemvak en geen
 foutvensters. Draait hij al (hij mocht doordraaien, of de app is opnieuw gestart), dan neemt de app hem over.
 Stoppen gaat via de API van SABnzbd (mode=shutdown), zodat hij zijn wachtrij netjes bewaart.
+
+Overnemen doet de app alleen bij zijn eigen SABnzbd (sinds 10.0b3). Vóór er iets naar de poort gaat, kijkt de app
+welk programma daar luistert: alleen als dat SABnzbd.exe uit de eigen map program is, krijgt het de API-key en je
+Usenet-gegevens. Luistert er iets anders (of is niet vast te stellen wat), dan krijgt het niets, en start de
+ingebouwde SABnzbd op een andere poort.
 """
 from __future__ import annotations
 
@@ -87,6 +92,8 @@ _VERSION = re.compile(r"[0-9][0-9A-Za-z.]{0,30}")
 
 NOT_INSTALLED = N_("De ingebouwde SABnzbd is nog niet opgehaald. Ga naar Instellingen > Downloadprogramma en klik "
                    "op 'SABnzbd ophalen en instellen'.")
+FOREIGN = N_("Op de poort van de ingebouwde SABnzbd luistert een ander programma. Start de ingebouwde SABnzbd bij "
+             "Instellingen > Downloadprogramma: hij kiest dan een andere poort.")
 BUSY = N_("Er is al iets bezig met de ingebouwde SABnzbd. Wacht tot dat klaar is.")
 STARTING = N_("De ingebouwde SABnzbd start nog. Even geduld.")
 STOPPED = N_("De ingebouwde SABnzbd is gestopt. Hij start vanzelf als je een spot verstuurt.")
@@ -315,6 +322,83 @@ def port_free(port: int) -> bool:
         s.close()
 
 
+_lookup_failed = -60.0  # wanneer het opzoeken voor het laatst mislukte (zie listener_exe)
+
+
+def _listeners(port: int) -> list[int]:
+    """De processen (process-id's) die op deze pc op deze TCP-poort luisteren, op 127.0.0.1 of op alle adressen
+    (IPv4: daarlangs praat de app met SABnzbd). Alleen Windows."""
+    import ctypes
+    from ctypes import wintypes
+    get = ctypes.WinDLL("iphlpapi", use_last_error=True).GetExtendedTcpTable
+    get.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG, ctypes.c_int,
+                    wintypes.ULONG]
+    get.restype = wintypes.DWORD
+    family, listeners_with_pid, too_small = 2, 3, 122  # AF_INET, TCP_TABLE_OWNER_PID_LISTENER, ERROR_INSUFFICIENT_BUFFER
+    size = wintypes.DWORD(0)
+    get(None, ctypes.byref(size), False, family, listeners_with_pid, 0)  # zegt hoeveel ruimte er nodig is
+    for _ in range(5):  # de tabel kan tussen twee aanroepen groeien
+        buf = ctypes.create_string_buffer(size.value + 4096)
+        size = wintypes.DWORD(len(buf))
+        err = get(buf, ctypes.byref(size), False, family, listeners_with_pid, 0)
+        if err == 0:
+            break
+        if err != too_small:
+            raise OSError(err, "GetExtendedTcpTable")
+    else:
+        raise OSError(too_small, "GetExtendedTcpTable")
+    raw = buf.raw
+    # MIB_TCPTABLE_OWNER_PID: het aantal rijen, dan per rij zes getallen van 4 bytes: toestand, lokaal adres, lokale
+    # poort (in de eerste twee bytes, hoogste eerst), adres en poort van de andere kant, en het process-id
+    count = min(int.from_bytes(raw[:4], "little"), (len(raw) - 4) // 24)
+    pids = []
+    for i in range(count):
+        row = raw[4 + 24 * i:28 + 24 * i]
+        if int.from_bytes(row[8:10], "big") == port and row[4:8] in (b"\x7f\x00\x00\x01", b"\x00\x00\x00\x00"):
+            pids.append(int.from_bytes(row[20:24], "little"))
+    return pids
+
+
+def _image(pid: int) -> str:
+    """Het programma (volledig pad) van een proces, of "" als dat niet op te vragen is (bijvoorbeeld een proces
+    van een andere gebruiker). Alleen Windows."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                               ctypes.POINTER(wintypes.DWORD)]
+    k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+    handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        size = wintypes.DWORD(32768)
+        buf = ctypes.create_unicode_buffer(size.value)
+        return buf.value if k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)) else ""
+    finally:
+        k32.CloseHandle(handle)
+
+
+def listener_exe(port: int) -> str:
+    """Het programma (volledig pad) dat op deze pc op deze poort luistert. "" als er niets luistert, als niet
+    vast te stellen is welk programma het is, of als er meer dan één programma luistert."""
+    global _lookup_failed
+    if sys.platform != "win32":
+        return ""
+    try:
+        found = {_image(pid) for pid in _listeners(port)}
+    except Exception:  # noqa: BLE001 - niet vast te stellen: dan geldt het als een ander programma
+        if time.monotonic() - _lookup_failed > 60:  # de app vraagt dit vaak: niet elke keer in het logboek
+            _lookup_failed = time.monotonic()
+            log.exception("Niet vast te stellen welk programma op poort %s luistert", port)
+        return ""
+    return found.pop() if len(found) == 1 else ""
+
+
 def launch_exe(exe: Path, ini: Path):
     """SABnzbd.exe starten, los van het venster van Spotvervanger. Niets van buiten in de opdracht: het programma
     en de map liggen vast. De omgeving van de app (SPOTAPP_..., PYTHON...) gaat niet mee."""
@@ -375,7 +459,7 @@ class ConsoleClose:
 class SabEmbed:
     """De ingebouwde SABnzbd van één installatie van Spotvervanger (één map data)."""
 
-    def __init__(self, db, data: Path, demo: bool = False, fetch=None, launch=None, downloads=None):
+    def __init__(self, db, data: Path, demo: bool = False, fetch=None, launch=None, downloads=None, owner=None):
         self.db = db
         self.root = Path(data) / FOLDER
         self.ini = self.root / INI
@@ -384,6 +468,7 @@ class SabEmbed:
         self._fetch = fetch or download         # de tests geven hier een nagemaakte download en SABnzbd
         self._launch = launch or launch_exe
         self._downloads = downloads or downloads_folder
+        self._owner = owner or listener_exe     # welk programma luistert op een poort (zie ours)
         self.language = "nl"
         self.lock = threading.Lock()
         self.phase = ""                         # "", "download", "unpack", "start", "stop" of "remove"
@@ -462,11 +547,38 @@ class SabEmbed:
         return str(path if path.is_absolute() else self.root / path)
 
     # --- praten met SABnzbd ---
+    def ours(self) -> bool:
+        """Is wat er op onze poort luistert onze eigen SABnzbd: SABnzbd.exe uit de map program van deze
+        installatie (welke versie maakt niet uit)? Een ander programma dat de poort pakte terwijl SABnzbd uit
+        stond, krijgt zo nooit de API-key of je Usenet-gegevens. Vergeleken wordt het bestand zelf, niet hoe het
+        pad geschreven is."""
+        port = self.port()
+        exe = self._owner(port) if port else ""
+        if not exe:
+            return False
+        try:
+            return any(os.path.samefile(exe, folder / EXE) for folder in (self.root / PROGRAM).iterdir()
+                       if (folder / EXE).is_file())
+        except OSError:
+            return False
+
+    def listening(self) -> bool:
+        """Luistert onze eigen SABnzbd op zijn poort? Zonder hem iets te vragen (zie running)."""
+        port = self.port()
+        return bool(port and self.installed()) and not port_free(port) and self.ours()
+
+    def check_listener(self) -> None:
+        """Vóór er iets met de API-key naar de poort gaat: luistert daar een ander programma, dan niet."""
+        port = self.port()
+        if port and not port_free(port) and not self.ours():
+            raise EmbedError(FOREIGN)
+
     def _call(self, data: dict, timeout: float = 15) -> dict:
         """Eén aanroep van de API. Altijd als formulier (POST): de API-key en het wachtwoord van je Usenet-server
         staan dan nooit in een adres, dus ook niet in een logboek. Rechtstreeks naar 127.0.0.1, nooit via een
-        proxy die op de pc is ingesteld."""
+        proxy die op de pc is ingesteld. En alleen naar onze eigen SABnzbd (zie ours)."""
         url, key = self.link()
+        self.check_listener()
         if self._client is None:
             self._client = httpx.Client(trust_env=False)
         try:
@@ -493,10 +605,8 @@ class SabEmbed:
             return False
 
     def running(self) -> bool:
-        port = self.port()
-        if not port or not self.installed() or port_free(port):
-            return False
-        return self.ping()
+        """Draait onze SABnzbd, en antwoordt hij (één aanroep van zijn API)?"""
+        return self.listening() and self.ping()
 
     # --- starten en stoppen ---
     def _set(self, **kw) -> None:
@@ -545,23 +655,27 @@ class SabEmbed:
         with self._proc_lock:
             self._prepare_ini()
             if not self.running():
-                self._pick_port()
-                log.info(tr("De ingebouwde SABnzbd {v} starten...", v=version))
-                try:
-                    self._proc = self._launch(self.program(version) / EXE, self.ini)
-                except OSError as e:
-                    raise EmbedError(_nl(N_("De ingebouwde SABnzbd start niet: {err}"), err=str(e))) from None
-                self._wait_up(wait)
+                if self.listening():
+                    # Onze SABnzbd luistert wel, maar antwoordt (nog) niet: wachten, geen tweede ernaast starten
+                    self._wait_up(wait)
+                else:
+                    self._pick_port()
+                    log.info(tr("De ingebouwde SABnzbd {v} starten...", v=version))
+                    try:
+                        self._proc = self._launch(self.program(version) / EXE, self.ini)
+                    except OSError as e:
+                        raise EmbedError(_nl(N_("De ingebouwde SABnzbd start niet: {err}"), err=str(e))) from None
+                    self._wait_up(wait)
             self.configure()
 
     def _wait_up(self, wait: float) -> None:
         deadline = time.monotonic() + wait
         while True:
-            if not port_free(self.port()) and self.ping():
+            if self.running():
                 return
             code = self._proc.poll() if self._proc is not None else None
-            if code is not None and port_free(self.port()):
-                break  # al gestopt, en niets luistert
+            if code is not None and not self.listening():
+                break  # al gestopt, en op de poort luistert niets (of iets anders dan onze SABnzbd)
             if time.monotonic() >= deadline:
                 break
             time.sleep(0.4)
@@ -572,7 +686,7 @@ class SabEmbed:
         """Netjes stoppen via de API van SABnzbd. True als hij daarna niet meer draait."""
         wait = STOP_WAIT if wait is None else wait
         with self._proc_lock:
-            if not self.running():
+            if not self.listening():
                 return True
             log.info(tr("De ingebouwde SABnzbd stoppen..."))
             try:
@@ -582,16 +696,16 @@ class SabEmbed:
             deadline = time.monotonic() + wait
             while time.monotonic() < deadline:
                 gone = self._proc is None or self._proc.poll() is not None
-                if gone and port_free(self.port()):
+                if gone and not self.listening():
                     self._proc = None
                     return True
                 time.sleep(0.3)
-            return not self.running()
+            return not self.listening()
 
     def ask_to_stop(self) -> None:
         """Alleen vragen te stoppen, zonder te wachten (het venster wordt gesloten en Windows wacht niet)."""
         try:
-            if self.port() and not port_free(self.port()):
+            if self.listening():
                 self._call({"mode": "shutdown"}, timeout=3)
         except EmbedError:
             pass

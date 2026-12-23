@@ -67,8 +67,10 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   in deze versie van Spotvervanger vastliggen (`PINNED` in `spotapp/sabembed.py`; die versie is zelf ondertekend, zie
   hierboven). Klopt er iets niet, dan wordt er niets uitgepakt of gestart. Bij het uitpakken komen alleen bestanden
   binnen de eigen map terecht, met een grens aan aantal en grootte. SABnzbd luistert alleen op `127.0.0.1`, krijgt
-  een eigen willekeurige API-key en zoekt zelf niet naar nieuwe versies. Ophalen, bijwerken en verwijderen kan
-  alleen op de pc zelf of na inloggen.
+  een eigen willekeurige API-key en zoekt zelf niet naar nieuwe versies. De app geeft die API-key en je
+  Usenet-gegevens alleen aan zijn eigen SABnzbd: hij vraagt eerst aan Windows welk programma er op de poort
+  luistert. Is dat iets anders dan de `SABnzbd.exe` uit de eigen map, dan krijgt het niets en start SABnzbd op een
+  andere poort. Ophalen, bijwerken en verwijderen kan alleen op de pc zelf of na inloggen.
 - **Meldingen bij beveiligingsupdates** (vanaf 9.1): de melding midden in beeld komt uit het ondertekende manifest
   van de nieuwste gewone versie, nooit van een bèta. Er wordt niets gedwongen geïnstalleerd.
 - **Geschiedenis wissen** (vanaf 9.1): wat je wist, wordt ook in het databasebestand overschreven (SQLite
@@ -114,8 +116,10 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   alleen verborgen, en het geeft geen toegang tot je sleutel of je pc. Dit zit in het Spotnet-protocol zelf.
 - Bij Spotnet wordt een naam niet gecontroleerd: iedereen kan een reactie plaatsen onder elke naam, en de waardering
   bij een reactie staat in de message-id, die de plaatser zelf kiest. De app controleert de handtekening van
-  reacties daarom niet bij het tonen; een reactie zegt niets over wie hem echt schreef. Reacties worden als gewone
-  tekst getoond, zonder HTML of scripts.
+  reacties daarom niet bij het tonen; een reactie zegt niets over wie hem echt schreef. Reacties en omschrijvingen
+  worden als tekst getoond: HTML en scripts uit een bericht komen nooit op de pagina. De app maakt zelf alleen de
+  opmaak die Spotnet ook kent (vet, cursief, onderstreept, citaten en smileys, en in omschrijvingen een link naar
+  een adres dat met `http://` of `https://` begint).
 - Het pakket voor de Mac (vanaf 10.0) is niet ondertekend of gecontroleerd door Apple (geen Developer ID, geen
   notarisatie): daar is een betaald ontwikkelaarsaccount op naam voor nodig. macOS vraagt daarom één keer of je het
   programma wilt toestaan. Start je `start.sh`, dan haalt die het kenmerk *van internet gedownload* van de map `app`
@@ -197,7 +201,10 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   version of Spotvervanger (`PINNED` in `spotapp/sabembed.py`; that version is itself signed, see above). If anything
   does not match, nothing is unpacked or started. Unpacking only puts files inside its own folder, with a limit on
   number and size. SABnzbd only listens on `127.0.0.1`, gets its own random API key and does not check for new
-  versions by itself. Downloading, updating and removing it is only possible on the PC itself or after logging in.
+  versions by itself. The app only gives that API key and your Usenet details to its own SABnzbd: it first asks
+  Windows which program is listening on the port. If that is anything other than the `SABnzbd.exe` from its own
+  folder, it gets nothing and SABnzbd starts on another port. Downloading, updating and removing it is only possible
+  on the PC itself or after logging in.
 - **Security update notices** (from 9.1): the notice in the middle of the screen comes from the signed manifest of
   the newest regular version, never from a beta. Nothing is ever installed by force.
 - **Clear history** (from 9.1): what you clear is also overwritten in the database file (SQLite `secure_delete`),
@@ -242,8 +249,10 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   hidden, and it gives no access to your key or your PC. This is part of the Spotnet protocol itself.
 - In Spotnet names are not checked: anyone can post a comment under any name, and the rating of a
   comment is in its message-id, which the poster chooses. That is why the app does not check comment signatures
-  when showing them; a comment says nothing about who really wrote it. Comments are shown as plain text, without
-  HTML or scripts.
+  when showing them; a comment says nothing about who really wrote it. Comments and descriptions are shown as
+  text: HTML and scripts from a message never reach the page. The app itself only makes the formatting Spotnet
+  knows too (bold, italic, underline, quotes and smileys, and in descriptions a link to an address that starts with
+  `http://` or `https://`).
 - The package for the Mac (from 10.0) is not signed or checked by Apple (no Developer ID, no notarisation): that
   takes a paid developer account in a personal name. That is why macOS asks once whether you want to allow the
   program. When you run `start.sh`, it removes the *downloaded from the internet* mark from the `app` folder and from

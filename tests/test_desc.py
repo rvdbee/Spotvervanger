@@ -2,7 +2,6 @@
 
 Alle spots hier zijn verzonnen; de nep-server (fake_nntp) geeft hun koppen met de Spotnet-XML.
 """
-import json
 import os
 import sqlite3
 import time
@@ -249,10 +248,8 @@ def test_hold_reason_from_sync_and_sab(world, monkeypatch):
         def sync_phase(self):
             return self.phase if self.busy else ""
 
-        def downloader(self):  # het gekozen downloadprogramma (sinds 9.5: SABnzbd of NZBGet)
-            return self
-
-        def queue(self):  # noqa: F811 - nep-SABnzbd
+        def queue(self, max_age=0.0):  # noqa: F811 - de wachtrij van het gekozen downloadprogramma
+            assert max_age > 0  # een antwoord dat de pagina net al kreeg, is goed genoeg
             return Svc.q
 
     Svc.q = {"paused": False, "status": "Idle", "slots": []}

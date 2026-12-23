@@ -230,6 +230,8 @@ async function loadList(append = false) {
   } catch (err) {
     if (append && seq === loadSeq) { moreBusy = false; renderMore(); }
     if (err.name === "AbortError") return;
+    // Mislukt (bijvoorbeeld een zoekopdracht die de app heeft gestopt): er wordt niet meer gezocht
+    if (!append && seq === loadSeq) $("#list-count").textContent = "";
     throw err;
   } finally {
     if (append && seq !== loadSeq) moreBusy = false;
@@ -662,14 +664,19 @@ function bbcode(html) {
 // de codes erin). Daarbovenop wat vooral in omschrijvingen staat: [url=adres]tekst[/url] en [url]adres[/url] worden
 // een link, maar alleen naar http of https; al het andere blijft gewone tekst. Codes voor kleur, grootte, lettertype
 // en uitlijning vallen weg; de tekst ertussen blijft staan. Werkt net als bbcode() op al ontsnapte tekst.
+// Sinds 10.0b3 komt een link er als laatste in: eerst staat er een merkteken op zijn plek (twee tekens die in de
+// tekst zelf niet voorkomen: ze worden er vooraf uit gehaald), zodat de overige opmaak nooit binnen het adres werkt.
 const DESC_URL = /\[url(?:=(?:&quot;)?([^\]]*?)(?:&quot;)?)?\]([\s\S]*?)\[\/url\]/gi;
 const DESC_DROP = /\[\/?(?:color|size|font|center|left|right|align)(?:=[^\]]*)?\]/gi;
 function descHtml(text) {
-  const html = esc(text).replace(DESC_DROP, "").replace(DESC_URL, (m, addr, label) => {
-    const url = (addr || label).trim(), shown = label.trim() || url;
-    return /^https?:\/\/\S+$/i.test(url) ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${shown}</a>` : shown;
+  const links = [];
+  const html = esc(String(text ?? "").replace(/[\uE000\uE001]/g, "")).replace(DESC_DROP, "").replace(DESC_URL, (m, addr, label) => {
+    const url = (addr || label).trim(), shown = label.trim();
+    if (!/^https?:\/\/\S+$/i.test(url)) return shown || url;
+    links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${addr && shown ? bbcode(smileys(shown)) : url}</a>`);
+    return `\uE000${links.length - 1}\uE001`;
   });
-  return bbcode(smileys(html));
+  return bbcode(smileys(html)).replace(/\uE000(\d+)\uE001/g, (m, i) => links[i]);
 }
 
 // Reacties worden alleen op verzoek opgehaald (knop), daarna staan ze bewaard.

@@ -14,13 +14,17 @@ Wat er gebeurt, precies zoals bij een gebruiker:
 3. nakijken: de handtekening van SABnzbd.exe (Authenticode), dat hij alleen op 127.0.0.1 luistert, dat de
    Usenet-server en de downloadmappen erin staan, dat hij niet zelf naar updates kijkt;
 4. een NZB in de wachtrij: de app laat die zien; stoppen en starten vanuit de app: de wachtrij is er nog;
-5. de app opnieuw starten zoals na bijwerken (code 75): SABnzbd draait door en wordt overgenomen;
-6. het zwarte venster sluiten: SABnzbd stopt mee. Dat gaat met het gewone zwarte venster van Windows (conhost):
+5. een ander programma gaat op de poort van SABnzbd luisteren terwijl die uit staat, en antwoordt zoals SABnzbd:
+   het krijgt geen enkel verzoek van de app (de app zoekt bij Windows op welk programma er luistert), en SABnzbd
+   start daarna op een andere poort, met dezelfde wachtrij;
+6. de app opnieuw starten zoals na bijwerken (code 75): SABnzbd draait door en wordt overgenomen;
+7. het zwarte venster sluiten: SABnzbd stopt mee. Dat gaat met het gewone zwarte venster van Windows (conhost):
    start je een programma in een nieuw venster, dan geeft Windows 11 en Server 2025 het door aan Windows Terminal,
    en dat venster is van buitenaf niet te sluiten zoals een gebruiker het kruisje aanklikt;
-7. de app weer starten: SABnzbd start vanzelf mee; daarna verwijderen: alles van SABnzbd weg, downloads blijven.
+8. de app weer starten: SABnzbd start vanzelf mee; daarna verwijderen: alles van SABnzbd weg, downloads blijven.
 """
 import ctypes
+import http.server
 import json
 import os
 import re
@@ -29,6 +33,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -130,6 +135,43 @@ def alive(pid: int) -> bool:
 def running(*names: str) -> list[str]:
     out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout.lower()
     return [n for n in names if f'"{n.lower()}"' in out]
+
+
+class Stranger:
+    """Een ander programma op de poort van SABnzbd (hier: deze test zelf, dus python.exe). Het antwoordt op alles
+    zoals SABnzbd zou doen en onthoudt wat het kreeg."""
+
+    def __init__(self, port: int):
+        got = self.got = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                got.append(f"{self.command} {self.path.split('?')[0]} ({length} bytes)")
+                if length:
+                    self.rfile.read(length)
+                data = json.dumps({"status": True, "version": "5.2.0", "categories": ["*"], "queue": {"slots": []},
+                                   "config": {"servers": [], "misc": {}}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = answer
+
+        class Server(http.server.ThreadingHTTPServer):
+            allow_reuse_address = False  # onder Windows zou de poort anders ook te delen zijn
+
+        self.server = Server(("127.0.0.1", port), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 def lan_address() -> str:
@@ -360,6 +402,43 @@ def run(built: Path) -> None:
         if [s["name"] for s in queue["slots"]] != ["Proef van Spotvervanger"]:
             raise Failed(f"De wachtrij is niet bewaard: {queue}")
 
+        step("Een ander programma op de poort van SABnzbd krijgt niets; SABnzbd gaat naar een andere poort")
+        call("POST", "/sabnzbd/stop")
+        wait_for(lambda: not call("GET", "/sabnzbd")["phase"], "stoppen is klaar", 60)
+        wait_for(lambda: not sab_pids() and not listening(port), "SABnzbd.exe is gestopt en de poort is vrij", 30)
+        stranger = wait_for(lambda: Stranger(port), "de poort van SABnzbd is over te nemen", 20)
+        try:
+            if not listening(port):
+                raise Failed("Het andere programma luistert niet op de poort van SABnzbd")
+            queue, test, info = call("GET", "/queue"), call("GET", "/test/sab"), call("GET", "/sabnzbd")
+            if queue.get("ok") or not queue.get("down") or test.get("ok") or info["running"]:
+                raise Failed(f"De app ziet het andere programma aan voor SABnzbd: {queue}, {test}, {info}")
+            # Andere Usenet-gegevens: die geeft de app door aan SABnzbd zodra die draait, niet aan iets anders
+            call("POST", "/settings", {"nntp_user": "derde gebruiker", "nntp_pass": "Nog geheimer #2"})
+            time.sleep(3)
+            if stranger.got:
+                raise Failed(f"Het andere programma kreeg verzoeken van de app: {stranger.got}")
+            call("POST", "/sabnzbd/start")
+            info = wait_for(lambda: (lambda i: i if not i["phase"] else None)(call("GET", "/sabnzbd")),
+                            "starten naast het andere programma is klaar", 180)
+            moved = int(read_misc(ini)["port"])
+            if not info["running"] or info["error"] or moved == port or info["url"] != f"http://127.0.0.1:{moved}":
+                raise Failed(f"SABnzbd is niet naar een andere poort gegaan: {info}, poort {moved} (was {port})")
+            queue = wait_for(lambda: (lambda x: x if x.get("ok") else None)(call("GET", "/queue")),
+                             "de wachtrij is terug op de nieuwe poort", 30)
+            if [s["name"] for s in queue["slots"]] != ["Proef van Spotvervanger"]:
+                raise Failed(f"De wachtrij is niet bewaard: {queue}")
+            wait_for(lambda: sab(ini, mode="get_config", section="servers")["config"]["servers"][0]["username"]
+                     == "derde gebruiker", "de nieuwe gebruikersnaam staat in de echte SABnzbd", 30)
+            if stranger.got:
+                raise Failed(f"Het andere programma kreeg verzoeken van de app: {stranger.got}")
+            if len(sab_pids()) != 1 or app.pushes() != 3:
+                raise Failed(f"Verwacht één SABnzbd.exe en 3 keer doorgeven: {sab_pids()}, {app.pushes()} keer")
+            print(f"Het andere programma op poort {port} kreeg niets; SABnzbd luistert nu op poort {moved}", flush=True)
+            port = moved
+        finally:
+            stranger.close()
+
         step("De app opnieuw starten zoals na bijwerken: SABnzbd draait door en wordt overgenomen")
         pid = sab_pids()
         call("POST", "/restart")
@@ -415,8 +494,8 @@ def run(built: Path) -> None:
             raise Failed(f"De wachtrij is niet bewaard: {queue}")
         # Stoppen, starten, overnemen en meestarten: de gegevens stonden er al, dus niets opnieuw gestuurd (bij elke
         # keer doorgeven verbindt SABnzbd opnieuw met de server)
-        if app.pushes() != 2:
-            raise Failed(f"De Usenet-gegevens zijn {app.pushes()} keer doorgegeven, verwacht 2 keer")
+        if app.pushes() != 3:
+            raise Failed(f"De Usenet-gegevens zijn {app.pushes()} keer doorgegeven, verwacht 3 keer")
 
         step("Verwijderen: alles van SABnzbd weg, de downloadmap blijft")
         call("DELETE", "/sabnzbd")

@@ -24,7 +24,7 @@ import time
 import zlib
 from pathlib import Path
 
-from .i18n import tr
+from .i18n import N_, tr
 from .releases import clean_rel, parse_release, normalize_key
 from .runtime import keep_private
 from .spotnet import (SpotHeader, CATEGORIES, categorize, Withdrawal, dutch_of, genre_of, key_fingerprint, spotter_id,
@@ -372,7 +372,7 @@ def parse_settings(rows) -> dict:
             continue  # instelling uit een oudere versie
         try:
             value = json.loads(value)
-        except Exception:
+        except Exception:  # noqa: BLE001 - geen JSON: dan de waarde zoals hij er staat
             pass
         out[key] = _typed(DEFAULT_SETTINGS[key], value)
     return out
@@ -412,9 +412,109 @@ def _fts_terms(word: str) -> list[str]:
     return [t for t in re.split(r"[\W_]+", word) if t]
 
 
+# --- grenzen aan een zoekopdracht (sinds 10.0b3) ---
+# Een gewone zoekopdracht kost een paar honderdsten van een seconde, ook met miljoenen spots. Voor het uitzonderlijke
+# geval dat het zoeken veel langer zou duren, zijn er een maximum aan woorden en een tijdsgrens. Beide ruim: wie
+# gewoon zoekt, komt er nooit aan.
+SEARCH_SECONDS = 30.0       # zo lang mag het zoeken in titel, afzender en tag duren
+MAX_SEARCH_TERMS = 50       # uit zoveel woorden mag een zoekopdracht bestaan (een geplakte releasenaam telt er ~20)
+TOO_SLOW = N_("Deze zoekopdracht duurt te lang en is gestopt. Zoek met minder woorden, of met langere woorden.")
+TOO_MANY = N_("Te veel zoekwoorden: een zoekopdracht mag uit hooguit {n} woorden bestaan.")
+
+
+class SearchError(Exception):
+    """Een zoekopdracht die de app niet (verder) uitvoert. `text` is een melding voor de interface (Nederlands;
+    app.py vertaalt hem), `values` wat daarin wordt ingevuld. `slow`: afgebroken omdat het te lang duurde."""
+
+    def __init__(self, text: str, slow: bool = False, **values):
+        super().__init__(text)
+        self.text, self.slow, self.values = text, slow, values
+
+
+def search_terms(q: str) -> tuple[list[str], list[str]]:
+    """De woorden van een zoekopdracht zoals de zoekindex ze ziet: (moeten erin staan, mogen er niet in staan).
+    Elk woord één keer (hoofdletters maken niet uit): hetzelfde woord nog eens vragen verandert de uitkomst niet."""
+    pos: dict[str, str] = {}
+    neg: dict[str, str] = {}
+    for w in q.split():
+        minus = w.startswith("-") and len(w) > 1
+        for t in _fts_terms(w[1:] if minus else w):
+            (neg if minus else pos).setdefault(t.casefold(), t)
+    return list(pos.values()), list(neg.values())
+
+
+def check_search(q: str) -> None:
+    """SearchError als de zoekopdracht uit te veel woorden bestaat."""
+    pos, neg = search_terms(q)
+    if max(len(pos) + len(neg), len(q.split())) > MAX_SEARCH_TERMS:
+        raise SearchError(TOO_MANY, n=MAX_SEARCH_TERMS)
+
+
+class Watch:
+    """Breekt af wat er op een verbinding loopt als dat langer duurt dan `seconds`:
+
+        with Watch(conn, 20) as watch:
+            rows = conn.execute(...).fetchall()   # sqlite3.OperationalError ("interrupted") als het te lang duurt
+
+    `hit` zegt daarna of de tijd om was. Dit gaat via interrupt() van SQLite, vanuit een eigen draadje. Een
+    voortgangsfunctie (set_progress_handler) is hier niet genoeg: die komt alleen tussen de stappen van een
+    opdracht aan de beurt, en een zware zoekopdracht zit soms seconden lang in één stap van de zoekindex.
+    Buiten het with-blok gebeurt er niets meer: een opdracht die daarna op dezelfde verbinding loopt, wordt nooit
+    afgebroken (interrupt() doet niets als er op dat moment geen opdracht loopt)."""
+
+    def __init__(self, conn: sqlite3.Connection, seconds: float):
+        self.conn, self.hit = conn, False
+        self._on = True
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+
+    def _fire(self) -> None:
+        with self._lock:
+            if self._on:
+                self.hit = True
+                self.conn.interrupt()
+
+    def __enter__(self) -> "Watch":
+        self._timer.start()
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        with self._lock:
+            self._on = False
+        self._timer.cancel()
+        return False
+
+
+CACHE_MB = 16        # geheugen voor pagina's per verbinding in de app zelf; lezen gaat vooral via MMAP_BYTES
+CACHE_MB_BULK = 64   # voor het proces dat spots ophaalt en voor importeren: daar wordt veel geschreven
+# Zoveel van het databasebestand leest SQLite rechtstreeks uit het geheugen van het besturingssysteem, zonder de
+# pagina's eerst naar zijn eigen cache te kopiëren. Tot 10.0b2 de eerste 512 MB; een database met een paar miljoen
+# spots is groter, en sorteren op titel of grootte las de rest dan via de (veel kleinere) cache. Nu het hoogste wat
+# SQLite toestaat (ruim 2 GB, zo is hij gebouwd); een groter getal vragen verandert niets.
+MMAP_BYTES = 0x7FFF0000
+
+
+class _Held:
+    """De verbinding van één draad (zie DB.conn). Eindigt de draad, dan ruimt Python dit object meteen op en gaat de
+    verbinding dicht. Zonder dit bleef zo'n verbinding open, met zijn cache, tot de vuilophaler van Python hem vond:
+    een sqlite3-verbinding verwijst naar zichzelf en verdwijnt dus niet vanzelf als niemand hem meer gebruikt."""
+    __slots__ = ("conn",)
+
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def __del__(self):
+        try:
+            self.conn.close()
+        except Exception:  # noqa: BLE001 - opruimen geeft zelf nooit een fout
+            pass
+
+
 class DB:
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, cache_mb: int = CACHE_MB):
         self.path = str(path)
+        self.cache_mb = cache_mb
         self.local = threading.local()
         self.fts = False
         c = self.conn()
@@ -424,17 +524,25 @@ class DB:
         keep_private(self.path, self.path + "-wal", self.path + "-shm")
 
     def conn(self) -> sqlite3.Connection:
-        c = getattr(self.local, "c", None)
-        if c is None:
+        """De verbinding van deze draad: elke draad heeft zijn eigen, en houdt die tot hij eindigt."""
+        held = getattr(self.local, "held", None)
+        if held is None:
             c = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+            held = self.local.held = _Held(c)
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA journal_mode=WAL")
             c.execute("PRAGMA synchronous=NORMAL")
-            c.execute("PRAGMA cache_size=-65536")       # 64 MB cache
-            c.execute("PRAGMA mmap_size=536870912")     # 512 MB memory-mapped lezen
+            c.execute(f"PRAGMA cache_size=-{int(self.cache_mb) << 10}")
+            c.execute(f"PRAGMA mmap_size={MMAP_BYTES}")
             c.execute("PRAGMA temp_store=MEMORY")
-            self.local.c = c
-        return c
+        return held.conn
+
+    def close(self) -> None:
+        """De verbinding van deze draad sluiten. Een volgende conn() maakt een nieuwe."""
+        held = getattr(self.local, "held", None)
+        if held is not None:
+            self.local.held = None
+            held.conn.close()
 
     # --- schema / migratie ---
     # Een migratie voegt alleen iets toe (kolom, tabel, index), zodat een vorige versie de database
@@ -1116,12 +1224,7 @@ class DB:
         (met prefix=True ook als begin van een langer woord), woorden met een - ervoor niet."""
         if not self.fts:
             return None
-        pos, neg = [], []
-        for w in q.split():
-            if w.startswith("-") and len(w) > 1:
-                neg += _fts_terms(w[1:])
-            else:
-                pos += _fts_terms(w)
+        pos, neg = search_terms(q)
         if not pos:
             return None
         quote = lambda t: '"' + t.replace('"', '""') + '"'
@@ -1159,6 +1262,8 @@ class DB:
         SORT_SQL; standaard nieuwste eerst); verder laden met `before` (id van de laatste spot, bij nieuwste eerst)
         of `offset` (bij een andere volgorde).
         Sinds 9.6.2: `new_also` = artikelnummers die bij `new_after` ook als nieuw tellen (zie late_since)."""
+        if q.strip():
+            check_search(q)  # te veel woorden: SearchError
         where: list[str] = ["s.hidden = 0"]  # geblokkeerde en (desgewenst) nieuwe afzenders niet
         args: list = []
         if extra:
@@ -1215,7 +1320,24 @@ class DB:
 
     def _query_main(self, q: str, cols: str, where: list[str], args: list, min_id: int, limit: int,
                     sort: str = "new", offset: int = 0, before: int = 0) -> list[dict]:
-        """Het gewone zoeken: in titel, afzender en tag (of zonder zoekwoorden: de nieuwste spots)."""
+        """Het gewone zoeken: in titel, afzender en tag (of zonder zoekwoorden: de nieuwste spots). Met zoekwoorden
+        hooguit SEARCH_SECONDS lang (dan SearchError); zonder zoekwoorden is er geen grens (een andere volgorde over
+        alle spots mag op een trage schijf best even duren)."""
+        if not q.strip():
+            return self._search(q, cols, where, args, min_id, limit, sort, offset, before, None)
+        with Watch(self.conn(), SEARCH_SECONDS) as watch:
+            try:
+                return self._search(q, cols, where, args, min_id, limit, sort, offset, before, watch)
+            except sqlite3.OperationalError:
+                if watch.hit:
+                    raise SearchError(TOO_SLOW, slow=True) from None
+                raise
+
+    def _search(self, q: str, cols: str, where: list[str], args: list, min_id: int, limit: int,
+                sort: str, offset: int, before: int, watch: Watch | None) -> list[dict]:
+        def late() -> None:  # de tijd liep af tussen twee opdrachten in: dan niet aan de volgende beginnen
+            if watch is not None and watch.hit:
+                raise SearchError(TOO_SLOW, slow=True)
         order = SORT_SQL.get(sort, SORT_SQL["new"])
         page = f" LIMIT ? OFFSET {int(offset)}" if offset else " LIMIT ?"
         exact = self.fts_match(q, prefix=False) if q.strip() else None
@@ -1233,10 +1355,14 @@ class DB:
                 if sort == "new":
                     rows = self.conn().execute(sql, [exact, min_id] + args + [limit]).fetchall()
                 if len(rows) < limit:
+                    late()
                     rows = self.conn().execute(sql, [self.fts_match(q, prefix=True), min_id] + args + [limit]).fetchall()
                 return [row_to_dict(r) for r in rows]
             except sqlite3.OperationalError:
-                pass  # ongeldige zoekexpressie: val terug op LIKE
+                if watch is not None and watch.hit:
+                    raise  # te lang bezig: niet nog eens proberen met het tragere LIKE
+                # ongeldige zoekexpressie: val terug op LIKE
+            late()
         if q.strip():
             ls, la = self._like_sql(q)
             where = where + ls
@@ -1347,15 +1473,21 @@ class DB:
         return max(low, (int(time.time()) - 31 * 86400) << ID_BITS)
 
     def new_show_keys(self, after: int, also: tuple = ()) -> set[str]:
+        """De series met een nieuwe spot (voor het series-overzicht)."""
         also = tuple(also)[:LATE_ASK]
         floor = self.new_id_floor(after, also)
         if floor is None:
             return set()
-        new = f"(artnum > ? OR artnum IN ({','.join('?' * len(also))}))" if also else "artnum > ?"
-        return {r[0] for r in self.conn().execute(
-            f"SELECT DISTINCT namekey FROM spots WHERE id >= ? AND {new} AND kind = 'serie' AND namekey != '' "
-            f"AND hidden = 0",
-            (floor, int(after), *also))}
+        # Via de index op artikelnummer, dus alleen langs de nieuwe spots (sinds 10.0b3). Zonder die aanwijzing koos
+        # SQLite de index op serienaam en liep het daarmee alle spots van de database langs.
+        sql = ("SELECT DISTINCT namekey FROM spots INDEXED BY ix_spots_art WHERE {new} AND id >= ? AND kind = 'serie' "
+               "AND namekey != '' AND hidden = 0")
+        c = self.conn()
+        keys = {r[0] for r in c.execute(sql.format(new="artnum > ?"), (int(after), floor))}
+        if also:
+            late = f"artnum IN ({','.join('?' * len(also))})"
+            keys |= {r[0] for r in c.execute(sql.format(new=late), (*also, floor))}
+        return keys
 
     # --- Mijn filters (sinds 9.3b6, zie filters.py); mappen sinds 9.6 ---
     def list_filters(self) -> list[dict]:
@@ -1687,7 +1819,7 @@ def row_to_dict(row: sqlite3.Row) -> dict:
         if isinstance(d.get(k), str):
             try:
                 d[k] = clean(json.loads(d[k]))
-            except Exception:
+            except Exception:  # noqa: BLE001 - onleesbaar: dan leeg
                 d[k] = {}
     if d.get("hcat") == 0 and isinstance(d.get("subcats"), dict) and isinstance(d.get("rel"), dict):
         # Nederlands volgens de categorie (sinds 9.6.4) telt net zo als Nederlands in de titel: voor het label in de

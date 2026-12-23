@@ -13,7 +13,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from .db import DB, HIDE_WITHDRAWN, ID_MASK, POSTED_ARTNUM, spot_id
+from .db import CACHE_MB_BULK, DB, HIDE_WITHDRAWN, ID_MASK, POSTED_ARTNUM, spot_id
 from .i18n import N_, fmt, tr
 from .nntp import NNTP, NNTPError, login_tip
 from .releases import Prefs
@@ -49,6 +49,7 @@ BACKFILL_FORWARD = 300              # ...en anders zo vaak (seconden) tussendoor
 # die naar de spot verwijzen, van een dag voor tot zoveel dagen na het plaatsen van de spot.
 COMMENT_DAYS = 30
 COMMENT_LEAD = 86400
+MAX_MARKS = 4096                    # zoveel meetpunten (artikelnummer, datum) onthoudt de app om reacties snel te vinden
 IMAGE_EXTS = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp"}
 
 
@@ -138,6 +139,11 @@ class NNTPPool:
                     else:
                         self._give(n)
                     raise
+                except BaseException:
+                    # Iets anders ging mis (of de app stopt), misschien halverwege een antwoord: deze verbinding
+                    # niet bewaren en niet open laten staan. Een provider staat er maar een paar tegelijk toe.
+                    n.close()
+                    raise
                 self._give(n)
                 return result
 
@@ -189,7 +195,7 @@ def _sync_child(db_path: str, cache_dir: str, stop_event) -> None:
     from .wintray import child_log
     child_log()  # zonder venster (systeemvak, 9.3b7): meldingen naar het logboek
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    db = DB(db_path)
+    db = DB(db_path, cache_mb=CACHE_MB_BULK)
     svc = SpotService(db, Path(cache_dir))
     svc._stop = stop_event
     svc.status.on_change = lambda d: db.runtime_set("sync", d)
@@ -218,11 +224,14 @@ class SpotService:
         self._sab: tuple[tuple[str, str], Sab] | None = None  # ((adres, API-key), koppeling), zie sab()
         self._sab_lock = threading.Lock()
         self._nzbget: tuple[tuple[str, str, str], NzbGet] | None = None  # ((adres, naam, wachtwoord), koppeling)
+        self._queue_seen: tuple | None = None  # (koppeling, wanneer, antwoord) van de laatst opgevraagde wachtrij
+        self._queue_lock = threading.Lock()
         self.embedded = None  # de ingebouwde SABnzbd (sabembed.SabEmbed, sinds 10.0); app.py zet hem, alleen Windows
         self._stop = threading.Event()
         self._ctx = multiprocessing.get_context("spawn")
         self._proc = None
         self._child_stop = None
+        self._start_lock = threading.Lock()        # start_sync: kijken of hij loopt en starten horen bij elkaar
         self.pool = NNTPPool(self.nntp)
         self._marks: list[tuple[int, int]] = []   # (artikelnummer, datum) in free.usenet, van eerdere metingen
         self._marks_lock = threading.Lock()
@@ -256,6 +265,7 @@ class SpotService:
             # De ingebouwde SABnzbd (sinds 10.0): adres en API-key uit zijn eigen sabnzbd.ini. Is hij nog niet
             # opgehaald, dan zegt de melding wat je moet doen. Altijd rechtstreeks, nooit via een ingestelde proxy.
             key = self.embedded.link()
+            self.embedded.check_listener()  # luistert er een ander programma op die poort: dan krijgt het niets
             options["trust_env"] = False
         else:
             if not s["sab_apikey"]:
@@ -287,6 +297,25 @@ class SpotService:
         if kind == dl.FOLDER:
             return NzbFolder(s["nzb_dir"])
         return self.sab()
+
+    def queue(self, max_age: float = 0.0) -> dict:
+        """De wachtrij van het downloadprogramma. Met max_age mag het een antwoord van hooguit zoveel seconden
+        oud zijn: de pagina vraagt de wachtrij elke 10 seconden op, en het ophalen van omschrijvingen (dat wacht
+        zolang er gedownload wordt) hoeft dat dan niet zelf nog eens te doen."""
+        target = self.downloader()
+        with self._queue_lock:
+            seen = self._queue_seen
+        if max_age and seen is not None and seen[0] is target and time.monotonic() - seen[1] <= max_age:
+            return seen[2]
+        try:
+            out = target.queue()
+        except Exception:
+            with self._queue_lock:
+                self._queue_seen = None  # niet bereikbaar: een ouder antwoord zegt dan niets meer
+            raise
+        with self._queue_lock:
+            self._queue_seen = (target, time.monotonic(), out)
+        return out
 
     def prefs(self) -> Prefs:
         s = self.db.settings()
@@ -736,15 +765,18 @@ class SpotService:
     def start_sync(self) -> bool:
         """Start het ophalen van spots op de achtergrond (apart proces). False als hij al loopt; is hij aan het
         aanvullen, dan haalt hij eerst de nieuwe spots op."""
-        if self.sync_running():
-            if self.sync_phase() == "backfill":
-                self.db.runtime_set(SYNC_NOW, int(time.time()))
-            return False
-        self._child_stop = self._ctx.Event()
-        self._proc = self._ctx.Process(target=_sync_child, name="spot-sync", daemon=True,
-                                       args=(self.db.path, str(self.cache_dir), self._child_stop))
-        self._proc.start()
-        return True
+        # Onder een slot (sinds 10.0b3): de knop Vernieuwen, Opslaan bij Instellingen en de planner kunnen dit
+        # tegelijk aanroepen, en zonder slot zagen ze dan alle drie 'loopt niet' en startten elk een eigen proces.
+        with self._start_lock:
+            if self.sync_running():
+                if self.sync_phase() == "backfill":
+                    self.db.runtime_set(SYNC_NOW, int(time.time()))
+                return False
+            self._child_stop = self._ctx.Event()
+            self._proc = self._ctx.Process(target=_sync_child, name="spot-sync", daemon=True,
+                                           args=(self.db.path, str(self.cache_dir), self._child_stop))
+            self._proc.start()
+            return True
 
     def sync_status(self) -> dict:
         """Voortgang voor de interface, met de melding in de taal van het verzoek."""
@@ -1079,6 +1111,8 @@ class SpotService:
                     i = bisect.bisect_left(self._marks, mark)
                     if i == len(self._marks) or self._marks[i][0] != mark[0]:
                         self._marks.insert(i, mark)
+                        if len(self._marks) > MAX_MARKS:  # om en om: het blijft een goede steekproef van de groep
+                            del self._marks[1::2]
                 return mark
             num += span
             span *= 4

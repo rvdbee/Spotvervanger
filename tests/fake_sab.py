@@ -12,8 +12,12 @@ en met een echte SABnzbd; de echte SABnzbd.exe wordt getest op Windows bij GitHu
 - get_cats, queue, addfile, fullstatus en shutdown.
 
 Wat hij kreeg, schrijft hij in admin/calls.json naast het ini-bestand, zodat een test dat kan nakijken.
+
+Met FAKE_SAB_SILENT=<seconden> in de omgeving luistert hij meteen, maar antwoordt hij pas na die tijd: zoals een
+SABnzbd die nog aan het starten is.
 """
 import json
+import os
 import socketserver
 import sys
 import threading
@@ -173,6 +177,10 @@ def main(argv: list[str]) -> int:
             Path(misc[key]).mkdir(parents=True, exist_ok=True)
     fake.save()  # SABnzbd vult het ini-bestand bij de eerste start zelf aan
     fake.log("luistert")
+    silent = float(os.environ.get("FAKE_SAB_SILENT") or 0)
+    if silent:
+        fake.log(f"antwoordt pas over {silent:g} s")
+        time.sleep(silent)
     fake.server.serve_forever()
     fake.server.server_close()
     fake.log("gestopt")
