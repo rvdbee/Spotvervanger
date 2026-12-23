@@ -89,7 +89,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]  # macOS sinds 10.0
+        # macOS sinds 10.0, op een Intel-Mac: de job 'package' draait alle tests ook op een Mac met Apple Silicon
+        # (met de Python uit het pakket). Zo wacht er maar één job op de arm64-Macs van GitHub, waar het druk kan
+        # zijn; krijgt een job daar binnen een kwartier geen runner, dan breekt GitHub hem af.
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
         python: ["3.14"]
         include:
           - os: ubuntu-latest
