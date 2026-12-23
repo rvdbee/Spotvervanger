@@ -334,14 +334,21 @@ def test_withdrawal_uses_stored_key_and_respects_signature(tmp_path):
 
 
 def test_insert_is_not_slower_with_many_keys(tmp_path):
-    """Grove controle: 20.000 spots van 2.000 spotters invoegen blijft binnen een paar seconden (de echte meting
-    gaat met het meetprogramma op een echte database)."""
-    db = DB(tmp_path / "snel.db")
-    keys = [os.urandom(48) for _ in range(2000)]
-    hdrs = [spotnet.SpotHeader(messageid=f"s{i}@x", title=f"Film.{i}.2026.1080p", poster=f"P{i % 2000}",
-                               stamp=NOW - i, artnum=i + 1, key=keys[i % 2000], sig=SIG_VALID) for i in range(20000)]
-    t0 = time.perf_counter()
-    for i in range(0, len(hdrs), 2500):
-        db.add_spots(hdrs[i:i + 2500], spotnet.genre_of)
-    assert time.perf_counter() - t0 < 20
+    """20.000 spots van 2.000 spotters invoegen kost niet wezenlijk meer dan dezelfde spots van één spotter (de echte
+    meting gaat met het meetprogramma op een echte database). Sinds 10.0b3 een verhouding in plaats van een vaste
+    tijd: zo zegt de test hetzelfde op een snelle en op een trage computer."""
+    def insert(name: str, spotters: int, count: int = 20000):
+        db = DB(tmp_path / name)
+        keys = [os.urandom(48) for _ in range(spotters)]
+        hdrs = [spotnet.SpotHeader(messageid=f"s{i}@x", title=f"Film.{i}.2026.1080p", poster=f"P{i % spotters}",
+                                   stamp=NOW - i, artnum=i + 1, key=keys[i % spotters], sig=SIG_VALID)
+                for i in range(count)]
+        t0 = time.perf_counter()
+        for i in range(0, len(hdrs), 2500):
+            db.add_spots(hdrs[i:i + 2500], spotnet.genre_of)
+        return db, time.perf_counter() - t0
+    insert("warm.db", 5, 2500)   # de eerste keer telt niet mee (alles wordt dan nog geladen)
+    _, few = insert("een.db", 1)
+    db, many = insert("veel.db", 2000)
+    assert many < few * 3 + 0.5, f"één spotter {few:.2f} s, 2.000 spotters {many:.2f} s"
     assert tuple(db.conn().execute("SELECT COUNT(*), SUM(n) FROM spot_keys").fetchone()) == (2000, 20000)
