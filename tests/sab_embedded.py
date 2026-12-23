@@ -15,7 +15,9 @@ Wat er gebeurt, precies zoals bij een gebruiker:
    Usenet-server en de downloadmappen erin staan, dat hij niet zelf naar updates kijkt;
 4. een NZB in de wachtrij: de app laat die zien; stoppen en starten vanuit de app: de wachtrij is er nog;
 5. de app opnieuw starten zoals na bijwerken (code 75): SABnzbd draait door en wordt overgenomen;
-6. het zwarte venster sluiten: SABnzbd stopt mee;
+6. het zwarte venster sluiten: SABnzbd stopt mee. Dat gaat met het gewone zwarte venster van Windows (conhost):
+   start je een programma in een nieuw venster, dan geeft Windows 11 en Server 2025 het door aan Windows Terminal,
+   en dat venster is van buitenaf niet te sluiten zoals een gebruiker het kruisje aanklikt;
 7. de app weer starten: SABnzbd start vanzelf mee; daarna verwijderen: alles van SABnzbd weg, downloads blijven.
 """
 import ctypes
@@ -110,6 +112,26 @@ def listening(port: int, host: str = "127.0.0.1") -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+def app_pid() -> int:
+    """Het proces dat op de poort van de app luistert (de Python van de app)."""
+    out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1] == f"127.0.0.1:{APP_PORT}" and parts[3].upper() == "LISTENING":
+            return int(parts[4])
+    return 0
+
+
+def alive(pid: int) -> bool:
+    out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+    return f'"{pid}"' in out
+
+
+def running(*names: str) -> list[str]:
+    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout.lower()
+    return [n for n in names if f'"{n.lower()}"' in out]
+
+
 def lan_address() -> str:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -125,43 +147,80 @@ class App:
     def __init__(self, root: Path, data: Path):
         version = (root / "app" / "current.txt").read_text(encoding="utf-8").strip()
         self.python = root / "app" / version / "python" / "python.exe"
-        self.root, self.data, self.proc = root, data, None
+        self.root, self.data, self.proc, self.pid = root, data, None, 0
         self.log = data.parent / "app.log"
 
-    def start(self):
-        """Een eigen venster (zoals bij start.bat); wat de app daarin zou schrijven, komt in app.log."""
+    def start(self, how: str = "window"):
+        """Een eigen venster (zoals bij start.bat); wat de app daarin zou schrijven, komt in app.log.
+        how: "window" = een nieuw venster zoals Windows het zelf kiest; "conhost" = het gewone zwarte venster van
+        Windows (conhost.exe rechtstreeks, dat geeft niets door aan Windows Terminal); "hidden" = een nieuw venster
+        dat niet getoond wordt (ook dat blijft bij conhost)."""
         env = dict(os.environ, SPOTAPP_DATA=str(self.data), SPOTAPP_RESTART="1", PYTHONIOENCODING="utf-8")
-        with open(self.log, "ab") as out:
-            self.proc = subprocess.Popen(
-                [str(self.python), "-m", "spotapp", "--no-browser", "--port", str(APP_PORT), "--data", str(self.data)],
-                cwd=str(self.root), env=env, stdout=out, stderr=subprocess.STDOUT,
-                creationflags=subprocess.CREATE_NEW_CONSOLE)
+        command = [str(self.python), "-m", "spotapp", "--no-browser", "--port", str(APP_PORT), "--data", str(self.data)]
+        if how == "conhost":
+            script = self.data.parent / "start-app.cmd"
+            script.write_text(f'@{subprocess.list2cmdline(command)} >> "{self.log}" 2>&1\r\n', encoding="mbcs")
+            conhost = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "conhost.exe"
+            self.proc = subprocess.Popen([str(conhost), "cmd.exe", "/d", "/c", str(script)], cwd=str(self.root), env=env)
+        else:
+            info = subprocess.STARTUPINFO()
+            if how == "hidden":
+                info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                info.wShowWindow = subprocess.SW_HIDE
+            with open(self.log, "ab") as out:
+                self.proc = subprocess.Popen(command, cwd=str(self.root), env=env, stdout=out, stderr=subprocess.STDOUT,
+                                             creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=info)
         wait_for(lambda: call("GET", "/status", timeout=5)["total"] >= 0, "de app start", 90)
+        self.pid = wait_for(app_pid, "het proces van de app is te vinden", 20)
 
     def pushes(self) -> int:
         """Hoe vaak de app de Usenet-gegevens aan SABnzbd heeft doorgegeven (dat schrijft hij in zijn logboek)."""
         return self.log.read_text(encoding="utf-8", errors="replace").count("gebruikt nu Usenet-server")
 
-    def close_window(self) -> bool:
-        """Het zwarte venster sluiten zoals met het kruisje: Windows stuurt de app dan CTRL_CLOSE_EVENT."""
+    def window(self) -> tuple[int, str]:
+        """Het venster waarin de app draait en de soort (bij het gewone zwarte venster ConsoleWindowClass)."""
         k32, u32 = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("user32", use_last_error=True)
         k32.GetConsoleWindow.restype = ctypes.c_void_p
-        u32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        k32.AttachConsole.argtypes = [ctypes.c_uint]
+        u32.GetClassNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
         k32.FreeConsole()
-        if not k32.AttachConsole(self.proc.pid):
+        if not k32.AttachConsole(self.pid):
             print(f"AttachConsole mislukt (fout {ctypes.get_last_error()})", flush=True)
-            return False
+            return 0, ""
         hwnd = k32.GetConsoleWindow()
         k32.FreeConsole()  # anders krijgt deze test het sluiten zelf ook
         if not hwnd:
+            return 0, ""
+        name = ctypes.create_unicode_buffer(256)
+        u32.GetClassNameW(hwnd, name, 256)
+        return hwnd, name.value or "?"
+
+    def close_window(self) -> str:
+        """Het zwarte venster sluiten zoals met het kruisje: Windows stuurt de app dan CTRL_CLOSE_EVENT. Geeft de
+        soort venster terug, of "" als er geen venster is."""
+        hwnd, kind = self.window()
+        if not hwnd:
             print("Het venster van de app is niet gevonden", flush=True)
-            return False
-        return bool(u32.PostMessageW(hwnd, 0x0010, None, None))  # WM_CLOSE
+            return ""
+        u32 = ctypes.WinDLL("user32", use_last_error=True)
+        u32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        if not u32.PostMessageW(hwnd, 0x0010, None, None):  # WM_CLOSE
+            print(f"WM_CLOSE sturen mislukt (fout {ctypes.get_last_error()})", flush=True)
+            return ""
+        return kind
+
+    def gone(self) -> bool:
+        return not alive(self.pid) and not listening(APP_PORT)
 
     def kill(self):
+        """Hard afbreken, alleen de app zelf (SABnzbd is een eigen proces en blijft dan draaien)."""
+        if self.pid and alive(self.pid):
+            subprocess.run(["taskkill", "/PID", str(self.pid), "/F"], capture_output=True)
         if self.proc and self.proc.poll() is None:
             self.proc.kill()
+        if self.proc:
             self.proc.wait(20)
+        wait_for(lambda: not self.pid or not alive(self.pid), "de app is gestopt", 20)
 
 
 def run(built: Path) -> None:
@@ -317,14 +376,33 @@ def run(built: Path) -> None:
             raise Failed(f"Er is een tweede SABnzbd gestart: {sab_pids()} (was {pid})")
 
         step("Het zwarte venster sluiten: SABnzbd stopt mee")
-        if not app.close_window():
-            raise Failed("Het venster van de app kon niet worden gesloten")
-        try:
-            app.proc.wait(30)
-        except subprocess.TimeoutExpired:
-            raise Failed("De app draait nog 30 seconden na het sluiten van het venster") from None
+        # De app draait nu in een venster zoals Windows het zelf kiest; dat kan Windows Terminal zijn, en dat is
+        # van buitenaf niet te sluiten. Daarom de app hard afbreken (SABnzbd draait dan door en wordt weer
+        # overgenomen) en opnieuw starten in het gewone zwarte venster.
+        print(f"venster (window): {app.window()[1] or 'niet gevonden'}; draait: "
+              f"{running('WindowsTerminal.exe', 'OpenConsole.exe', 'conhost.exe')}", flush=True)
+        closed = ""
+        for how in ("conhost", "hidden"):
+            app.kill()
+            if sab_pids() != pid:
+                raise Failed(f"SABnzbd hoort door te draaien als de app hard wordt afgebroken: {sab_pids()} (was {pid})")
+            app.start(how)
+            wait_for(lambda: (lambda i: i if i["running"] and not i["phase"] else None)(call("GET", "/sabnzbd")),
+                     "de app neemt de draaiende SABnzbd over", 60)
+            kind = app.close_window()
+            print(f"venster ({how}): {kind or 'niet gevonden'}; draait: "
+                  f"{running('WindowsTerminal.exe', 'OpenConsole.exe', 'conhost.exe')}", flush=True)
+            try:
+                if kind:
+                    wait_for(app.gone, "de app stopt na het sluiten van het venster", 20)
+                    closed = how
+                    break
+            except Failed as e:
+                print(e, flush=True)
+        if not closed:
+            raise Failed("De app draait nog na het sluiten van het venster")
         wait_for(lambda: not sab_pids(), "SABnzbd.exe stopt na het sluiten van het venster", 40)
-        print("SABnzbd is gestopt", flush=True)
+        print(f"De app en SABnzbd zijn gestopt (venster: {closed})", flush=True)
 
         step("De app weer starten: SABnzbd start vanzelf mee, met dezelfde wachtrij")
         app.start()
@@ -359,7 +437,10 @@ def run(built: Path) -> None:
                 print("\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]), flush=True)
         raise
     finally:
-        app.kill()
+        try:
+            app.kill()
+        except Failed as e:
+            print(e, flush=True)
         for pid in sab_pids():  # alleen wat deze test zelf heeft gestart (vooraf draaide er geen)
             subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
 
