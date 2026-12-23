@@ -2174,6 +2174,15 @@ async function openSettings() {
   }
   f.elements.language.value = L.choice || "";
   if (f.dataset.images === undefined) f.dataset.images = s.images;  // de keuze waarmee deze pagina geladen is
+  // De ingebouwde SABnzbd (sinds 10.0, alleen als de app onder Windows draait): een eigen keuze in de lijst. Voor
+  // de app is het "sabnzbd" met sab_embedded aan (zie saveSettings).
+  const dlSel = f.elements.download_client;
+  let embOpt = dlSel.querySelector('option[value="embedded"]');
+  if (state.status?.sab_embed && !embOpt) {
+    embOpt = new Option(t("Ingebouwde SABnzbd (Spotvervanger regelt het)"), "embedded");
+    dlSel.insertBefore(embOpt, dlSel.options[1]);
+  } else if (!state.status?.sab_embed && embOpt) { embOpt.remove(); embOpt = null; }
+  if (embOpt && s.sab_embedded && s.download_client === "sabnzbd") dlSel.value = "embedded";
   syncProvider();
   syncEroticBoxes();
   syncDownloadBoxes();
@@ -2184,6 +2193,7 @@ async function openSettings() {
   $("#block-name").value = "";
   loadBlocked();
   loadWindows();
+  loadEmbedded();
   loadSecurity();
   loadDesc(true);
   loadXferState();
@@ -2226,6 +2236,82 @@ $("#nz-new").onclick = async (e) => {
 $("#nz-copy").onclick = async () => {
   try { await navigator.clipboard.writeText(nz.info?.key || ""); toast(esc(t("API-key gekopieerd")), "ok"); }
   catch { toast(esc(t("Kopiëren lukt hier niet; selecteer de key en kopieer hem zelf.")), "err"); }
+};
+
+// ---------- De ingebouwde SABnzbd (sinds 10.0, alleen als de app onder Windows draait; zie sabembed.py) ----------
+const emb = { info: null, timer: null, sure: null };
+const EMB_PHASES = () => ({
+  download: t("SABnzbd ophalen… {pct}%", { pct: emb.info.progress || 0 }), unpack: t("SABnzbd uitpakken…"),
+  start: t("SABnzbd starten…"), stop: t("SABnzbd stoppen…"), remove: t("SABnzbd verwijderen…"),
+});
+async function loadEmbedded(info) {
+  if (!state.status?.sab_embed) return;
+  const was = emb.info?.phase;
+  try { emb.info = info || await api("/api/sabnzbd", { background: true }); } catch { return; }
+  renderEmbedded();
+  if (was && !emb.info.phase) loadQueue();  // klaar met ophalen, starten of stoppen: de wachtrij bovenin klopt weer
+  // Zolang er iets loopt (ophalen, starten) of het paneel in beeld is: bijhouden
+  const open = !$("#settings").classList.contains("hidden") && !$("#emb-box").classList.contains("hidden");
+  clearTimeout(emb.timer);
+  if (open || emb.info.phase) emb.timer = setTimeout(() => loadEmbedded(), emb.info.phase ? 700 : 3000);
+}
+function renderEmbedded() {
+  const i = emb.info;
+  if (!i || !i.available) return;
+  const busy = !!i.phase, here = !!i.installed;
+  $("#emb-state").textContent = busy ? EMB_PHASES()[i.phase] || ""
+    : !here ? t("SABnzbd is nog niet opgehaald (versie {v}, ongeveer {mb} MB).", { v: i.pinned, mb: Math.round(i.size / 1048576) })
+      : i.running ? t("SABnzbd {v} draait.", { v: i.installed }) : t("SABnzbd {v} staat klaar, maar draait nu niet.", { v: i.installed });
+  $("#emb-bar").classList.toggle("hidden", i.phase !== "download");
+  $("#emb-fill").style.width = `${Math.min(i.progress || 0, 100)}%`;
+  $("#emb-err").textContent = i.error || (here && !busy && !i.server ? t("Vul hierboven eerst je Usenet-gegevens in en klik op Opslaan; SABnzbd neemt ze dan over.") : "");
+  $("#emb-err").classList.toggle("hidden", !$("#emb-err").textContent);
+  $("#emb-install").classList.toggle("hidden", here || busy);
+  $("#emb-install").disabled = !i.can_manage;
+  $("#emb-update").classList.toggle("hidden", !i.update || busy);
+  $("#emb-update").textContent = t("SABnzbd bijwerken naar {v}", { v: i.pinned });
+  $("#emb-update").disabled = !i.can_manage;
+  $("#emb-open").classList.toggle("hidden", !i.url || !i.running || busy);
+  if (i.url) $("#emb-open").href = i.url;
+  $("#emb-toggle").classList.toggle("hidden", !here || busy);
+  $("#emb-toggle").textContent = i.running ? t("Stoppen") : t("Starten");
+  $("#emb-remove").classList.toggle("hidden", !here || busy);
+  $("#emb-remove").disabled = !i.can_manage;
+  if (!emb.sure) $("#emb-remove").textContent = t("Verwijderen");
+  $("#emb-folder").textContent = i.folder ? t("Downloads komen in {path}. Een andere map kies je in SABnzbd zelf (Config → Folders).", { path: i.folder }) : "";
+  $("#emb-folder").classList.toggle("hidden", !i.folder || busy);
+  $("#emb-local").classList.toggle("hidden", !!i.can_manage);
+}
+async function embDo(path, method = "POST") {
+  try { loadEmbedded(await api(path, { method })); } catch (err) { toastError(err); loadEmbedded(); }
+}
+$("#emb-install").onclick = async (e) => {
+  e.currentTarget.disabled = true;
+  try {
+    // Eerst bewaren wat er is ingevuld (je Usenet-gegevens gaan mee naar SABnzbd), zoals de testknoppen doen
+    const saved = await saveSettings();
+    if (await secretForgotten(saved)) return;
+    if (state.status) state.status.download = saved.download_client;
+    applyDownload();
+    welcomeToast?.remove();
+  } catch (err) { toastError(err); return loadEmbedded(); }
+  await embDo("/api/sabnzbd/install");
+  loadQueue();
+};
+$("#emb-update").onclick = () => embDo("/api/sabnzbd/update");
+$("#emb-toggle").onclick = () => embDo(emb.info?.running ? "/api/sabnzbd/stop" : "/api/sabnzbd/start");
+$("#emb-remove").onclick = (e) => {
+  const b = e.currentTarget;
+  if (!emb.sure) {  // eerst bevestigen: de wachtrij en geschiedenis van deze SABnzbd verdwijnen ook
+    b.textContent = t("Zeker weten? Ook de wachtrij en geschiedenis van deze SABnzbd verdwijnen; je downloads blijven staan");
+    b.classList.add("danger");
+    emb.sure = setTimeout(() => { emb.sure = null; b.classList.remove("danger"); b.textContent = t("Verwijderen"); }, 6000);
+    return;
+  }
+  clearTimeout(emb.sure);
+  emb.sure = null;
+  b.classList.remove("danger");
+  embDo("/api/sabnzbd", "DELETE");
 };
 
 // ---------- Windows-integratie: snelkoppeling op het bureaublad (alleen onder Windows) ----------
@@ -2458,7 +2544,8 @@ $("#settings-form").elements.hide_erotiek_all.addEventListener("change", syncEro
 // Downloadprogramma: alleen de velden van het gekozen programma tonen (de andere blijven bewaard)
 function syncDownloadBoxes() {
   const kind = $("#settings-form").elements.download_client.value || "sabnzbd";
-  for (const box of $$("#dl-box [data-dl]")) box.classList.toggle("hidden", box.dataset.dl !== kind);
+  for (const box of $$("#dl-box [data-dl]")) box.classList.toggle("hidden", !box.dataset.dl.split(" ").includes(kind));
+  if (kind === "embedded") loadEmbedded();  // de ingebouwde SABnzbd: het paneel bijwerken
 }
 $("#settings-form").elements.download_client.addEventListener("change", syncDownloadBoxes);
 
@@ -2527,6 +2614,9 @@ async function saveSettings() {
     if (!el.name) continue;
     body[el.name] = el.type === "checkbox" ? el.checked : el.value;
   }
+  // De ingebouwde SABnzbd is voor de app "sabnzbd" met sab_embedded aan (adres en API-key regelt de app dan zelf)
+  body.sab_embedded = body.download_client === "embedded";
+  if (body.sab_embedded) body.download_client = "sabnzbd";
   return api("/api/settings", { method: "POST", body });
 }
 // Andere server: het opgeslagen wachtwoord of de API-key is gewist en moet opnieuw worden ingevuld
@@ -3164,8 +3254,10 @@ let welcomeToast = null;  // gaat weg zodra je de instellingen opslaat (dan klop
 function welcome() {
   const c = state.status?.configured;
   if (!c || (c.nntp && c.download)) return;
+  // Onder Windows hoef je geen eigen SABnzbd te hebben (sinds 10.0): de app kan hem zelf ophalen
   const what = dlFolder() ? t("de map voor je NZB-bestanden") : dlClient() === "nzbget" ? t("het adres van NZBGet")
-    : t("de API-key van SABnzbd");
+    : state.status.sab_embed ? t("de API-key van SABnzbd (of kies bij Downloadprogramma de ingebouwde SABnzbd)")
+      : t("de API-key van SABnzbd");
   const msg = !c.nntp && !c.download ? t("Welkom! Vul eerst je Usenet-gegevens en {what} in.", { what })
     : !c.nntp ? t("Welkom! Vul eerst je Usenet-gegevens in.")
       : t("Versturen werkt nog niet: vul eerst {what} in.", { what });

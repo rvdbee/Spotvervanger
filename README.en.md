@@ -36,7 +36,9 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
    - **SABnzbd** (from 9.5 under *Download program*): address `http://localhost:8080` (or whichever port you use)
      and the API key (SABnzbd → Config → General → API Key). Click *Test SABnzbd*; it also shows your SAB
      categories. Under *Category for movies/series*, enter the names exactly as they are in SABnzbd.
-     Using NZBGet or another program? See [Choosing a download program](#choosing-a-download-program).
+     No download program yet? From 10.0 you can choose *Built-in SABnzbd* on Windows: Spotvervanger then
+     downloads SABnzbd for you and sets it up. Using NZBGet or another program? See
+     [Choosing a download program](#choosing-a-download-program).
 5. Click **Refresh**. It first fetches the newest spots and then fills in the whole history in the background
    (well over 2 million spots, expect 5 to 15 minutes). You can use the app in the meantime; the bar at the top
    shows how far it has got. If it stops halfway, it carries on where it left off next time.
@@ -176,6 +178,12 @@ messages follow your choice: **⬇ SAB**, **⬇ NZBGet** or **⬇ Save**.
 
 - **SABnzbd** (default): as always, with the address and API key of SABnzbd. If you already use SABnzbd, nothing
   changes.
+- **Built-in SABnzbd** (from 10.0, Windows only): for those who have no download program yet. Click *Download and
+  set up SABnzbd*: Spotvervanger downloads the official SABnzbd for Windows (just over 40 MB, from the SABnzbd team
+  on GitHub), sets it up with your Usenet details, and starts and stops it together with Spotvervanger. You don't
+  have to install anything or fill in an address or API key. Your downloads end up in
+  `Downloads\Spotvervanger\complete`. See
+  [How does the built-in SABnzbd work?](FAQ.en.md#how-does-the-built-in-sabnzbd-work)
 - **NZBGet**: fill in the address (usually `http://localhost:6789`) and the username and password you open NZBGet
   with (NZBGet → Settings → SECURITY: *ControlUsername* and *ControlPassword*). Click *Test NZBGet*; it also shows
   your categories. Under *Category for movies/series*, enter the names exactly as they are in NZBGet. The NZBGet

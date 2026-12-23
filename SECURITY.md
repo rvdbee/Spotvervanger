@@ -62,6 +62,13 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
 - **NZB opslaan in een map** (vanaf 9.5): de bestandsnaam komt uit de titel van de spot, en die schrijft iemand
   anders. Tekens waarmee je een andere map kunt aanwijzen gaan eruit, het bestand komt altijd in de gekozen map (of
   één submap daarvan) met `.nzb` erachter, en een bestand dat er al staat wordt nooit overschreven.
+- **Ingebouwde SABnzbd** (vanaf 10.0, alleen Windows): de app haalt SABnzbd alleen op als je daar zelf om vraagt,
+  alleen van de releases van het SABnzbd-team op GitHub, en alleen het ene bestand waarvan de grootte en de SHA-256
+  in deze versie van Spotvervanger vastliggen (`PINNED` in `spotapp/sabembed.py`; die versie is zelf ondertekend, zie
+  hierboven). Klopt er iets niet, dan wordt er niets uitgepakt of gestart. Bij het uitpakken komen alleen bestanden
+  binnen de eigen map terecht, met een grens aan aantal en grootte. SABnzbd luistert alleen op `127.0.0.1`, krijgt
+  een eigen willekeurige API-key en zoekt zelf niet naar nieuwe versies. Ophalen, bijwerken en verwijderen kan
+  alleen op de pc zelf of na inloggen.
 - **Meldingen bij beveiligingsupdates** (vanaf 9.1): de melding midden in beeld komt uit het ondertekende manifest
   van de nieuwste gewone versie, nooit van een bèta. Er wordt niets gedwongen geïnstalleerd.
 - **Geschiedenis wissen** (vanaf 9.1): wat je wist, wordt ook in het databasebestand overschreven (SQLite
@@ -90,7 +97,8 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   HTTPS gaat het wachtwoord onversleuteld door je eigen netwerk; via internet hoort er altijd HTTPS op (ingebouwd,
   of een reverse proxy met een eigen certificaat).
 - Je Usenet-wachtwoord, SABnzbd API-key en (vanaf 9.5) het wachtwoord van NZBGet staan onversleuteld in `data/spots.db`, zoals bij de meeste
-  downloadprogramma's. Wie bij je bestanden kan, kan ze lezen.
+  downloadprogramma's. Wie bij je bestanden kan, kan ze lezen. Gebruik je de ingebouwde SABnzbd (vanaf 10.0), dan
+  staat je Usenet-wachtwoord ook in `data\sabnzbd\sabnzbd.ini`, zoals SABnzbd dat zelf bewaart.
 - Exportbestanden worden niet met AES versleuteld: Python heeft dat niet zelf en het zou een extra pakket kosten.
   HMAC-SHA256 als pseudowillekeurige functie in tellermodus, met een aparte sleutel voor de controle, is een
   bekende en eenvoudige opbouw. Omdat de salt per bestand nieuw is, wordt dezelfde sleutelstroom nooit twee keer
@@ -115,6 +123,12 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   een download echt van dit project komt, controleer je met de SHA-256 uit het ondertekende manifest bij de release.
   Updates controleert de app altijd zelf, met de handtekening hierboven. De pakketten voor Linux en macOS gebruiken
   de Python van Python Build Standalone, met een vaste release en SHA-256 in de workflow.
+- De ingebouwde SABnzbd (vanaf 10.0, alleen Windows) is de officiële SABnzbd van het SABnzbd-team. Hij zit niet in
+  ons pakket en is niet door ons gemaakt of nagekeken: de app haalt hem bij het SABnzbd-team op. Een nieuwe versie
+  van SABnzbd komt mee met een nieuwe versie van Spotvervanger, omdat de app alleen een bestand aanneemt waarvan de
+  SHA-256 vastligt. Een reparatie in SABnzbd bereikt je daardoor iets later dan bij een losse SABnzbd die zelf naar
+  nieuwe versies zoekt. De webpagina van SABnzbd heeft, zoals bij een gewone SABnzbd, geen wachtwoord; hij is alleen
+  bereikbaar vanaf de pc zelf.
 
 ---
 
@@ -178,6 +192,12 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
 - **Saving NZBs to a folder** (from 9.5): the file name comes from the spot's title, which someone else writes.
   Characters that could point to another folder are removed, the file always lands in the chosen folder (or one
   subfolder of it) with `.nzb` at the end, and a file that is already there is never overwritten.
+- **Built-in SABnzbd** (from 10.0, Windows only): the app only downloads SABnzbd when you ask for it yourself, only
+  from the releases of the SABnzbd team on GitHub, and only the one file whose size and SHA-256 are fixed in this
+  version of Spotvervanger (`PINNED` in `spotapp/sabembed.py`; that version is itself signed, see above). If anything
+  does not match, nothing is unpacked or started. Unpacking only puts files inside its own folder, with a limit on
+  number and size. SABnzbd only listens on `127.0.0.1`, gets its own random API key and does not check for new
+  versions by itself. Downloading, updating and removing it is only possible on the PC itself or after logging in.
 - **Security update notices** (from 9.1): the notice in the middle of the screen comes from the signed manifest of
   the newest regular version, never from a beta. Nothing is ever installed by force.
 - **Clear history** (from 9.1): what you clear is also overwritten in the database file (SQLite `secure_delete`),
@@ -206,7 +226,8 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   password travels unencrypted through your own network; over the internet there should always be HTTPS (built in,
   or a reverse proxy with its own certificate).
 - Your Usenet password, SABnzbd API key and (from 9.5) NZBGet password are stored unencrypted in `data/spots.db`, as with most download
-  programs. Anyone who can read your files can read them.
+  programs. Anyone who can read your files can read them. If you use the built-in SABnzbd (from 10.0), your Usenet
+  password is also in `data\sabnzbd\sabnzbd.ini`, the way SABnzbd stores it itself.
 - Export files are not encrypted with AES: Python does not have it built in and it would take an extra package.
   HMAC-SHA256 as a pseudorandom function in counter mode, with a separate key for the check, is a well-known and
   simple construction. Because the salt is new for every file, the same keystream is never used twice.
@@ -230,3 +251,8 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   Whether a download really comes from this project can be checked with the SHA-256 from the signed manifest next
   to the release. The app always checks updates itself, with the signature described above. The packages for Linux
   and macOS use the Python from Python Build Standalone, with a fixed release and SHA-256 in the workflow.
+- The built-in SABnzbd (from 10.0, Windows only) is the official SABnzbd from the SABnzbd team. It is not in our
+  package and was not made or checked by us: the app downloads it from the SABnzbd team. A new version of SABnzbd
+  comes with a new version of Spotvervanger, because the app only accepts a file whose SHA-256 is fixed. A fix in
+  SABnzbd therefore reaches you a little later than with a separate SABnzbd that checks for new versions itself. The
+  web page of SABnzbd has no password, as with a regular SABnzbd; it can only be reached from the PC itself.

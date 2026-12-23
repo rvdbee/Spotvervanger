@@ -41,11 +41,12 @@ from .nntp import NNTPError, login_tip
 from .nzbfolder import NzbFolder, clean_subdir
 from .nzbget import clean_url as nzbget_url, split_login
 from .releases import quality_label
+from .sabembed import SabEmbed
 from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
 from .service import SpotService, post_host
 from .spotnet import CATEGORY_LABELS, SPOT_GROUP, genre_of
 from .transfer import NeedConfirm, Transfer, TransferError, apply_pending
-from .update import Layout, UpdateError, Updater
+from .update import RESTART_CODE, Layout, UpdateError, Updater
 
 log = logging.getLogger("spotapp")
 STATIC = Path(__file__).parent / "static"
@@ -533,6 +534,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     desc = DescIndexer(db, data, svc)  # zoeken in omschrijvingen: aparte zoekdatabase (zie descindex.py)
     desc.demo = demo
     xfer = Transfer(db, data, svc)     # database en spotteridentiteit overzetten (zie transfer.py)
+    emb = SabEmbed(db, data, demo=demo)  # de ingebouwde SABnzbd (sinds 10.0, alleen Windows; zie sabembed.py)
+    svc.embedded = emb
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -544,7 +547,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             desc.start()
             if not demo:
                 upd.start()
+            emb.app_started()  # de ingebouwde SABnzbd start mee (op de achtergrond)
         yield
+        # Stopt de app alleen om opnieuw te starten (bijwerken, systeemvak), dan draait SABnzbd gewoon door
+        emb.app_stopping(restart=getattr(_app.state, "exit_code", 0) == RESTART_CODE)
         upd.stop()
         desc.stop()
         svc.stop()
@@ -554,7 +560,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     app = FastAPI(title="Spotnet-vervanger", lifespan=lifespan, **_fastapi_options())
     app.add_middleware(BodyLimit)  # als eerste: binnen 'guard' en 'language', zodat die ook hierbij werken
     app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
-    app.state.desc, app.state.auth, app.state.transfer = desc, authz, xfer
+    app.state.desc, app.state.auth, app.state.transfer, app.state.sabembed = desc, authz, xfer, emb
     # HTTPS en waarop de app luistert: ingevuld door __main__ (zie tlscert.py), voor Instellingen > Beveiliging
     app.state.https = {"on": False}
     app.state.listen = "local"
@@ -932,6 +938,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     platform_hints = {"nzb_example": nzb_example()}
     if runtime.docker():
         platform_hints["docker"] = True
+    if emb.available:  # Instellingen > Downloadprogramma biedt dan ook de ingebouwde SABnzbd aan
+        platform_hints["sab_embed"] = True
 
     @app.get("/api/status")
     def status(request: Request):
@@ -1848,6 +1856,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         images["v"] = image_mode(saved)
         svc.server_changed()  # mogelijk andere server of inlog
         desc.changed()        # zoeken in omschrijvingen aan of uit, andere periode of server
+        emb.settings_changed(old, saved)  # ingebouwde SABnzbd aan of uit, of andere Usenet-gegevens (op de achtergrond)
         if ((int(old.get("history_days") or 0) != int(saved.get("history_days") or 0)
              or (saved.get("id_backfill") and not old.get("id_backfill"))) and saved.get("nntp_user") and start_scheduler):
             # Andere periode: meteen verder ophalen (langer) of opruimen (korter). Loopt het ophalen al, dan
@@ -1869,6 +1878,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.get("/api/test/sab")
     def test_sab():
         try:
+            if emb.enabled() and not emb.running():  # de ingebouwde: zeggen wat er aan de hand is, niet 'adres klopt niet'
+                return {"ok": False, "error": tr_msg(emb.waiting_text())}
             sab = svc.sab()
             return {"ok": True, "version": sab.version(), "categories": sab.categories()}
         except Exception as e:  # noqa: BLE001
@@ -1890,6 +1901,57 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": tr_msg(e)}
 
+    # --- De ingebouwde SABnzbd (sinds 10.0, alleen Windows; zie sabembed.py) ---
+    def sab_view(request: Request) -> dict:
+        out = emb.status(may_install(request), local(request))
+        if out.get("error"):
+            out["error"] = tr_msg(out["error"])
+        return out
+
+    def sab_do(request: Request, action, manage: bool = True) -> dict:
+        """Ophalen, bijwerken en verwijderen (manage): zoals het bijwerken van de app zelf alleen op de pc zelf, of
+        vanaf een ander apparaat als je met een wachtwoord bent ingelogd. Er komt een programma op de pc te staan
+        dat de app daarna start; wat dat is, ligt vast in de app (versie en SHA-256), niets komt uit het verzoek."""
+        if not emb.available:
+            raise HTTPException(404, tr("De ingebouwde SABnzbd is er alleen onder Windows."))
+        if manage and not may_install(request):
+            raise HTTPException(403, tr("De ingebouwde SABnzbd ophalen, bijwerken of verwijderen kan alleen op de pc "
+                                        "waar Spotvervanger draait (via 127.0.0.1), of vanaf je telefoon of een "
+                                        "andere pc als je met een wachtwoord bent ingelogd (Instellingen > "
+                                        "Beveiliging)."))
+        try:
+            action()
+        except dl.DownloadError as e:
+            raise HTTPException(409, tr_msg(e))
+        return sab_view(request)
+
+    @app.get("/api/sabnzbd")
+    def sabnzbd_info(request: Request):
+        return sab_view(request)
+
+    @app.post("/api/sabnzbd/install")
+    def sabnzbd_install(request: Request):
+        lang = i18n.current()
+        out = sab_do(request, lambda: emb.install(lang))
+        log.info("Ingebouwde SABnzbd ophalen gestart%s", "" if local(request) else f" vanaf {request.state.client or '?'} (ingelogd)")
+        return out
+
+    @app.post("/api/sabnzbd/update")
+    def sabnzbd_update(request: Request):
+        return sab_do(request, emb.upgrade)
+
+    @app.delete("/api/sabnzbd")
+    def sabnzbd_remove(request: Request):
+        return sab_do(request, emb.remove)
+
+    @app.post("/api/sabnzbd/start")
+    def sabnzbd_start(request: Request):
+        return sab_do(request, emb.start_now, manage=False)
+
+    @app.post("/api/sabnzbd/stop")
+    def sabnzbd_stop(request: Request):
+        return sab_do(request, emb.stop_now, manage=False)
+
     @app.get("/api/test/nntp")
     def test_nntp():
         try:
@@ -1903,9 +1965,13 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     @app.get("/api/queue")
     def queue():
         """De wachtrij van het gekozen downloadprogramma, voor bovenin. Een map heeft er geen ('none')."""
-        kind = dl.client_of(db.settings())
+        s = db.settings()
+        kind = dl.client_of(s)
         if kind == dl.FOLDER:
             return {"ok": True, "client": kind, "none": True}
+        if emb.enabled(s) and not emb.running():
+            # De ingebouwde SABnzbd staat uit, start nog of is nog niet opgehaald: zeggen wat er aan de hand is
+            return {"ok": False, "client": kind, "error": tr_msg(emb.waiting_text()), "down": True}
         try:
             return {"ok": True, "client": kind, **svc.downloader().queue()}
         except Exception as e:  # noqa: BLE001

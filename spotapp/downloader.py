@@ -5,6 +5,9 @@ Bij Instellingen > Downloadprogramma kies je er een (instelling download_client)
 - "nzbget": nzbget.py, via de eigen API van NZBGet (JSON-RPC);
 - "folder": nzbfolder.py, de NZB komt als bestand in een map die een ander programma in de gaten houdt.
 
+Sinds 10.0 kan "sabnzbd" onder Windows ook de ingebouwde SABnzbd zijn (instelling sab_embedded, zie sabembed.py):
+die haalt de app zelf op en start hij zelf. Adres en API-key komen dan van de app, niet uit sab_url en sab_apikey.
+
 Hier staat wat ze delen: de foutsoorten, het verzoek aan een programma op deze pc (localhost zonder wachten op
 IPv6), een veilige bestandsnaam, en welke instellingen bij welke keuze horen. SpotService.downloader() geeft de
 koppeling voor de gekozen soort.
@@ -13,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 
 import httpx
 
@@ -48,6 +52,18 @@ def client_of(settings: dict) -> str:
     return value if value in CLIENTS else SABNZBD
 
 
+def embed_supported() -> bool:
+    """Bestaat de ingebouwde SABnzbd op deze computer (sinds 10.0)? Alleen onder Windows, 64 bits: alleen daarvoor
+    brengt het SABnzbd-team een pakket uit dat zonder installeren werkt. Een container is nooit Windows."""
+    return sys.platform == "win32" and sys.maxsize > 2 ** 32
+
+
+def embedded(settings: dict) -> bool:
+    """Is de ingebouwde SABnzbd gekozen? Elders dan onder Windows nooit, ook niet als de instelling zo staat
+    (een map data die van een Windows-pc komt)."""
+    return client_of(settings) == SABNZBD and bool(settings.get("sab_embedded")) and embed_supported()
+
+
 def configured(settings: dict) -> bool:
     """Is voor de gekozen soort ingevuld wat nodig is om te kunnen versturen?"""
     kind = client_of(settings)
@@ -55,6 +71,8 @@ def configured(settings: dict) -> bool:
         return bool(str(settings.get("nzbget_url") or "").strip())
     if kind == FOLDER:
         return bool(str(settings.get("nzb_dir") or "").strip())
+    if embedded(settings):  # adres en API-key regelt de app (is hij nog niet opgehaald, dan zegt het versturen dat)
+        return True
     return bool(settings.get("sab_apikey"))
 
 

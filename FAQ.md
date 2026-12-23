@@ -14,6 +14,7 @@ Antwoorden op vragen die gebruikers vaak stellen. Staat je vraag er niet bij, ki
 - [Hoe lang duurt het voordat alle spots er zijn?](#hoe-lang-duurt-het-voordat-alle-spots-er-zijn)
 
 **SABnzbd en downloaden**
+- [Hoe werkt de ingebouwde SABnzbd?](#hoe-werkt-de-ingebouwde-sabnzbd)
 - [Waar vind ik de API-key van SABnzbd?](#waar-vind-ik-de-api-key-van-sabnzbd)
 - [Kan ik de SABnzbd van Spotnet 3 gebruiken?](#kan-ik-de-sabnzbd-van-spotnet-3-gebruiken)
 - [Ik krijg de melding SABnzbd draait niet](#ik-krijg-de-melding-sabnzbd-draait-niet)
@@ -94,14 +95,42 @@ zolang hij draait. Wil je minder geschiedenis, zet dan bij Instellingen het aant
 
 ## SABnzbd en downloaden
 
+### Hoe werkt de ingebouwde SABnzbd?
+
+Vanaf 10.0 kan Spotvervanger onder Windows zelf voor een downloadprogramma zorgen. Handig als je nog geen SABnzbd
+hebt. Vul eerst bij Instellingen je Usenet-server in. Kies daarna bij *Downloadprogramma* → *Spots versturen naar*
+voor *Ingebouwde SABnzbd (Spotvervanger regelt het)* en klik op *SABnzbd ophalen en instellen*. Spotvervanger haalt
+dan de officiële SABnzbd voor Windows op (ruim 40 MB, van het SABnzbd-team op GitHub), kijkt na of het bestand klopt,
+en stelt hem in met je Usenet-gegevens. Een adres of API-key hoef je niet in te vullen.
+
+- **Starten en stoppen**: SABnzbd start samen met Spotvervanger en stopt als je Spotvervanger afsluit. Wat nog niet
+  klaar was, gaat verder zodra je Spotvervanger weer start. Wil je dat een download doorloopt terwijl Spotvervanger
+  dicht is, zet dan het vinkje *SABnzbd laten doordraaien als Spotvervanger stopt* aan.
+- **Waar staan mijn downloads?** In je map Downloads, in `Spotvervanger\complete`. Waar hij nog mee bezig is, staat
+  in `Spotvervanger\incomplete`. Een andere map kies je in SABnzbd zelf: klik op *SABnzbd openen* en ga naar
+  Config → Folders.
+- **Verbindingen**: SABnzbd gebruikt 12 verbindingen met je Usenet-server. Mag je abonnement er meer of minder,
+  verander dat dan in SABnzbd bij Config → Servers. Wat je zelf in SABnzbd instelt, blijft staan; Spotvervanger past
+  alleen de server, de gebruikersnaam en het wachtwoord aan als je die bij Instellingen verandert.
+- **Nieuwe versie van SABnzbd**: die komt mee met een nieuwe versie van Spotvervanger. Je ziet dan bij Instellingen
+  de knop *SABnzbd bijwerken*. SABnzbd kijkt zelf niet of er iets nieuws is.
+- **Ik heb al een eigen SABnzbd**: dan verandert er niets. Je eigen adres en API-key blijven bewaard, ook als je de
+  ingebouwde probeert. Teruggaan is bij *Spots versturen naar* weer *SABnzbd* kiezen.
+- **Weghalen**: met de knop *Verwijderen* haalt Spotvervanger SABnzbd en zijn instellingen weer weg. Je downloads
+  blijven staan.
+
+Onder Linux, op een Mac en in Docker is er geen ingebouwde SABnzbd: het SABnzbd-team maakt daar geen pakket voor dat
+zonder installeren werkt. Installeer SABnzbd daar zelf en vul het adres en de API-key in.
+
 ### Waar vind ik de API-key van SABnzbd?
 
 Open SABnzbd in je browser (meestal `http://127.0.0.1:8080`), klik rechtsboven op het tandwiel (*Config*) en kies
 *General*. Onder *Security* staat de *API Key*; kopieer die. Vul in Spotvervanger bij Instellingen → *SABnzbd*
 (vanaf 9.5: *Downloadprogramma*) het adres en de API-key in en klik op *Test SABnzbd*.
 
-Nog geen SABnzbd? Download hem gratis van [sabnzbd.org](https://sabnzbd.org/). Vink bij het installeren *Run at
-startup* aan, dan start hij voortaan vanzelf met Windows.
+Nog geen SABnzbd? Onder Windows kan Spotvervanger hem vanaf 10.0 zelf voor je ophalen en instellen, zie
+[hierboven](#hoe-werkt-de-ingebouwde-sabnzbd). Of download hem gratis van [sabnzbd.org](https://sabnzbd.org/). Vink
+bij het installeren *Run at startup* aan, dan start hij voortaan vanzelf met Windows.
 
 ### Kan ik de SABnzbd van Spotnet 3 gebruiken?
 
@@ -202,7 +231,9 @@ pakket (vanaf 10.0) zichzelf bij zoals onder Windows.
 Er wordt niets geïnstalleerd, dus verwijderen is de map weggooien. Heb je bij Instellingen → *Windows-integratie*
 een snelkoppeling op het bureaublad gemaakt of *Automatisch starten bij het aanmelden in Windows* aangezet, haal die
 dan eerst weg. Sluit daarna Spotvervanger en gooi de map `Spotvervanger-...` weg. Je spots en instellingen staan in de
-map `data` daarin; wil je die bewaren voor later, zet die map dan eerst ergens anders neer.
+map `data` daarin; wil je die bewaren voor later, zet die map dan eerst ergens anders neer. De ingebouwde SABnzbd
+(vanaf 10.0) staat ook in die map `data` en gaat dus mee weg; wat je ermee hebt gedownload, blijft in je map
+Downloads staan.
 
 ### Verzamelt Spotvervanger gegevens over mij?
 
@@ -213,7 +244,12 @@ naar anderen. Spotvervanger maakt alleen verbinding met:
   plaatst);
 - je eigen SABnzbd;
 - GitHub, bij het opstarten en daarna elke dag, om te kijken of er een nieuwe versie is. Er gaat niets van jou mee;
-  uitzetten kan bij Instellingen → *Updates*.
+  uitzetten kan bij Instellingen → *Updates*. Kies je voor de ingebouwde SABnzbd (vanaf 10.0, Windows), dan haalt de
+  app die ook van GitHub, alleen op het moment dat je op de knop klikt.
+
+De ingebouwde SABnzbd is de gewone SABnzbd van het SABnzbd-team. Spotvervanger zet daarin het zoeken naar nieuwe
+versies uit; verder maakt hij alleen verbinding met je Usenet-server. Open je SABnzbd zelf, dan werkt hij zoals elke
+SABnzbd: zijn statusvenster vraagt bijvoorbeeld je internetadres op bij sabnzbd.org.
 
 Afbeeldingen van andere websites laadt de app standaard niet, zodat die websites niet zien welke spots je bekijkt
 (Instellingen → *Afbeeldingen bij spots*). Je instellingen, wachtwoorden en spots blijven op je eigen pc.
