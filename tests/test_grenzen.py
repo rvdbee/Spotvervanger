@@ -4,7 +4,6 @@ Bij elk punt dat in 10.0b3 robuuster is gemaakt hoort hier een test: grenzen aan
 vragen (tijd, lengte, grootte), en plekken waar twee dingen tegelijk gebeuren (twee keer starten, een verbinding die
 wegvalt terwijl een andere nog bezig is, een cache die geleegd wordt terwijl iemand hem leest)."""
 import os
-import socket
 import sqlite3
 import sys
 import threading
@@ -128,7 +127,7 @@ def test_overview_drops_a_line_that_is_far_too_long(monkeypatch):
     # ...en breekt de verbinding midden in zo'n regel af, dan is dat een gewone verbroken verbinding
     w = Wire()
     w.reply(b"224 overview\r\n" + b"x" * 2500)
-    w.server.shutdown(socket.SHUT_WR)
+    w.hang_up()
     with pytest.raises(NNTPError, match="Verbinding verbroken"):
         w.n.xover(1, 10)
 

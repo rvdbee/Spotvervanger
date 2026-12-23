@@ -2,7 +2,9 @@
 geen commando's via message-id's, veilige XML, wachtwoorden niet naar een gewijzigde server, en wat de
 webserver meestuurt en weigert. Het ondertekend bijwerken staat in test_update.py."""
 import os
+import select
 import socket
+import threading
 from pathlib import Path
 
 import pytest
@@ -19,25 +21,45 @@ os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")
 # ---------- NNTP ----------
 class Wire:
     """NNTP-verbinding met een 'server' aan de andere kant van een socketpair: antwoorden van tevoren klaarzetten,
-    en daarna nakijken welke commando's de app stuurde."""
+    en daarna nakijken welke commando's de app stuurde.
+
+    Een antwoord wordt op de achtergrond geschreven, in de volgorde van klaarzetten. Rechtstreeks schrijven kan alleen
+    zolang het in de buffer van de verbinding past, en die is niet overal even groot (onder macOS een paar kilobyte):
+    een groter antwoord zou dan blijven wachten op de app, die pas daarna gaat lezen."""
 
     def __init__(self):
         self.app_side, self.server = socket.socketpair()
         self.n = NNTP("example.invalid")
         self.n._attach(self.app_side)
+        self._last: threading.Thread | None = None
+
+    def _later(self, step) -> None:
+        before = self._last
+
+        def run():
+            if before is not None:
+                before.join()
+            try:
+                step()
+            except OSError:  # de app heeft de verbinding al gesloten
+                pass
+        self._last = threading.Thread(target=run, daemon=True)
+        self._last.start()
 
     def reply(self, data: bytes):
-        self.server.sendall(data)
+        self._later(lambda: self.server.sendall(data))
+
+    def hang_up(self):
+        """De server verbreekt de verbinding, na wat er nog klaarstaat."""
+        self._later(lambda: self.server.shutdown(socket.SHUT_WR))
 
     def sent(self) -> list[str]:
-        self.server.setblocking(False)
         out = b""
-        try:
-            while chunk := self.server.recv(65536):
-                out += chunk
-        except BlockingIOError:
-            pass
-        self.server.setblocking(True)
+        while select.select([self.server], [], [], 0)[0]:
+            chunk = self.server.recv(65536)
+            if not chunk:
+                break
+            out += chunk
         return out.decode().splitlines()
 
 

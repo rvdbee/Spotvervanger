@@ -107,6 +107,21 @@ def test_jobs_that_only_watch_do_not_hold_up_a_release():
         assert not needs or not {"speed", "webkit"} & set(re.findall(r"[a-z-]+", needs.group(1))), name
 
 
+def test_jobs_that_run_tests_have_a_time_limit():
+    """Een job die tests draait of iets bouwt heeft een tijdslimiet. Zonder limiet houdt een test die blijft hangen
+    zes uur een runner bezet (de standaard van GitHub). En pytest zet ruim daarvoor in het logboek waar zo'n test mee
+    bezig is."""
+    flow = (FLOWS / "release.yml").read_text(encoding="utf-8")
+    jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n)+)", flow, flags=re.M))
+    limits = {}
+    for name in ("tests", "speed", "webkit", "zip", "package", "docker", "sign-test"):
+        limit = re.search(r"^    timeout-minutes: (\d+)$", jobs[name], flags=re.M)
+        assert limit and 10 <= int(limit.group(1)) <= 60, name
+        limits[name] = int(limit.group(1))
+    seconds = re.search(r"^faulthandler_timeout = (\d+)$", (ROOT / "pytest.ini").read_text(encoding="utf-8"), flags=re.M)
+    assert seconds and 600 <= int(seconds.group(1)) <= 60 * min(limits[name] for name in ("tests", "speed", "package")) / 2
+
+
 def test_style_check_has_its_settings():
     text = (ROOT / "ruff.toml").read_text(encoding="utf-8")
     for rule in ('"E9"', '"F"', '"BLE001"'):
