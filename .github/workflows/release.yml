@@ -343,7 +343,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Broncode ophalen
         run: |
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o src.zip \
+          curl -fsSL --retry 5 --retry-delay 10 -H "Authorization: Bearer $GH_TOKEN" -o src.zip \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/zipball/$SHA"
           python -m zipfile -e src.zip src
           SRC=$(ls -d "$PWD"/src/*/ | head -1)
@@ -360,7 +360,8 @@ jobs:
           PBS_SHA256: ${{ matrix.sha256 }}
         run: |
           FILE="cpython-$EMBED_PYTHON+$PBS_RELEASE-$PBS_TRIPLE-install_only_stripped.tar.gz"
-          curl -fsSL -o "$FILE" \
+          # --retry: GitHub geeft bij een download soms even een fout (zoals 504); dan een paar keer opnieuw
+          curl -fsSL --retry 5 --retry-delay 10 -o "$FILE" \
             "https://github.com/astral-sh/python-build-standalone/releases/download/$PBS_RELEASE/cpython-$EMBED_PYTHON%2B$PBS_RELEASE-$PBS_TRIPLE-install_only_stripped.tar.gz"
           GOT=$(python -c "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())" "$FILE")
           echo "$FILE SHA-256 $GOT"
