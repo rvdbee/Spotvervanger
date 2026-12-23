@@ -308,6 +308,9 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .modal-card.narrow { width: min(480px, 100%); }
 .modal.center { align-items: center; }  /* pop-up bij een belangrijke update: midden in beeld */
 .update-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+.update-actions a.btn { text-decoration: none; }
+.emb-state { margin: 8px 0 6px; font-weight: 600; }
+#emb-bar { margin: 6px 0; }
 #update-body progress { width: 100%; }
 #update-body .small { font-size: 12px; }
 fieldset { border: 1px solid var(--line); border-radius: 9px; margin: 0 0 14px; padding: 10px 14px 14px; }

@@ -218,6 +218,7 @@ class SpotService:
         self._sab: tuple[tuple[str, str], Sab] | None = None  # ((adres, API-key), koppeling), zie sab()
         self._sab_lock = threading.Lock()
         self._nzbget: tuple[tuple[str, str, str], NzbGet] | None = None  # ((adres, naam, wachtwoord), koppeling)
+        self.embedded = None  # de ingebouwde SABnzbd (sabembed.SabEmbed, sinds 10.0); app.py zet hem, alleen Windows
         self._stop = threading.Event()
         self._ctx = multiprocessing.get_context("spawn")
         self._proc = None
@@ -250,13 +251,20 @@ class SpotService:
         """De koppeling met SABnzbd. Zolang adres en API-key gelijk blijven steeds dezelfde, zodat de
         verbinding wordt hergebruikt in plaats van elke keer (elke 10 seconden de wachtrij) opnieuw opgezet."""
         s = self.db.settings()
-        if not s["sab_apikey"]:
-            raise SabError(N_("Vul eerst de SABnzbd API-key in bij Instellingen"))
-        key = (s["sab_url"], s["sab_apikey"])
+        options = {}
+        if self.embedded is not None and self.embedded.enabled(s):
+            # De ingebouwde SABnzbd (sinds 10.0): adres en API-key uit zijn eigen sabnzbd.ini. Is hij nog niet
+            # opgehaald, dan zegt de melding wat je moet doen. Altijd rechtstreeks, nooit via een ingestelde proxy.
+            key = self.embedded.link()
+            options["trust_env"] = False
+        else:
+            if not s["sab_apikey"]:
+                raise SabError(N_("Vul eerst de SABnzbd API-key in bij Instellingen"))
+            key = (s["sab_url"], s["sab_apikey"])
         with self._sab_lock:
             if self._sab is None or self._sab[0] != key:
                 # De vorige niet sluiten: misschien loopt er nog een verzoek mee. Die ruimt Python zelf op.
-                self._sab = (key, Sab(s["sab_url"], s["sab_apikey"], transport=self._sab_transport))
+                self._sab = (key, Sab(key[0], key[1], transport=self._sab_transport, **options))
             return self._sab[1]
 
     def nzbget(self) -> NzbGet:
@@ -1323,6 +1331,8 @@ class SpotService:
         s = self.db.settings()
         # Alleen de demo-modus verstuurt niets echt. Niet op de message-id letten: die kiest wie de spot
         # plaatst, dus een spot met "@demo.spot" zou anders stil niet verstuurd worden (#23).
+        if not self.demo and self.embedded is not None and self.embedded.enabled(s):
+            self.embedded.ensure()  # de ingebouwde SABnzbd staat uit (zelf gestopt): eerst starten
         target = None if self.demo else self.downloader()
         if target is not None:
             target.prepare()  # een map die niet bestaat: één duidelijke melding, niet één per spot

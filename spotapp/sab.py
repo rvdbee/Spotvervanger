@@ -23,12 +23,12 @@ class Sab(HttpTarget):
     label = "SABnzbd"
     has_queue = True
 
-    def __init__(self, url: str, apikey: str, transport: httpx.BaseTransport | None = None):
+    def __init__(self, url: str, apikey: str, transport: httpx.BaseTransport | None = None, **client_options):
         url = url.strip().rstrip("/")
         if not url.endswith("/api"):
             url += "/api"
         self.apikey = apikey
-        super().__init__(url, transport)
+        super().__init__(url, transport, **client_options)
 
     def _get(self, **params) -> dict:
         params.update(apikey=self.apikey, output="json")

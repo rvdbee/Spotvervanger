@@ -93,7 +93,9 @@ DEVICE_SETTINGS = {"nntp_host", "nntp_port", "nntp_ssl", "nntp_user", "nntp_pass
                    # Sinds 9.6: de Newznab-API (met zijn eigen API-key) zet je per apparaat aan
                    "newznab_enabled", "newznab_ids",
                    # Sinds 9.6.4: of afbeeldingen ook van andere websites mogen komen, kies je per apparaat zelf
-                   "images"} | SECRET_KEYS
+                   "images",
+                   # Sinds 10.0: de ingebouwde SABnzbd staat op één pc (zie sabembed.py)
+                   "sab_embedded", "sab_embedded_keep"} | SECRET_KEYS
 IDENTITY_SETTINGS = ("spot_name", "comment_name")   # horen bij de spotteridentiteit
 DEVICE_RUNTIME = ("notice_snooze", "notice_major_seen")
 DATA_RUNTIME = ("withdraw_sweep",)                  # zegt iets over de spots zelf: gaat mee

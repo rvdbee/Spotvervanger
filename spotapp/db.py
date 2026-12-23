@@ -311,6 +311,8 @@ DEFAULT_SETTINGS = {
     "sab_cat_films": "movies",
     "sab_cat_series": "tv",
     "sab_cat_other": "",
+    "sab_embedded": False,          # de ingebouwde SABnzbd gebruiken (sinds 10.0, alleen Windows; zie sabembed.py)
+    "sab_embedded_keep": False,     # ...en die laten doordraaien als Spotvervanger stopt
     "download_client": "sabnzbd",   # waar spots naartoe gaan: "sabnzbd", "nzbget" of "folder" (downloader.py, sinds 9.5)
     "nzbget_url": "http://localhost:6789",
     "nzbget_user": "nzbget",        # ControlUsername van NZBGet (dit is zijn standaardwaarde)

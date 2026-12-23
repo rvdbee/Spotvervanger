@@ -134,10 +134,27 @@
       <fieldset id="dl-box"><legend>Downloadprogramma</legend>
         <label>Spots versturen naar <select name="download_client"><option value="sabnzbd">SABnzbd</option>
           <option value="nzbget">NZBGet</option><option value="folder">NZB opslaan in een map</option></select></label>
+        <div data-dl="embedded" class="hidden" id="emb-box">
+          <p class="hint">Spotvervanger haalt de officiële SABnzbd voor Windows voor je op (van het SABnzbd-team op GitHub), stelt hem in met je Usenet-gegevens hierboven, en start en stopt hem samen met Spotvervanger. Je hoeft zelf niets te installeren of in te stellen.</p>
+          <p id="emb-state" class="emb-state"></p>
+          <div class="desc-bar hidden" id="emb-bar"><span id="emb-fill"></span></div>
+          <p id="emb-err" class="err-text hidden"></p>
+          <div class="update-actions"><button type="button" class="btn small primary hidden" id="emb-install">SABnzbd ophalen en instellen</button>
+            <button type="button" class="btn small primary hidden" id="emb-update">SABnzbd bijwerken</button>
+            <a class="btn small hidden" id="emb-open" target="_blank" rel="noopener noreferrer">SABnzbd openen</a>
+            <button type="button" class="btn small hidden" id="emb-toggle">Stoppen</button>
+            <button type="button" class="btn small hidden" id="emb-remove">Verwijderen</button></div>
+          <p id="emb-folder" class="hint hidden"></p>
+          <label class="chk"><input name="sab_embedded_keep" type="checkbox"> SABnzbd laten doordraaien als Spotvervanger stopt</label>
+          <p class="hint">Staat dit uit, dan stopt SABnzbd als je Spotvervanger afsluit. Wat nog niet klaar was, gaat verder zodra je Spotvervanger weer start.</p>
+          <p id="emb-local" class="hint hidden">Ophalen, bijwerken en verwijderen kan alleen op de pc waar Spotvervanger draait (via 127.0.0.1), of vanaf een ander apparaat als je met een wachtwoord bent ingelogd.</p>
+        </div>
         <div data-dl="sabnzbd">
           <label>Adres <input name="sab_url" placeholder="http://localhost:8080"></label>
           <label>API-key <input name="sab_apikey" type="password" autocomplete="off"></label>
           <p class="hint">Te vinden in SABnzbd onder Config → General → API Key.</p>
+        </div>
+        <div data-dl="sabnzbd embedded">
           <div class="row2"><label>Categorie films <input name="sab_cat_films"></label>
           <label>Categorie series <input name="sab_cat_series"></label></div>
           <label>Categorie overig <input name="sab_cat_other" placeholder="(leeg = standaard)"></label>

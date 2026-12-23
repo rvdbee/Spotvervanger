@@ -1,0 +1,161 @@
+"""Nagemaakte SABnzbd voor de tests van de ingebouwde SABnzbd (spotapp/sabembed.py, tests/test_sabembed.py).
+
+Gedraagt zich zoals de echte SABnzbd 5.2 op de punten waar de app op rekent (nagekeken in de broncode van SABnzbd
+en met een echte SABnzbd; de echte SABnzbd.exe wordt getest op Windows bij GitHub, zie tests/sab_embedded.py):
+
+- starten met -d -f <sabnzbd.ini> -b 0; host, port, api_key en de downloadmappen komen uit [misc];
+- is de poort bezet, dan stopt hij met code 2;
+- /api met een formulier (POST) of in het adres: mode=version antwoordt iedereen, de rest alleen met de goede
+  API-key (anders HTTP 403);
+- set_config voor servers (aanmaken of bijwerken; een wachtwoord met bijzondere tekens bewaart hij gecodeerd) en
+  voor misc; na elke wijziging schrijft hij sabnzbd.ini opnieuw, met een reservekopie ernaast;
+- get_cats, queue, addfile, fullstatus en shutdown.
+
+Wat hij kreeg, schrijft hij in admin/calls.json naast het ini-bestand, zodat een test dat kan nakijken.
+"""
+import json
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from spotapp.sabembed import read_ini  # noqa: E402
+
+VERSION = "5.2.0"
+
+
+def encode_password(pw: str) -> str:
+    """Zoals sabnzbd/config.py: alleen gecodeerd als er een # of een teken buiten 33-126 in zit."""
+    if pw and any(c == "#" or not 33 <= ord(c) <= 126 for c in pw):
+        return "!!!encoded!!!" + "".join("%2x" % ord(c) for c in pw)
+    return pw
+
+
+def quoted(value) -> str:
+    text = str(value)
+    if text == "" or "," in text or text != text.strip() or text[0] in "'\"":
+        return '"' + text + '"'
+    return text
+
+
+class Fake:
+    def __init__(self, ini: Path):
+        self.ini = ini
+        self.config = read_ini(ini)
+        self.config.setdefault("misc", {})
+        self.config.setdefault("servers", {})
+        self.lock = threading.Lock()
+        self.calls: list = []
+        self.queue: list = []
+        self.server: ThreadingHTTPServer | None = None
+        (ini.parent / "admin").mkdir(exist_ok=True)
+        (ini.parent / "logs").mkdir(exist_ok=True)
+
+    def save(self):
+        lines = ["__version__ = 19", "__encoding__ = utf-8", "[misc]"]
+        lines += [f"{k} = {quoted(v)}" for k, v in self.config["misc"].items()]
+        lines.append("[servers]")
+        for name, server in self.config["servers"].items():
+            lines.append(f"[[{name}]]")
+            lines += [f"{k} = {quoted(v)}" for k, v in server.items()]
+        if self.ini.is_file():
+            self.ini.with_name(self.ini.name + ".bak").write_bytes(self.ini.read_bytes())
+        self.ini.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def note(self, params: dict):
+        shown = {k: v for k, v in params.items() if k not in ("apikey", "output")}
+        self.calls.append(shown)
+        (self.ini.parent / "admin" / "calls.json").write_text(json.dumps(self.calls), encoding="utf-8")
+
+    def handle(self, p: dict) -> tuple[int, dict]:
+        mode = p.get("mode", "")
+        if mode == "version":
+            return 200, {"version": VERSION}
+        if p.get("apikey") != self.config["misc"].get("api_key"):
+            return 403, {"status": False, "error": "API Key Incorrect"}
+        with self.lock:
+            self.note(p)
+            if mode == "get_cats":
+                return 200, {"categories": ["*", "movies", "tv", "audio", "software"]}
+            if mode == "queue":
+                return 200, {"queue": {"speed": "0 ", "timeleft": "0:00:00", "paused": False, "status": "Idle",
+                                       "slots": [{"filename": n, "percentage": "0", "timeleft": "0:10:00",
+                                                  "status": "Queued", "size": "1 GB"} for n in self.queue]}}
+            if mode == "addfile":
+                self.queue.append(p.get("nzbname", "?"))
+                return 200, {"status": True, "nzo_ids": [f"SABnzbd_nzo_{len(self.queue)}"]}
+            if mode == "fullstatus":
+                return 200, {"status": {"version": VERSION, "completedir": self.config["misc"].get("complete_dir", ""),
+                                        "downloaddir": self.config["misc"].get("download_dir", "")}}
+            if mode == "set_config" and p.get("section") == "servers":
+                name = p.get("name") or p.get("keyword") or ""
+                server = self.config["servers"].setdefault(name, {"connections": 1, "enable": 1})
+                for k, v in p.items():
+                    if k in ("host", "port", "ssl", "username", "connections", "displayname", "enable"):
+                        server[k] = v.lower() if k == "host" else v
+                    elif k == "password" and (v == "" or v.strip("*")):
+                        server[k] = encode_password(v)
+                self.save()
+                return 200, {"config": {"servers": [{**server, "name": name, "password": "*" * 10}]}}
+            if mode == "set_config" and p.get("section") == "misc":
+                key, value = p.get("keyword", ""), p.get("value", "")
+                if key in ("complete_dir", "download_dir"):
+                    Path(value).mkdir(parents=True, exist_ok=True)  # SABnzbd maakt de map meteen aan
+                self.config["misc"][key] = value
+                self.save()
+                return 200, {"config": {"misc": {key: value}}}
+            if mode == "shutdown":
+                self.save()
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return 200, {"status": True}
+        return 200, {"status": False, "error": "not implemented"}
+
+
+def main(argv: list[str]) -> int:
+    ini = Path(argv[argv.index("-f") + 1])
+    assert "-d" in argv and argv[argv.index("-b") + 1] == "0", argv
+    fake = Fake(ini)
+    misc = fake.config["misc"]
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def answer(self):
+            url = urlsplit(self.path)
+            params = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length) if length else b""
+            if "urlencoded" in (self.headers.get("Content-Type") or ""):
+                params.update({k: v[-1] for k, v in parse_qs(body.decode("utf-8"), keep_blank_values=True).items()})
+            if not url.path.rstrip("/").endswith("/api"):
+                status, out = 404, {"status": False, "error": "not found"}
+            else:
+                status, out = fake.handle(params)
+            data = json.dumps(out).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = answer
+
+    try:
+        ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"
+        fake.server = ThreadingHTTPServer((misc.get("host", "127.0.0.1"), int(misc["port"])), Handler)
+    except OSError:
+        return 2  # zoals SABnzbd met -d als de poort bezet is
+    for key in ("download_dir", "complete_dir"):  # SABnzbd maakt zijn mappen bij het starten zelf aan
+        if misc.get(key):
+            Path(misc[key]).mkdir(parents=True, exist_ok=True)
+    fake.save()  # SABnzbd vult het ini-bestand bij de eerste start zelf aan
+    fake.server.serve_forever()
+    fake.server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
