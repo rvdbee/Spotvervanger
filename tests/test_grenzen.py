@@ -153,6 +153,36 @@ def test_oversized_keys_and_headers_cost_no_time():
     assert time.monotonic() - started < 2
 
 
+def test_an_unusable_date_counts_as_no_date(monkeypatch):
+    """De datum uit een kop wordt een tijdstempel, of 0 als hij onbruikbaar is: niet te lezen, buiten wat de app als
+    tijdstempel bewaart, of iets wat de computer niet kan omrekenen. Een spot en een intrekbericht houden dan de datum
+    uit hun eigen kop."""
+    from test_withdraw import NOW, date, hashcash_mid, withdrawal_from
+    good = "Thu, 01 Jan 2026 00:00:00 +0000"
+    assert spotnet.parse_date(good) == 1767225600
+    odd = ("", "geen datum", "Wed, 23 Sep D026 10:00:00 +0200", "Thu, 01 Jan 1969 00:00:00 +0000",
+           "Thu, 01 Jan 1969 00:00:00", "Sat, 01 Jan 3001 00:00:00", "Fri, 31 Dec 9999 23:59:59 +0000")
+    for value in odd:
+        assert spotnet.parse_date(value) == 0, value
+    from_, mid = "P <k@17a09d07z00.1000.1.1700000000.0.S>", "<m1@spot.net>"
+    title = "DISPOSE oud9@spot.net - Een Film 2026 1080p"
+    gone = (title, withdrawal_from("Bart", "bart", title, NOW))
+
+    def stamps(value: str) -> tuple[int, int]:
+        w = spotnet.parse_withdrawal(*gone, value, f"<{hashcash_mid('oud9')}>")
+        assert w.spotter != ""   # de handtekening hangt niet van de datum af
+        return spotnet.parse_xover_header("Titel", from_, value, mid).stamp, w.stamp
+    assert stamps(good) == (1767225600, 1767225600) and stamps(date(NOW)) == (NOW, NOW)
+    for value in odd:
+        assert stamps(value) == (1700000000, NOW), value
+
+    class Refuses:
+        def timestamp(self):
+            raise OSError(22, "Invalid argument")
+    monkeypatch.setattr(spotnet, "parsedate_to_datetime", lambda value: Refuses())
+    assert spotnet.parse_date(good) == 0 and stamps(good) == (1700000000, NOW)
+
+
 def test_withdrawal_with_an_oversized_key_is_not_checked(monkeypatch):
     """Een intrekbericht met een eigen sleutel van een onbruikbare grootte: er wordt niets nagerekend, en het
     bericht voert niets uit. Met een gewone sleutel wordt de handtekening wel nagekeken."""

@@ -185,10 +185,13 @@ def decode_image(raw: bytes) -> tuple[bytes, str]:
 
 
 def parse_date(value: str) -> int:
+    """De datum uit een kop als tijdstempel. 0 als er geen bruikbare datum in staat: niet te lezen, of buiten wat de
+    app als tijdstempel bewaart (zie MAX_STAMP). Op elke computer dezelfde uitkomst."""
     try:
-        return int(parsedate_to_datetime(value or "").timestamp())
-    except (TypeError, ValueError, IndexError, OverflowError):
+        stamp = int(parsedate_to_datetime(value or "").timestamp())
+    except (TypeError, ValueError, IndexError, OverflowError, OSError):
         return 0
+    return stamp if 0 < stamp < MAX_STAMP else 0
 
 
 def comment_rating(messageid: str) -> int:
@@ -425,13 +428,8 @@ def parse_xover_header(subject: str, from_: str, date: str, messageid: str, artn
     # f0 = <hoofdcat><keyid><subcats>; oudere spots hebben soms geen keyid-cijfer
     subcats = parse_subcats(f0[2:] if number(f0[1], 1) is not None else f0[1:])
     size = number(fields[1], MAX_SIZE_DIGITS) or 0
-    stamp = 0
-    try:
-        stamp = int(parsedate_to_datetime(date).timestamp()) if date else 0
-    except (TypeError, ValueError, IndexError, OverflowError):
-        stamp = 0
-    if not 0 < stamp < MAX_STAMP:
-        stamp = 0
+    stamp = parse_date(date)
+    if not stamp:  # geen bruikbare datum in de kop van het bericht: dan die uit de kop van de spot zelf
         for fld in fields[2:4]:
             if len(fld) >= 9 and number(fld, 10) is not None:
                 stamp = int(fld)
@@ -548,11 +546,8 @@ def parse_withdrawal(subject: str, from_: str, date: str, messageid: str) -> Wit
     if keyid != 2 and not looks_like_dispose(title):
         return None
     w = Withdrawal(target=target or "", messageid=strip_angle(messageid))
-    try:
-        w.stamp = int(parsedate_to_datetime(date).timestamp()) if date else 0
-    except (TypeError, ValueError, IndexError, OverflowError):
-        w.stamp = 0
-    if not 0 < w.stamp < MAX_STAMP:
+    w.stamp = parse_date(date)
+    if not w.stamp:
         w.stamp = (number(fields[3], 10) or 0) if len(fields) > 3 else 0
     if keyid != 2 or target is None or len(fields) < 6:
         return w

@@ -122,7 +122,7 @@ def read_overview(seen: list, line: bytes) -> str:
         assert isinstance(spotnet.owner_of(text), str) and isinstance(spotnet.poster_name(text), str)
         assert isinstance(spotnet.looks_like_dispose(text), bool)
         assert spotnet.withdraw_target(text) is None or isinstance(spotnet.withdraw_target(text), str)
-    assert isinstance(spotnet.parse_date(h["date"]), int)
+    assert 0 <= spotnet.parse_date(h["date"]) < spotnet.MAX_STAMP
     assert 0 <= spotnet.comment_rating(h["messageid"]) <= 10
     assert all(isinstance(r, str) for r in spotnet.references_of(h["references"]))
     if w is not None:
