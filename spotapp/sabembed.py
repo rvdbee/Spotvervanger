@@ -535,9 +535,10 @@ class SabEmbed:
         raise EmbedError(_nl(N_("De ingebouwde SABnzbd start niet: geen vrije poort gevonden tussen {a} en {b}."),
                              a=FIRST_PORT, b=FIRST_PORT + PORTS - 1))
 
-    def start(self, wait: float = START_WAIT) -> None:
+    def start(self, wait: float | None = None) -> None:
         """Zorgt dat de ingebouwde SABnzbd draait en je Usenet-gegevens heeft. Draait hij al, dan neemt de app
         hem over."""
+        wait = START_WAIT if wait is None else wait
         version = self.installed()
         if not version:
             raise EmbedError(NOT_INSTALLED)
@@ -567,8 +568,9 @@ class SabEmbed:
         raise EmbedError(_nl(N_("De ingebouwde SABnzbd start niet. In {path} staat wat er misging."),
                              path=str(self.root / "logs" / "sabnzbd.log")))
 
-    def stop(self, wait: float = STOP_WAIT) -> bool:
+    def stop(self, wait: float | None = None) -> bool:
         """Netjes stoppen via de API van SABnzbd. True als hij daarna niet meer draait."""
+        wait = STOP_WAIT if wait is None else wait
         with self._proc_lock:
             if not self.running():
                 return True

@@ -14,8 +14,10 @@ en met een echte SABnzbd; de echte SABnzbd.exe wordt getest op Windows bij GitHu
 Wat hij kreeg, schrijft hij in admin/calls.json naast het ini-bestand, zodat een test dat kan nakijken.
 """
 import json
+import socketserver
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -40,6 +42,17 @@ def quoted(value) -> str:
     return text
 
 
+class Server(ThreadingHTTPServer):
+    """Zonder de naam van de computer op te zoeken. HTTPServer.server_bind doet dat (socket.getfqdn) nadat de poort
+    is vastgelegd en voordat de server luistert; op de Macs van GitHub duurt dat opzoeken ruim een halve minuut, en
+    al die tijd krijgt de app geen antwoord."""
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class Fake:
     def __init__(self, ini: Path):
         self.ini = ini
@@ -49,9 +62,15 @@ class Fake:
         self.lock = threading.Lock()
         self.calls: list = []
         self.queue: list = []
-        self.server: ThreadingHTTPServer | None = None
+        self.server: Server | None = None
         (ini.parent / "admin").mkdir(exist_ok=True)
         (ini.parent / "logs").mkdir(exist_ok=True)
+        self.started = time.monotonic()
+
+    def log(self, text: str):
+        """Zoals de echte: logs/sabnzbd.log naast het ini-bestand (de app wijst daarnaar als starten mislukt)."""
+        with open(self.ini.parent / "logs" / "sabnzbd.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.monotonic() - self.started:7.2f} s  {text}\n")
 
     def save(self):
         lines = ["__version__ = 19", "__encoding__ = utf-8", "[misc]"]
@@ -143,17 +162,20 @@ def main(argv: list[str]) -> int:
 
         do_GET = do_POST = answer
 
+    fake.log(f"gestart, poort {misc.get('port')}")
     try:
-        ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"
-        fake.server = ThreadingHTTPServer((misc.get("host", "127.0.0.1"), int(misc["port"])), Handler)
-    except OSError:
+        fake.server = Server((misc.get("host", "127.0.0.1"), int(misc["port"])), Handler)
+    except OSError as e:
+        fake.log(f"poort bezet: {e}")
         return 2  # zoals SABnzbd met -d als de poort bezet is
     for key in ("download_dir", "complete_dir"):  # SABnzbd maakt zijn mappen bij het starten zelf aan
         if misc.get(key):
             Path(misc[key]).mkdir(parents=True, exist_ok=True)
     fake.save()  # SABnzbd vult het ini-bestand bij de eerste start zelf aan
+    fake.log("luistert")
     fake.server.serve_forever()
     fake.server.server_close()
+    fake.log("gestopt")
     return 0
 
 

@@ -60,7 +60,11 @@ def wait(emb: SabEmbed, seconds: float = 30) -> None:
     deadline = time.monotonic() + seconds
     while emb.phase and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert emb.phase == "", emb.phase
+    if emb.phase:  # laten zien waar het op wacht: wat de app meldt en wat de nagemaakte SABnzbd zelf opschreef
+        log = emb.root / "logs" / "sabnzbd.log"
+        seen = log.read_text(encoding="utf-8") if log.is_file() else "(geen logboek: niet gestart)"
+        pytest.fail(f"na {seconds:.0f} s nog bezig met {emb.phase!r}; melding: {emb.error!r}; poort {emb.port()} "
+                    f"vrij: {sabembed.port_free(emb.port())}; logboek van de nagemaakte SABnzbd:\n{seen}")
 
 
 def wait_for(check, seconds: float = 20) -> None:
