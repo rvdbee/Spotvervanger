@@ -78,7 +78,8 @@ env:
   # 9.6.4b1) weer "false": samenvoegen is publiceren.
   # 10.0b1 (de eerste met pakketten voor Linux en macOS) is eerst een concept, om op een echte Mac en Linux-pc te
   # testen: weer "true". 10.0b2 (de ingebouwde SABnzbd onder Windows) ook: een interne testversie. 10.0b3 (sneller,
-  # zuiniger en steviger, na het nalopen van de code van 10.0b2) ook.
+  # zuiniger en steviger, na het nalopen van de code van 10.0b2) ook, en 10.0b4 (het kruisje van een geopende spot
+  # blijft in beeld) ook.
   RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
