@@ -248,6 +248,18 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
   box-shadow: var(--shadow); padding: 20px 20px calc(20px + var(--vb)); overflow-y: auto; border-left: 1px solid var(--line);
   overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .drawer h3 { margin-top: 0; padding-right: 30px; word-break: break-word; }
+/* Het kruisje van het spotvenster blijft in beeld terwijl je scrolt (sinds 10.0b4). Bij een lange spot of veel reacties
+   moest je eerst helemaal terug naar boven om hem te sluiten, en op een telefoon is er geen Esc. Het venster scrolt
+   zelf (het toetsenbord van de iPhone en het reactievak rekenen daarop), dus het kruisje hangt aan een regel zonder
+   hoogte die bovenaan blijft plakken. top: 0 is hier de bovenkant van de inhoud, niet van het venster: een browser
+   telt de rand (padding) van wat scrolt niet mee. De regel staat daar al, dus hij verschuift nooit en er verandert
+   niets aan de indeling. Het kruisje staat 9 px boven en 10 px rechts van de inhoud, in de rand van het venster
+   (20 px): het teken staat zo waar het altijd stond. Is er gescrold (app.js zet scrolled), dan krijgt het een eigen
+   achtergrond en een rand, zodat het leesbaar blijft boven wat eronderdoor schuift. */
+.drawer-close { position: sticky; top: 0; height: 0; z-index: 3; }
+.drawer-close .close { top: -9px; right: -10px; width: 36px; height: 36px; padding: 0; border-radius: 50%; line-height: 1;
+  cursor: pointer; }
+.drawer-close.scrolled .close { background: var(--panel); box-shadow: 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, .25); }
 /* Breed scherm (sinds 10.0): met een spot open schuift de lijst in, naast het spotvenster in plaats van eronder. Zo
    blijven grootte, leeftijd en de knoppen rechts in beeld terwijl je de spot leest. Tot 1800 px breed is er dan te
    weinig plek voor alle kolommen: genre en afzender gaan zolang de spot open is uit beeld (ze staan ook in de spot
@@ -491,6 +503,8 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   #bulk-send { padding: 8px 12px; }
   .toasts { left: 8px; right: 8px; top: calc(60px + var(--vtop)); bottom: auto; max-width: none; }
   .drawer { padding: 16px 14px calc(16px + var(--vb)); }
+  /* Het kruisje van het spotvenster: op de telefoon groot genoeg voor een duim (de rand is hier 16 en 14 px). */
+  .drawer-close .close { right: -8px; width: 44px; height: 44px; }
 }
 /* iPhone: onderaan in een venster altijd ruimte, zodat de onderste knoppen boven de rand uitkomen (zie --vgap) */
 @supports (-webkit-touch-callout: none) {

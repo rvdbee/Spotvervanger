@@ -734,3 +734,104 @@ def test_search_cross_remembered_variants_and_fields_per_category(demo_url, tmp_
         assert s["closed"]["hints"] == [["sabnzbd", True], ["embedded", False]], s["closed"]  # de uitleg bij deze keuze
         assert s["opened"]["open"] == [True, False, False] and s["opened"]["boeken"], s["opened"]
         assert s["again"]["open"] == [True, False, False] and s["again"]["boeken"] and s["again"]["value"] == "boeken", s["again"]
+
+
+# Sinds 10.0b4: het kruisje van een geopende spot blijft in beeld terwijl je scrolt. Het zat vast aan de bovenkant van
+# de spot: bij een lange spot of veel reacties moest je eerst helemaal terug naar boven, en op een telefoon is er geen
+# andere manier om de spot te sluiten. De proef klikt daarom op de plek op het scherm waar het kruisje stond, niet op
+# het kruisje zelf (dan zou de browser er eerst naartoe scrollen en zag je het verschil niet).
+CLOSE_JS = r"""
+const screens = [
+  { name: "pc", width: 1280, height: 800, touch: false },
+  { name: "breed", width: 1700, height: 900, touch: false },
+  { name: "telefoon", width: 402, height: 874, touch: true },
+];
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL", hasTouch: s.touch });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    const open = async () => {
+      await page.click("#rows tr[data-mid] .t-title");
+      await page.waitForFunction(() => state.detail && state.detail.cmts);   // de reacties komen als laatste binnen
+    };
+    const look = () => page.evaluate(() => {
+      const d = document.querySelector("#drawer"), btn = d.querySelector(".close"), h3 = d.querySelector("h3");
+      const r = (el) => { const b = el.getBoundingClientRect(); return { left: Math.round(b.left), top: Math.round(b.top), right: Math.round(b.right), bottom: Math.round(b.bottom) }; };
+      const c = r(btn), cs = getComputedStyle(btn);
+      return { hidden: d.classList.contains("hidden"), bodyOpen: document.body.classList.contains("drawer-open"),
+               scrollTop: Math.round(d.scrollTop), room: d.scrollHeight - d.clientHeight, drawer: r(d), cross: c,
+               title: r(h3), titlePad: parseFloat(getComputedStyle(h3).paddingRight), pad: parseFloat(getComputedStyle(d).paddingTop),
+               size: [c.right - c.left, c.bottom - c.top], label: btn.title,
+               onTop: document.elementFromPoint((c.left + c.right) / 2, (c.top + c.bottom) / 2) === btn,
+               scrolled: btn.parentNode.classList.contains("scrolled"), plain: cs.backgroundColor === "rgba(0, 0, 0, 0)",
+               ring: cs.boxShadow !== "none" };
+    });
+    const scroll = async (y) => {
+      await page.evaluate((y) => { const d = document.querySelector("#drawer"); d.scrollTop = y === null ? d.scrollHeight : y; }, y);
+      await page.waitForTimeout(250);
+      return look();
+    };
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid] .t-title");
+    await page.waitForTimeout(300);
+    await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));  // de welkomstmelding
+    await open();
+    // Een lange spot: veel tekst onder de reacties (de voorbeeldspots zijn kort)
+    await page.evaluate(() => {
+      const more = document.createElement("div");
+      more.className = "d-text";
+      more.textContent = Array.from({ length: 150 }, (_, i) => `Regel ${i + 1} van een lange spot, breed genoeg om tot de rechterrand te lopen.`).join(" ");
+      document.querySelector("#drawer-body").append(more);
+    });
+    const rest = await look();
+    const mid = await scroll(400);
+    const end = await scroll(null);
+    // Klikken waar het kruisje stond toen de spot openging: de spot gaat dicht
+    await page.mouse.click((rest.cross.left + rest.cross.right) / 2, (rest.cross.top + rest.cross.bottom) / 2);
+    await page.waitForTimeout(250);
+    const closed = await look();
+    let again = null;
+    if (closed.hidden) {   // opnieuw geopend: weer bovenaan, het kruisje weer zonder achtergrond
+      await open();
+      again = await look();
+    }
+    out.push({ screen: s.name, rest, mid, end, closed, again, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_close_cross_of_an_opened_spot_stays_in_view(demo_url, tmp_path):
+    out = _run_js(tmp_path, "sluiten.js", CLOSE_JS, demo_url)
+    assert [s["screen"] for s in out] == ["pc", "breed", "telefoon"]
+    for s in out:
+        assert not s["errors"], s
+        rest, mid, end = s["rest"], s["mid"], s["end"]
+        # Net geopend: het kruisje staat rechtsboven in het venster, naast de titel en niet eroverheen, zonder eigen
+        # achtergrond. Op de telefoon is het groot genoeg voor een duim. De inhoud begint waar hij altijd begon.
+        assert not rest["hidden"] and rest["bodyOpen"] and rest["scrollTop"] == 0 and rest["room"] > 1500, rest
+        assert rest["drawer"]["top"] <= rest["cross"]["top"] <= rest["drawer"]["top"] + 12, rest
+        assert rest["drawer"]["right"] - 20 <= rest["cross"]["right"] <= rest["drawer"]["right"], rest
+        assert min(rest["size"]) >= (44 if s["screen"] == "telefoon" else 36), rest
+        assert (rest["cross"]["left"] + rest["cross"]["right"]) / 2 > rest["title"]["right"] - rest["titlePad"], rest
+        assert rest["title"]["top"] == rest["drawer"]["top"] + rest["pad"], rest
+        assert rest["onTop"] and rest["plain"] and not rest["ring"] and not rest["scrolled"] and rest["label"] == "Sluiten", rest
+        # Omlaag gescrold, halverwege en helemaal onderaan: de titel is uit beeld, het kruisje staat nog op dezelfde
+        # plek, bovenop de tekst, nu met een eigen achtergrond en een rand
+        for seen in (mid, end):
+            assert seen["scrollTop"] >= 400 and seen["title"]["bottom"] < seen["drawer"]["top"], seen
+            assert seen["cross"] == rest["cross"] and seen["onTop"], (s["screen"], seen, rest)
+            assert seen["scrolled"] and not seen["plain"] and seen["ring"], seen
+        assert end["scrollTop"] == end["room"] > mid["scrollTop"], end
+        # Eén klik op die plek sluit de spot, ook van helemaal onderaan
+        assert s["closed"]["hidden"] and not s["closed"]["bodyOpen"], s["closed"]
+        again = s["again"]
+        assert not again["hidden"] and again["scrollTop"] == 0 and again["cross"] == rest["cross"], again
+        assert again["plain"] and not again["ring"] and not again["scrolled"], again
