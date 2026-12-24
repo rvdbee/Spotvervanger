@@ -986,6 +986,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "hide_erotiek": s["hide_erotiek"],
             "hide_erotiek_all": s["hide_erotiek_all"],
             "desc_search": desc.enabled(s),  # vinkje "Ook zoeken in omschrijvingen" in de zoekbalk
+            # Afbeelding bij het aanwijzen van een titel (sinds 10.0b5, standaard uit): de lijst vraagt dan
+            # /api/image voor de titel waar de muis op blijft staan. Met 'Geen afbeeldingen' gebeurt er niets.
+            "hover_image": bool(s["hover_image"]) and image_mode(s) != "none",
             "update": upd.brief(),
             "build": assets.build(),  # kenmerk van pagina, script en opmaak: anders dan in de pagina = herladen
             "login": bool(request.state.sid),  # knop Uitloggen

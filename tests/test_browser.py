@@ -9,6 +9,8 @@ playwright-core met de Chrome van GitHub (SPOTAPP_TEST_CHROME); hier lokaal is h
 Sinds 10.0b3 ook met WebKit, de motor van Safari: SPOTAPP_TEST_ENGINE=webkit (de job 'webkit' in de workflow, op een
 Mac). Daar mag de test zichzelf niet overslaan: met SPOTAPP_TEST_BROWSER=required is een ontbrekende browser een fout.
 Een echte iPhone is het niet: of het daar goed gaat, is alleen daar te zien."""
+import base64
+import contextlib
 import json
 import os
 import shutil
@@ -21,6 +23,10 @@ import pytest
 import uvicorn
 
 from spotapp.app import create_app
+from spotapp.db import DB
+from spotapp.service import SpotService
+
+from fake_nntp import FakeNNTPServer
 
 # Op een pc (breed scherm) en op een telefoon, daar ook alsof het een iPhone is: dan loopt ook de code die alleen op
 # iOS meet (fitView en keepField) mee.
@@ -100,10 +106,9 @@ def _run_js(tmp_path, name: str, js: str, url: str, *args: str, timeout: int = 1
     return json.loads(res.stdout.strip().splitlines()[-1])
 
 
-@pytest.fixture
-def demo_url(tmp_path):
-    """De demo-app (voorbeeldspots, niets naar Usenet of SABnzbd) op een vrije poort van deze pc."""
-    app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), start_scheduler=False, demo=True)
+@contextlib.contextmanager
+def _serve(app):
+    """De app op een vrije poort van deze pc, zolang het blok duurt. Geeft het adres."""
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -114,10 +119,20 @@ def demo_url(tmp_path):
     while not server.started:
         assert thread.is_alive() and time.monotonic() < deadline, "de app start niet"
         time.sleep(0.05)
-    yield f"http://127.0.0.1:{port}/"
-    server.should_exit = True
-    thread.join(15)
-    sock.close()
+    try:
+        yield f"http://127.0.0.1:{port}/"
+    finally:
+        server.should_exit = True
+        thread.join(15)
+        sock.close()
+
+
+@pytest.fixture
+def demo_url(tmp_path):
+    """De demo-app (voorbeeldspots, niets naar Usenet of SABnzbd) op een vrije poort van deze pc."""
+    app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), start_scheduler=False, demo=True)
+    with _serve(app) as url:
+        yield url
 
 
 def test_menu_opens_every_screen(demo_url, tmp_path):
@@ -835,3 +850,513 @@ def test_close_cross_of_an_opened_spot_stays_in_view(demo_url, tmp_path):
         again = s["again"]
         assert not again["hidden"] and again["scrollTop"] == 0 and again["cross"] == rest["cross"], again
         assert again["plain"] and not again["ring"] and not again["scrolled"], again
+
+
+# Sinds 10.0b5: met de instelling 'Afbeelding tonen als je een titel aanwijst' verschijnt de afbeelding van een spot
+# als de muis in de lijst even op de titel blijft staan. Elke afbeelding kost een vraag aan de Usenet-server van de
+# gebruiker. De proef telt daarom vooral wat er gevraagd wordt: niets met de instelling uit, niets bij snel langs de
+# titels gaan, niets bij aanraken of scrollen, nooit twee tegelijk en niet twee keer dezelfde. De voorbeeldspots
+# hebben geen afbeelding: de browser krijgt hier een nagemaakte (of 'geen afbeelding') in plaats van het antwoord
+# van de app. Tijden komen uit de pagina zelf (window.__log), zodat een trage testmachine de uitslag niet verandert.
+HOVER_PNG = ("iVBORw0KGgoAAAANSUhEUgAAAMgAAAEsCAIAAAAJmGvpAAACI0lEQVR42u3SQQkAAAgEwYtjJtMZ1RKCn4FJsGyqB85FAoyFsTAWGAtjYSwwFsbC"
+             "WGAsjIWxwFgYC2OBsTAWxgJjYSyMBcbCWBgLjIWxMBYYC2NhLDAWxsJYYCyMhbHAWBgLY4GxMBbGAmNhLIwFxsJYGAuMhbEwFhgLY2EsMBbGwlhg"
+             "LIyFscBYGAtjgbEwFsYCY2EsjAXGwlgYC4yFsTAWGAtjYSwwFsbCWGAsjIWxwFgYC2NhLBUwFsbCWGAsjIWxwFgYC2OBsTAWxgJjYSyMBcbCWBgL"
+             "jIWxMBYYC2NhLDAWxsJYYCyMhbHAWBgLY4GxMBbGAmNhLIwFxsJYGAuMhbEwFhgLY2EsMBbGwlhgLIyFscBYGAtjgbEwFsYCY2EsjAXGwlgYC4yF"
+             "sTAWGAtjYSwwFsbCWGAsjIWxwFgYC2OBsTAWxsJYKmAsjIWxwFgYC2OBsTAWxgJjYSyMBcbCWBgLjIWxMBYYC2NhLDAWxsJYYCyMhbHAWBgLY4Gx"
+             "MBbGAmNhLIwFxsJYGAuMhbEwFhgLY2EsMBbGwlhgLIyFscBYGAtjgbEwFsYCY2EsjAXGwlgYC4yFsTAWGAtjYSwwFsbCWGAsjIWxwFgYC2OBsTAW"
+             "xgJjYSyMhbEkwFgYC2OBsTAWxgJjYSyMBcbCWBgLjIWxMBYYC2NhLDAWxsJYYCyMhbHAWBgLY4GxMBbGAmNhLIwFxsJYGAuMhbEwFhiLfwuJL5BI"
+             "7LLnpQAAAABJRU5ErkJggg==")   # 200 x 300 punten, effen blauw
+HOVER_JS = r"""
+const png = Buffer.from(process.argv[3], "base64");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// In de pagina: wanneer de muis (echt, niet nagemaakt) op een andere rij kwam en wanneer het kaartje kwam of ging.
+// Bij het komen ook of de afbeelding er op dat moment al in stond.
+const logger = () => addEventListener("DOMContentLoaded", () => {
+  window.__log = [];
+  // Het eerste onderdeel van die soort in een titel dat helemaal te zien is (een lange titel kapt de kolom af)
+  window.__part = (sel) => {
+    for (const el of document.querySelectorAll("#rows tr[data-mid] td.t-title " + sel)) {
+      const r = el.getBoundingClientRect(), c = el.closest("td").getBoundingClientRect();
+      if (r.width > 0 && r.left >= c.left && r.right <= c.right - 8) return el;
+    }
+    return null;
+  };
+  document.addEventListener("pointermove", (e) => {
+    if (!e.isTrusted) return;
+    const tr = e.target instanceof Element ? e.target.closest("#rows tr[data-mid]") : null;
+    const mid = tr ? tr.dataset.mid : "", last = window.__log.filter((x) => x.kind === "at").pop();
+    if (!last || last.mid !== mid) window.__log.push({ kind: "at", mid, t: performance.now() });
+  }, true);
+  new MutationObserver(() => {
+    const c = document.querySelector("#hoverpic"), shown = !!c && !c.classList.contains("hidden");
+    const last = window.__log.filter((x) => x.kind === "card").pop();
+    if ((last ? last.shown : false) !== shown) {
+      window.__log.push({ kind: "card", shown, img: shown && !!c.querySelector("img"), t: performance.now() });
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+});
+(async () => {
+  const browser = await launch();
+  const out = { errors: [] };
+  const asked = [];          // elke vraag om een afbeelding: welke spot, begin en einde
+  const kind = {};           // per spot: "none" (geen afbeelding), "slow" (lang onderweg) of "slownone"; anders een afbeelding
+  const start = async (opts) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL", ...opts });
+    await ctx.addInitScript(logger);
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => out.errors.push(String(e)));
+    await page.route("**/api/image/**", async (route) => {
+      const mid = decodeURIComponent(route.request().url().split("/api/image/")[1]);
+      const rec = { mid, begin: Date.now(), end: 0 }, k = kind[mid] || "";
+      asked.push(rec);
+      await sleep(k.startsWith("slow") ? 4000 : 150);
+      rec.end = Date.now();
+      const answer = k.endsWith("none") ? { status: 404, contentType: "application/json", body: '{"detail":"Geen afbeelding"}' }
+        : { status: 200, contentType: "image/png", body: png };
+      return route.fulfill(answer).catch(() => {});   // de pagina kan intussen dicht zijn
+    });
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid] .t-title");
+    await page.waitForFunction(() => typeof state !== "undefined" && !!state.status);
+    await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));  // de welkomstmelding
+    return { ctx, page };
+  };
+  // De titel van rij i: waar hij staat (in de tekst van de titel), welke spot het is en wat de browser als uitleg heeft
+  const row = (page, i) => page.evaluate((i) => {
+    const tr = document.querySelectorAll("#rows tr[data-mid]")[i], cell = tr.querySelector("td.t-title");
+    const r = cell.querySelector(".t-name").getBoundingClientRect();
+    return { mid: tr.dataset.mid, x: Math.round(r.left + 12), y: Math.round(r.top + r.height / 2), attr: cell.getAttribute("title") };
+  }, i);
+  const card = (page) => page.evaluate(() => {
+    const c = document.querySelector("#hoverpic");
+    if (!c || c.classList.contains("hidden")) return null;
+    const r = c.getBoundingClientRect(), img = c.querySelector("img");
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, title: c.querySelector(".hp-title").textContent,
+             img: img ? [img.naturalWidth, img.naturalHeight, Math.round(img.getBoundingClientRect().height)] : null,
+             inView: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+             catchesMouse: getComputedStyle(c).pointerEvents !== "none" };
+  });
+  const point = async (page, p) => { await page.mouse.move(p.x - 5, p.y - 1); await page.mouse.move(p.x, p.y); };
+  // Wachten tot het kaartje er staat (met of zonder afbeelding) of weg is. Zo lang als nodig: een trage testmachine
+  // verandert de uitslag dan niet. Komt het niet, dan zegt de controle daarna wat er wel stond.
+  const appears = (page, title, withImg) => page.waitForFunction(([title, withImg]) => {
+    const c = document.querySelector("#hoverpic"), img = c && c.querySelector("img");
+    return !!c && !c.classList.contains("hidden") && c.querySelector(".hp-title").textContent === title
+      && (!withImg || (!!img && img.naturalWidth > 0));
+  }, [title, withImg], { timeout: 15000 }).catch(() => {});
+  const gone = (page) => page.waitForFunction(() => {
+    const c = document.querySelector("#hoverpic");
+    return !c || c.classList.contains("hidden");
+  }, null, { timeout: 5000 }).catch(() => {});
+  const answered = async (mid, from = 0) => {   // tot de vraag om deze afbeelding (gesteld na de eerste `from`) beantwoord is
+    for (let i = 0; i < 300 && !asked.slice(from).some((a) => a.mid === mid && a.end); i++) await sleep(50);
+  };
+  const save = (page, values) => page.evaluate((v) => api("/api/settings", { method: "POST", body: v }), values);
+  const count = () => asked.length;
+  const mids = () => asked.map((a) => a.mid);
+  // Een nagemaakte beweging in de pagina, voor wat de testbrowser niet zelf kan: een pen die boven het scherm zweeft,
+  // en de beweging die een browser kan melden als de lijst onder een stilstaande muis doorschuift
+  const fake = (page, x, y, pointerType) => page.evaluate(([x, y, pointerType]) => {
+    const el = document.elementFromPoint(x, y), tr = el && el.closest("#rows tr[data-mid]");
+    if (el) el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, composed: true, pointerType, clientX: x, clientY: y }));
+    return tr ? tr.dataset.mid : "";
+  }, [x, y, pointerType]);
+  // Een onderdeel in een titel midden in beeld zetten: waar het staat, en waar de naam in dezelfde titel staat
+  const part = async (page, sel) => {
+    const found = await page.evaluate((sel) => {
+      const el = window.__part(sel);
+      if (el) scrollBy(0, el.getBoundingClientRect().top - innerHeight / 2);
+      return !!el;
+    }, sel);
+    if (!found) return null;
+    await page.waitForTimeout(400);
+    return page.evaluate((sel) => {
+      const el = window.__part(sel), r = el.getBoundingClientRect();
+      const cell = el.closest("td"), n = cell.querySelector(".t-name").getBoundingClientRect();
+      return { mid: el.closest("tr").dataset.mid, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2),
+               inView: r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth,
+               name: { x: Math.round(n.left + 12), y: Math.round(n.top + n.height / 2) }, title: cell.getAttribute("title") };
+    }, sel);
+  };
+
+  // 1. De instelling staat uit (standaard): aanwijzen doet wat het altijd deed
+  let { ctx, page } = await start({});
+  const first = await row(page, 0);
+  await point(page, first);
+  await page.waitForTimeout(1100);
+  out.off = { status: await page.evaluate(() => state.status.hover_image), card: await card(page), attr: (await row(page, 0)).attr,
+              title: first.attr, asked: count() };
+  // Het vinkje aanzetten in Instellingen: het werkt meteen, zonder de pagina opnieuw te laden
+  await page.evaluate(() => { window.__same = true; });
+  await page.click("#btn-settings");
+  await page.waitForSelector("#settings:not(.hidden)");
+  await page.waitForTimeout(300);
+  const box = '#settings-form [name="hover_image"]';
+  const wasChecked = await page.isChecked(box);
+  await page.check(box);
+  await page.click("#settings-form .modal-actions button");
+  await page.waitForSelector("#settings", { state: "hidden" });
+  await page.waitForTimeout(700);   // de lijst wordt na het opslaan opnieuw geladen
+  await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));
+  const second = await row(page, 1);
+  await point(page, second);
+  await appears(page, second.attr, true);
+  out.ticked = { wasChecked, status: await page.evaluate(() => state.status.hover_image), card: await card(page), asked: mids(),
+                 mid: second.mid, samePage: await page.evaluate(() => window.__same === true) };
+  await ctx.close();
+  asked.length = 0;
+
+  // 2. Aan, met een muis
+  ({ ctx, page } = await start({}));
+  const rows = [];
+  for (let i = 0; i < 12; i++) rows.push(await row(page, i));
+  kind[rows[1].mid] = "none";
+  kind[rows[2].mid] = "slownone";
+  kind[rows[3].mid] = "slow";
+  out.on = { status: await page.evaluate(() => state.status.hover_image), rows: rows.map((r) => r.mid) };
+  // Snel langs vijf titels en dan van de lijst af: er wordt niets gevraagd
+  for (const r of rows.slice(7, 12)) { await point(page, r); await page.waitForTimeout(40); }
+  await page.mouse.move(640, 20);
+  await page.waitForTimeout(900);
+  out.pass = { card: await card(page), asked: mids(), ...(await page.evaluate(() => ({ log: window.__log.slice(), t: performance.now() }))) };
+  // Blijven staan op een titel met een afbeelding
+  await point(page, rows[0]);
+  await appears(page, rows[0].attr, true);
+  out.rest = { card: await card(page), attr: (await row(page, 0)).attr, asked: mids(), mouse: rows[0] };
+  // Een toets: het kaartje gaat weg en de uitleg van de browser staat er weer
+  await page.keyboard.press("Shift");
+  out.key = { card: await card(page), attrBack: (await row(page, 0)).attr };
+  // Naar een titel zonder afbeelding: het kaartje komt met alleen de titel
+  await point(page, rows[1]);
+  await appears(page, rows[1].attr);
+  await answered(rows[1].mid);
+  await page.waitForTimeout(400);
+  out.none = { card: await card(page), asked: mids() };
+  // Het muiswiel, ook als de pagina er niet door schuift (hij staat al bovenaan): het kaartje gaat weg
+  await page.mouse.wheel(0, -120);
+  await gone(page);
+  out.wheelUp = { card: await card(page), scrolled: await page.evaluate(() => scrollY) };
+  // Terug naar de eerste: de afbeelding staat er meteen bij, zonder nieuwe vraag. Dan wordt de lijst opnieuw getekend
+  // (zoals na Vernieuwen): de rij is weg, dus het kaartje ook. En nog eens de tweede: ook die wordt niet opnieuw gevraagd.
+  const n0 = await page.evaluate(() => window.__log.length);
+  await point(page, rows[0]);
+  await appears(page, rows[0].attr, true);
+  const back = await card(page);
+  const atOnce = await page.evaluate((n) => (window.__log.slice(n).find((x) => x.kind === "card" && x.shown) || {}).img, n0);
+  await page.evaluate(() => renderRows());
+  await gone(page);
+  const redrawn = await card(page);
+  await point(page, rows[1]);
+  await appears(page, rows[1].attr);
+  await page.waitForTimeout(600);
+  out.again = { first: back, atOnce, redrawn, second: await card(page), asked: mids() };
+  // Een antwoord dat lang op zich laat wachten (en dan 'geen afbeelding' is). Even van de titel af en er weer op
+  // terwijl de vraag nog loopt: dat wordt geen tweede vraag, ook niet als het antwoord er is.
+  await point(page, rows[2]);
+  await appears(page, rows[2].attr);
+  const pending = await card(page);
+  await page.mouse.move(640, 20);
+  await gone(page);
+  await point(page, rows[2]);
+  await appears(page, rows[2].attr);
+  await answered(rows[2].mid);
+  await page.waitForTimeout(700);
+  out.twice = { pending, card: await card(page), asked: asked.map((a) => ({ ...a })) };
+  // Een afbeelding die lang onderweg is, en intussen al op de volgende titel staan: die wacht op zijn beurt
+  await point(page, rows[3]);
+  await appears(page, rows[3].attr);
+  const waiting = await card(page);
+  await point(page, rows[4]);
+  await appears(page, rows[4].attr);
+  await page.waitForTimeout(300);
+  const queued = { card: await card(page), asked: mids() };
+  await appears(page, rows[4].attr, true);
+  out.turn = { waiting, queued, card: await card(page), asked: asked.map((a) => ({ ...a })) };
+  // Scrollen onder een stilstaande muis: het kaartje gaat weg en er komt geen ander, ook niet als de browser daarbij
+  // zelf een beweging meldt (hier nagemaakt, op dezelfde plek). Pas als de muis echt beweegt, komt het kaartje van
+  // de titel die er dan staat.
+  await point(page, rows[5]);
+  await appears(page, rows[5].attr, true);
+  const before = { card: await card(page), n: count(), asked: mids() };
+  await page.mouse.wheel(0, 150);
+  let settled = -1;
+  for (let i = 0; i < 30; i++) {   // tot de pagina stilstaat
+    await page.waitForTimeout(150);
+    const y = await page.evaluate(() => scrollY);
+    if (y === settled && y > 0) break;
+    settled = y;
+  }
+  const fakeMid = await fake(page, rows[5].x, rows[5].y, "mouse");
+  await page.waitForTimeout(1100);
+  const under = await page.evaluate(([x, y]) => {
+    const el = document.elementFromPoint(x, y), tr = el && el.closest("#rows tr[data-mid]");
+    if (!tr) return null;
+    const cell = tr.querySelector("td.t-title"), r = cell.querySelector(".t-name").getBoundingClientRect();
+    return { mid: tr.dataset.mid, title: cell.getAttribute("title"), x: Math.round(r.left + 15), y: Math.round(r.top + r.height / 2) };
+  }, [rows[5].x, rows[5].y]);
+  const still = { card: await card(page), n: count(), scrolled: await page.evaluate(() => scrollY), settled, fakeMid };
+  if (under) { await page.mouse.move(under.x, under.y); await appears(page, under.title, true); }
+  out.wheel = { before, still, under, moved: await card(page), asked: mids() };
+  // Op 'andere versies' en op het aantal reacties in een titel: die hebben een eigen actie of uitleg, daar komt geen
+  // kaartje. Op de naam in dezelfde titel wel (anders zou dit ook slagen als er daar nooit een kaartje kwam). In een
+  // breed venster, zodat die onderdelen ook achter een lange titel passen. De voorbeeldspots hebben geen reacties:
+  // het aantal wordt hier in de lijst gezet.
+  await page.setViewportSize({ width: 1800, height: 800 });
+  await page.evaluate(() => { for (const g of state.groups) for (const v of g.variants) v.comments = 3; renderRows(); });
+  await page.waitForTimeout(500);
+  out.parts = {};
+  for (const [name, sel] of [["more", ".more"], ["cmts", "[data-cmts]"]]) {
+    const p = await part(page, sel);
+    const n = count();
+    if (p) { await point(page, p); await page.waitForTimeout(1100); }
+    const on = { card: await card(page), added: count() - n };
+    if (p) { await point(page, p.name); await appears(page, p.title); }
+    out.parts[name] = { found: p, on, name: await card(page) };
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.waitForTimeout(500);
+  // Klikken op de titel: het kaartje gaat weg, de spot gaat open, en bij de open spot komt het niet terug
+  await point(page, rows[6]);
+  await appears(page, rows[6].attr, true);
+  const shown = await card(page);
+  const nClick = count();
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForFunction(() => state.detail && state.detail.cmts);
+  const clicked = { card: await card(page), open: await page.evaluate(() => state.detail.mid) };
+  await page.mouse.move(rows[6].x + 4, rows[6].y);
+  await page.waitForTimeout(1100);
+  out.click = { shown, clicked, after: await card(page), added: count() - nClick, mid: rows[6].mid };
+  out.log = await page.evaluate(() => window.__log);
+  out.asked = mids();
+  // 'Geen afbeeldingen' gaat voor: dan staat het uit, wat het vinkje ook zegt
+  await save(page, { images: "none" });
+  await ctx.close();
+  ({ ctx, page } = await start({}));
+  const nNone = count();
+  await point(page, await row(page, 0));
+  await page.waitForTimeout(1100);
+  out.noImages = { status: await page.evaluate(() => state.status.hover_image), card: await card(page), added: count() - nNone };
+  await save(page, { images: "usenet" });
+  await ctx.close();
+
+  // 3. Aan, op een telefoon. Een vinger of een pen boven het scherm is geen muis: geen kaartje en geen vraag (de
+  // beweging is nagemaakt; dezelfde beweging van een muis geeft het kaartje wel). Een tik opent de spot, zoals altijd.
+  ({ ctx, page } = await start({ viewport: { width: 402, height: 874 }, hasTouch: true }));
+  const nTouch = count();
+  const tap = await row(page, 0), other = await row(page, 1);
+  const kinds = {};
+  for (const [i, type] of ["touch", "pen", "mouse"].entries()) {
+    await fake(page, other.x + 2 * i, other.y, type);
+    if (type === "mouse") { await appears(page, other.attr); await answered(other.mid, nTouch); } else await page.waitForTimeout(900);
+    kinds[type] = { card: await card(page), added: count() - nTouch };
+  }
+  const nTap = count();
+  await page.touchscreen.tap(tap.x, tap.y);
+  await page.waitForFunction(() => state.detail && state.detail.cmts);
+  await page.waitForTimeout(900);
+  out.touch = { status: await page.evaluate(() => state.status.hover_image), kinds, card: await card(page), added: count() - nTap,
+                open: await page.evaluate(() => state.detail.mid), mid: tap.mid, title: other.attr };
+  await ctx.close();
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_picture_of_a_spot_when_the_mouse_rests_on_its_title(demo_url, tmp_path):
+    out = _run_js(tmp_path, "aanwijzen.js", HOVER_JS, demo_url, HOVER_PNG)
+    assert not out["errors"], out["errors"]
+    pic = [200, 300, 300]   # de nagemaakte afbeelding, op ware grootte in het kaartje
+    # Uit (standaard): geen kaartje, de uitleg van de browser staat er nog en er is niets gevraagd
+    off = out["off"]
+    assert off["status"] is False and off["card"] is None and off["asked"] == 0, off
+    assert off["attr"] == off["title"] and off["title"], off
+    # Het vinkje in Instellingen: stond uit, en werkt na Opslaan meteen (dezelfde pagina, niet opnieuw geladen)
+    ticked = out["ticked"]
+    assert ticked["wasChecked"] is False and ticked["status"] is True and ticked["samePage"], ticked
+    assert ticked["card"] and ticked["card"]["img"] == pic and ticked["asked"] == [ticked["mid"]], ticked
+    # Aan. Snel langs vijf titels: geen kaartje en niets gevraagd (tenzij de testmachine zo haperde dat de muis toch
+    # een halve seconde op een titel stond)
+    rows = out["on"]["rows"]
+    assert out["on"]["status"] is True and len(set(rows)) == 12, out["on"]
+    quick = out["pass"]
+    lingered = {mid for mid, ms in _stays(quick["log"], quick["t"]) if ms >= 450}
+    assert quick["card"] is None and set(quick["asked"]) <= lingered <= set(rows[7:]), (quick, lingered)
+    seen = quick["asked"]
+    # Blijven staan: één vraag, het kaartje met de afbeelding en de hele titel, binnen beeld, niet onder de muis, en
+    # het vangt zelf geen muis. De uitleg van de browser is er zolang af (anders staan er twee over elkaar).
+    rest = out["rest"]
+    seen = _one_more(seen, rest["asked"], rows[0])
+    c, m = rest["card"], rest["mouse"]
+    assert c and c["img"] == pic and c["title"] == off["title"] and c["inView"] and not c["catchesMouse"], rest
+    assert not (c["left"] <= m["x"] <= c["right"] and c["top"] <= m["y"] <= c["bottom"]) and rest["attr"] is None, rest
+    # Een toets: weg, en de uitleg van de browser staat er weer
+    assert out["key"] == {"card": None, "attrBack": off["title"]}, out["key"]
+    # Geen afbeelding: het kaartje met alleen de titel
+    none = out["none"]
+    seen = _one_more(seen, none["asked"], rows[1])
+    assert none["card"] and none["card"]["img"] is None and none["card"]["title"], none
+    # Het muiswiel: weg, ook als de pagina niet verder kan
+    assert out["wheelUp"] == {"card": None, "scrolled": 0}, out["wheelUp"]
+    # Nog eens dezelfde twee: de afbeelding staat er meteen bij en er komt geen nieuwe vraag. Wordt de lijst opnieuw
+    # getekend, dan gaat het kaartje weg.
+    again = out["again"]
+    assert again["first"] and again["first"]["img"] == pic and again["atOnce"] is True and again["redrawn"] is None, again
+    assert again["second"] and again["second"]["img"] is None and again["asked"] == seen, again
+    # Nog eens aanwijzen terwijl de vraag loopt: het blijft bij die ene vraag, ook als het antwoord er is
+    twice = out["twice"]
+    seen = _one_more(seen, [a["mid"] for a in twice["asked"]], rows[2])
+    assert twice["pending"] and twice["pending"]["img"] is None and twice["card"] and twice["card"]["img"] is None, twice
+    assert twice["asked"][-1]["end"] > twice["asked"][-1]["begin"], twice
+    # Eén tegelijk: zolang de trage onderweg is, wordt de volgende niet gevraagd; daarna wel, en dan staat hij er
+    turn = out["turn"]
+    assert turn["waiting"] and turn["waiting"]["img"] is None, turn
+    seen = _one_more(seen, turn["queued"]["asked"], rows[3])
+    assert turn["queued"]["card"] and turn["queued"]["card"]["img"] is None, turn
+    seen = _one_more(seen, [a["mid"] for a in turn["asked"]], rows[4])
+    slow, nxt = turn["asked"][-2], turn["asked"][-1]
+    assert nxt["begin"] >= slow["end"] > slow["begin"] and turn["card"]["img"] == pic, turn
+    # Scrollen onder een stilstaande muis: weg, en niets nieuws tot de muis echt beweegt (de nagemaakte beweging op
+    # dezelfde plek telt niet, en na die beweging schoof de pagina niet meer); dan de titel die er nu staat
+    wheel = out["wheel"]
+    still, under = wheel["still"], wheel["under"]
+    seen = _one_more(seen, wheel["before"]["asked"], rows[5])
+    assert wheel["before"]["card"] and wheel["before"]["card"]["img"] and still["scrolled"] == still["settled"] > 0, wheel
+    assert still["card"] is None and still["n"] == wheel["before"]["n"], wheel
+    assert under and under["mid"] != rows[5] and still["fakeMid"] == under["mid"], wheel
+    assert wheel["moved"] and wheel["moved"]["title"] == under["title"], wheel
+    seen = _one_more(seen, wheel["asked"], under["mid"])
+    # Op 'andere versies' en op het aantal reacties: geen kaartje en geen vraag; op de naam in dezelfde titel wel
+    for name in ("more", "cmts"):
+        part = out["parts"][name]
+        assert part["found"] and part["found"]["inView"], (name, part)
+        assert part["on"] == {"card": None, "added": 0}, (name, part)
+        assert part["name"] and part["name"]["title"] == part["found"]["title"], (name, part)
+    # Klikken: weg, de spot is open, en bij de open spot komt het kaartje niet terug
+    click = out["click"]
+    assert click["shown"] and click["clicked"]["card"] is None and click["clicked"]["open"] == click["mid"], click
+    assert click["after"] is None and click["added"] == 0, click
+    # Elk kaartje kwam pas nadat de muis een halve seconde op die rij stond
+    log = out["log"]
+    cards = [i for i, e in enumerate(log) if e["kind"] == "card" and e["shown"]]
+    assert len(cards) >= 10, log
+    for i in cards:
+        at = [x for x in log[:i] if x["kind"] == "at"][-1]
+        assert at["mid"] and log[i]["t"] - at["t"] >= 450, (at, log[i])
+    # Geen spot is twee keer gevraagd
+    asked = out["asked"]
+    assert asked[:len(seen)] == seen and len(asked) == len(set(asked)), asked
+    # 'Geen afbeeldingen' gaat voor
+    assert out["noImages"] == {"status": False, "card": None, "added": 0}, out["noImages"]
+    # Telefoon: een vinger of een pen geeft niets, een muis wel; de tik opent de spot en haalt het kaartje weg
+    touch = out["touch"]
+    kinds = touch["kinds"]
+    assert touch["status"] is True and kinds["touch"] == kinds["pen"] == {"card": None, "added": 0}, touch
+    assert kinds["mouse"]["card"] and kinds["mouse"]["card"]["title"] == touch["title"] and kinds["mouse"]["added"] == 1, touch
+    assert touch["card"] is None and touch["added"] == 0 and touch["open"] == touch["mid"], touch
+
+
+def _stays(log, end):
+    """Uit het logboek van de pagina: hoe lang de muis telkens op een rij bleef, per spot (ms)."""
+    at = [e for e in log if e["kind"] == "at"]
+    return [(a["mid"], (at[i + 1]["t"] if i + 1 < len(at) else end) - a["t"]) for i, a in enumerate(at) if a["mid"]]
+
+
+def _one_more(before, after, mid):
+    """In deze stap is precies deze ene spot gevraagd, of niets als hij al eerder gevraagd was. Geeft de nieuwe lijst."""
+    assert after == before + ([] if mid in before else [mid]), (before, after, mid)
+    return after
+
+
+# De proef hierboven geeft de browser een nagemaakt antwoord in plaats van /api/image. Hier de hele weg, één keer: de
+# afbeelding staat (in stukken, zoals Spotnet dat doet) op een nagemaakte Usenet-server, de app haalt hem daar op en
+# de browser toont hem in het kaartje. Bij de tweede keer aanwijzen gaat er niets meer naar de server.
+USENET_HOVER_JS = r"""
+(async () => {
+  const browser = await launch();
+  const out = { errors: [], answers: [] };
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => out.errors.push(String(e)));
+  page.on("response", (r) => {
+    if (r.url().includes("/api/image/")) out.answers.push([r.url().split("/api/image/")[1], r.status(), r.headers()["content-type"]]);
+  });
+  await page.goto(url);
+  await page.waitForSelector("#rows tr[data-mid] .t-title");
+  await page.waitForFunction(() => typeof state !== "undefined" && !!state.status);
+  await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));
+  const cell = await page.evaluate(() => {
+    const tr = document.querySelector("#rows tr[data-mid]"), r = tr.querySelector(".t-name").getBoundingClientRect();
+    return { mid: tr.dataset.mid, x: Math.round(r.left + 12), y: Math.round(r.top + r.height / 2) };
+  });
+  const card = () => page.evaluate(() => {
+    const c = document.querySelector("#hoverpic"), img = c && c.querySelector("img");
+    if (!c || c.classList.contains("hidden")) return null;
+    return { title: c.querySelector(".hp-title").textContent, img: img ? [img.naturalWidth, img.naturalHeight] : null };
+  });
+  const point = async () => { await page.mouse.move(cell.x - 5, cell.y - 1); await page.mouse.move(cell.x, cell.y); };
+  out.mid = cell.mid;
+  out.before = out.answers.length;
+  await point();
+  await page.waitForFunction(() => {
+    const c = document.querySelector("#hoverpic"), img = c && c.querySelector("img");
+    return !!img && !c.classList.contains("hidden") && img.naturalWidth > 0;
+  }, null, { timeout: 20000 });
+  out.first = await card();
+  await page.mouse.move(640, 20);
+  await page.waitForTimeout(200);
+  out.away = await card();
+  await point();
+  await page.waitForFunction(() => {
+    const c = document.querySelector("#hoverpic");
+    return !!c && !c.classList.contains("hidden") && !!c.querySelector("img");
+  }, null, { timeout: 20000 });
+  await page.waitForTimeout(300);
+  out.second = await card();
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.fixture
+def usenet_app(tmp_path):
+    """De app met een nagemaakte Usenet-server waarop één spot staat, met een afbeelding in twee stukken. De
+    instelling 'Afbeelding tonen als je een titel aanwijst' staat aan. Geeft het adres van de app en die server."""
+    title, mid = "Whalefall.2026.2160p.WEB.NLsubs", "w1@spot.net"
+    xml = (f"<Spotnet><Posting><Title>{title}</Title><Description>Mooie film</Description><Image Width='200' Height='300'>"
+           "<Segment>w1-img1@spot.net</Segment><Segment>w1-img2@spot.net</Segment></Image>"
+           "<Category>01<Sub>01a09</Sub></Category><NZB><Segment>w1-nzb@spot.net</Segment></NZB></Posting></Spotnet>")
+    png = base64.b64decode(HOVER_PNG)
+    enc = png.replace(b"=", b"=D").replace(b"\n", b"=C").replace(b"\r", b"=B").replace(b"\x00", b"=A")  # zoals Spotnet
+    srv = FakeNNTPServer(
+        "free.pt", [{"num": 1, "subject": title, "from": "Bart <k@17a09d07z00.1000.1.1.0.S>", "mid": mid,
+                     "date": time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(time.time() - 3600))}],
+        {mid: ["Subject: " + title, "X-XML: " + xml]},
+        {"w1-img1@spot.net": enc[:400], "w1-img2@spot.net": enc[400:]}, groups={"free.usenet": []})
+    db = DB(tmp_path / "spots.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_port": srv.port, "nntp_ssl": False, "nntp_user": "u",
+                      "nntp_pass": "geheim", "hover_image": True})
+    svc = SpotService(db, tmp_path / "nzb-cache")
+    svc.sync()
+    app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    with _serve(app) as url:
+        yield url, srv, title
+    srv.close()
+
+
+def test_picture_when_pointing_comes_from_usenet_once(usenet_app, tmp_path):
+    url, srv, title = usenet_app
+    asked_before = [c for c in srv.commands if "-img" in c]
+    out = _run_js(tmp_path, "aanwijzen-usenet.js", USENET_HOVER_JS, url)
+    assert not out["errors"], out["errors"]
+    # Vóór het aanwijzen is er niets gevraagd, niet aan de app en niet aan de server
+    assert out["before"] == 0 and asked_before == [] and out["mid"] == "w1@spot.net", (out, asked_before)
+    # Het kaartje met de afbeelding van Usenet en de titel; weg als de muis weggaat; terug zonder nieuwe vraag
+    assert out["first"] == {"title": title, "img": [200, 300]} and out["away"] is None and out["second"] == out["first"], out
+    assert out["answers"] == [["w1%40spot.net", 200, "image/png"]], out["answers"]
+    # De server kreeg elk stuk van de afbeelding precies één keer gevraagd
+    bodies = sorted(c.split("<")[1].rstrip(">") for c in srv.commands if c.upper().startswith("BODY") and "-img" in c)
+    assert bodies == ["w1-img1@spot.net", "w1-img2@spot.net"], srv.commands

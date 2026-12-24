@@ -217,7 +217,7 @@ Geen eigen versie meer. Het logo zit al in 9.6.4; de andere kleine wensen van ge
 - [x] Een logo voor de container op je NAS-dashboard (al uitgebracht in 9.6.4). CasaOS haalt het uit het compose-bestand (`x-casaos`), Unraid uit een label in het image. Gewone Docker slaat die regels over. Het pictogram staat ook als groter plaatje (256 pixels) in de repository, en de Docker-uitleg zegt hoe je het bij CasaOS en Unraid instelt.
 
 ## Versie 10.0 – Native Linux-ondersteuning en een Mac-pakket
-In ontwikkeling. De testversies 10.0b1 (de pakketten voor Linux en de Mac), 10.0b2 (de ingebouwde SABnzbd onder Windows), 10.0b3 (sneller, zuiniger en steviger) en 10.0b4 (het kruisje van een geopende spot blijft in beeld) zijn gebouwd en worden intern getest; ze zijn nog niet openbaar. De vinkjes hieronder komen erbij zodra een onderdeel in een openbare bèta zit. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS komt er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs. Installeren en starten staat in [Spotvervanger op Linux en macOS](docs/linux-macos.md).
+In ontwikkeling. De testversies 10.0b1 (de pakketten voor Linux en de Mac), 10.0b2 (de ingebouwde SABnzbd onder Windows), 10.0b3 (sneller, zuiniger en steviger), 10.0b4 (het kruisje van een geopende spot blijft in beeld) en 10.0b5 (een afbeelding als je een titel aanwijst) zijn gebouwd en worden intern getest; ze zijn nog niet openbaar. De vinkjes hieronder komen erbij zodra een onderdeel in een openbare bèta zit. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS komt er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs. Installeren en starten staat in [Spotvervanger op Linux en macOS](docs/linux-macos.md).
 
 **Platforms**
 - [ ] Native Linux AMD64 (x64) en Linux ARM64, waaronder Raspberry Pi met een 64-bits besturingssysteem, naast Windows x64, met één gezamenlijke broncode.
@@ -257,6 +257,7 @@ In ontwikkeling. De testversies 10.0b1 (de pakketten voor Linux en de Mac), 10.0
 - [ ] Een eigen categorie of submap voor elke soort spot, ook voor boeken, muziek, spellen, applicaties en erotiek, bij SABnzbd, NZBGet en *NZB opslaan in een map*. Wat je leeg laat, doet wat het altijd deed.
 - [ ] *Varianten samenvoegen* blijft staan zoals je het zet, ook na het opnieuw laden van de pagina.
 - [ ] Het kruisje om een geopende spot te sluiten blijft in beeld terwijl je scrolt, en is op een telefoon groter.
+- [ ] Een afbeelding als je een titel aanwijst (een instelling, standaard uit): blijf je in de lijst met de muis even op een titel staan, dan verschijnt de afbeelding van die spot, zodat je niet elke spot hoeft te openen. Alleen afbeeldingen van Usenet, en niet met de keuze *Geen afbeeldingen*. Op een telefoon of tablet zonder muis verandert er niets.
 
 **SABnzbd (mogelijke uitbreidingen)**
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
@@ -273,13 +274,6 @@ Nu haalt de app de reacties pas op als je bij een spot op de knop drukt; bij oud
 - [ ] Op de achtergrond alleen de koppen (welke reactie bij welke spot hoort). De tekst komt pas binnen als je een spot opent, en dat gaat dan in tienden van een seconde.
 - [ ] In de lijst een teller met het aantal reacties per spot.
 - [ ] Vooraf meten hoeveel reacties er in de nieuwsgroep staan, om de standaardperiode te bepalen.
-
-**Afbeelding bij het aanwijzen van een titel**
-Nu zie je de afbeelding van een spot pas als je hem opent. Het idee, een wens van een gebruiker: blijf je in de lijst met de muis even op een titel staan, dan verschijnt de afbeelding van die spot erbij. Zo hoef je niet elke spot te openen om te zien wat het is.
-- [ ] Een instelling, standaard uit. Elke afbeelding kost een verzoek aan je Usenet-server, net als het openen van een spot.
-- [ ] Pas na even stilstaan op een titel, niet bij elke beweging van de muis. Een afbeelding die al is opgehaald, komt niet opnieuw binnen.
-- [ ] Houdt zich aan de instelling *Afbeeldingen bij spots* (alle, alleen Usenet of geen).
-- [ ] Alleen met een muis. Op een telefoon of tablet verandert er niets.
 
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
@@ -547,7 +541,7 @@ No longer a version of its own. The logo is already in 9.6.4; the other small wi
 - [x] A logo for the container on your NAS dashboard (already released in 9.6.4). CasaOS takes it from the compose file (`x-casaos`), Unraid from a label in the image. Plain Docker skips those lines. The icon is also in the repository as a larger picture (256 pixels), and the Docker guide explains how to set it in CasaOS and Unraid.
 
 ### Version 10.0 – Native Linux support and a Mac package
-In development. The test versions 10.0b1 (the packages for Linux and the Mac), 10.0b2 (the built-in SABnzbd on Windows), 10.0b3 (faster, lighter and sturdier) and 10.0b4 (the cross of an opened spot stays in view) have been built and are being tested internally; they are not public yet. The check marks below are added once a part is in a public beta. Builds on the platform-independent code from the Docker version (9.4). For macOS there will be a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs. Installing and starting is described in [Spotvervanger on Linux and macOS](docs/linux-macos.en.md).
+In development. The test versions 10.0b1 (the packages for Linux and the Mac), 10.0b2 (the built-in SABnzbd on Windows), 10.0b3 (faster, lighter and sturdier), 10.0b4 (the cross of an opened spot stays in view) and 10.0b5 (a picture when you point at a title) have been built and are being tested internally; they are not public yet. The check marks below are added once a part is in a public beta. Builds on the platform-independent code from the Docker version (9.4). For macOS there will be a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs. Installing and starting is described in [Spotvervanger on Linux and macOS](docs/linux-macos.en.md).
 
 **Platforms**
 - [ ] Native Linux AMD64 (x64) and Linux ARM64, including Raspberry Pi with a 64-bit operating system, alongside Windows x64, from one shared codebase.
@@ -587,6 +581,7 @@ In development. The test versions 10.0b1 (the packages for Linux and the Mac), 1
 - [ ] Your own category or subfolder for every kind of spot, also for books, music, games, applications and adult, with SABnzbd, NZBGet and *Save NZB to a folder*. What you leave empty does what it always did.
 - [ ] *Group variants* stays the way you set it, also after reloading the page.
 - [ ] The cross that closes an opened spot stays in view while you scroll, and is larger on a phone.
+- [ ] A picture when you point at a title (a setting, off by default): rest the mouse on a title in the list for a moment and the picture of that spot appears, so you do not have to open every spot. Only pictures from Usenet, and not with the choice *No images*. Nothing changes on a phone or tablet without a mouse.
 
 **SABnzbd (possible extensions)**
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
@@ -603,13 +598,6 @@ Right now the app only fetches comments when you press the button on a spot; for
 - [ ] In the background only the headers (which comment belongs to which spot). The text only comes in when you open a spot, and then takes tenths of a second.
 - [ ] A counter in the list with the number of comments per spot.
 - [ ] First measure how many comments the newsgroup holds, to decide the default period.
-
-**Picture when pointing at a title**
-Right now you only see the picture of a spot when you open it. The idea, a request from a user: rest the mouse on a title in the list for a moment and the picture of that spot appears next to it. That way you do not have to open every spot to see what it is.
-- [ ] A setting, off by default. Every picture costs a request to your Usenet server, just like opening a spot.
-- [ ] Only after resting on a title for a moment, not on every movement of the mouse. A picture that was fetched before is not fetched again.
-- [ ] Follows the setting *Images in spots* (all, Usenet only or none).
-- [ ] With a mouse only. On a phone or tablet nothing changes.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates

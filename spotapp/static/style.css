@@ -228,6 +228,16 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .cmt-n { font-size: 12px; color: var(--muted); margin-right: 6px; cursor: pointer; white-space: nowrap; }
 .cmt-n:hover { color: var(--link); }
 .t-raw { color: var(--muted); font-size: 12px; margin-left: 6px; }
+/* Afbeelding bij het aanwijzen van een titel (sinds 10.0b5; instelling, standaard uit; app.js bij hoverShow): een
+   kaartje naast de muis met de afbeelding van de spot en de hele titel. Het vangt zelf geen muis, dus wat eronder
+   staat blijft aan te wijzen en aan te klikken. De plek en de grootste hoogte van de afbeelding (--hp-max) zet
+   app.js; de breedte hier en de 340 px horen bij HOVER_PIC en HOVER_TEXT daar. Boven de lijst, de bovenbalk en een
+   geopende spot, onder een venster zoals Instellingen. */
+.hoverpic { position: fixed; z-index: 45; width: 252px; padding: 6px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; box-shadow: var(--shadow); pointer-events: none; }
+.hoverpic img { display: block; max-width: 100%; max-height: var(--hp-max, 340px); margin: 0 auto 6px; border-radius: 4px; }
+.hoverpic .hp-title { font-size: 12px; line-height: 1.35; color: var(--text); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--chip); margin-right: 4px;
   font-weight: 600; vertical-align: 1px; }
 .badge.res4k { background: #6b46c1; color: #fff; } .badge.res1080 { background: var(--accent); color: #fff; }

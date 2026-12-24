@@ -52,7 +52,8 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   geen eigen commando aan de server worden.
 - **Geen IP-adres naar spotters**: standaard laadt de app alleen afbeeldingen van Usenet, via je eigen provider
   (vanaf 9.0b5). Een plaatje op een andere website laadt hij niet vanzelf, want die website zou dan je IP-adres zien
-  en welke spot je opent. Instelbaar bij Instellingen → *Afbeeldingen bij spots*.
+  en welke spot je opent. Instelbaar bij Instellingen → *Afbeeldingen bij spots*. De afbeelding bij het aanwijzen
+  van een titel (vanaf 10.0, standaard uit) komt altijd van Usenet, wat je daar ook kiest.
 - **Je wachtwoorden blijven bij hun server**: verander je de Usenet-server (of zet je SSL uit) of het adres van
   SABnzbd, dan wist de app het opgeslagen wachtwoord of de API-key, zodat die niet naar de nieuwe server gaat.
   De SABnzbd API-key komt ook nooit in een foutmelding (vanaf 9.1), want die zie je in beeld en deel je misschien.
@@ -186,7 +187,8 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   command of its own to the server.
 - **No IP address for spotters**: by default the app only loads images from Usenet, through your own provider
   (from 9.0b5 on). It does not load an image on another website by itself, because that website would then see
-  your IP address and which spot you open. You can change this in Settings → *Images in spots*.
+  your IP address and which spot you open. You can change this in Settings → *Images in spots*. The image shown
+  when you point at a title (from 10.0 on, off by default) always comes from Usenet, whatever you choose there.
 - **Your passwords stay with their server**: if you change the Usenet server (or switch off SSL) or the SABnzbd
   address, the app clears the stored password or API key, so it is not sent to the new server. The SABnzbd API key
   also never ends up in an error message (from 9.1), because you see those on screen and may share them.

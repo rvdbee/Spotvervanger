@@ -657,6 +657,39 @@ def test_image_setting(env3):
     assert mode("iets") == "usenet"  # onbekende waarde: de standaard
 
 
+def test_image_when_pointing_at_a_title_setting(env3):
+    """Sinds 10.0b5: 'Afbeelding tonen als je een titel aanwijst'. Standaard uit, want elke afbeelding kost een vraag
+    aan de Usenet-server. De pagina leest uit /api/status of het aan staat; met 'Geen afbeeldingen' staat het uit,
+    wat het vinkje ook zegt. De afbeelding komt via /api/image en dus altijd van Usenet: van een spot met alleen een
+    afbeelding op een andere website komt er niets, ook niet met 'Alle afbeeldingen'."""
+    client, svc, db, srv = env3
+    svc.sync()
+    ext = "https://plaatjes.voorbeeld.test/spot.jpg"
+    srv.heads["s1@spot.net"] = [f"X-XML: <Spotnet><Posting><Title>x</Title><Image>{ext}</Image></Posting></Spotnet>"]
+
+    def save(**values):
+        r = client.post("/api/settings", json=values)
+        assert r.status_code == 200
+        return r.json()
+
+    def status():
+        return client.get("/api/status").json()["hover_image"]
+
+    assert client.get("/api/settings").json()["hover_image"] is False and status() is False
+    saved = save(hover_image=True)
+    assert saved["hover_image"] is True and saved["images"] == "usenet" and status() is True
+    assert client.get("/api/image/w1%40spot.net").content == JPEG
+    assert client.get("/api/image/s1%40spot.net").status_code == 404
+    save(images="all")
+    assert status() is True and client.get("/api/spot/s1@spot.net").json()["image"] == ext
+    assert client.get("/api/image/s1%40spot.net").status_code == 404
+    # Geen afbeeldingen gaat voor: het vinkje blijft bewaard, maar de pagina hoort dat het uit staat
+    assert save(images="none")["hover_image"] is True and status() is False
+    assert client.get("/api/image/w1%40spot.net").status_code == 404
+    assert save(images="usenet")["hover_image"] is True and status() is True
+    assert save(hover_image=False)["hover_image"] is False and status() is False
+
+
 def test_sync_leaves_comments_alone(env3):
     """Reacties worden niet meer bij het vernieuwen opgehaald, alleen als je erom vraagt."""
     client, svc, db, srv = env3

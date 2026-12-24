@@ -497,6 +497,142 @@ $("#chk-all").addEventListener("change", (e) => {
 $("#bulk-clear").onclick = () => { state.selected.clear(); markAll(false); };
 $("#bulk-send").onclick = () => sendSpots([...state.selected]);
 
+// ---------- Afbeelding bij het aanwijzen van een titel (sinds 10.0b5; instelling, standaard uit) ----------
+// Blijft de muis in de lijst een halve seconde op een titel staan, dan verschijnt naast de muis een kaartje met de
+// afbeelding van de spot en de hele titel. De afbeelding komt van /api/image, net als bij een geopende spot: de app
+// haalt hem bij de Usenet-server van de gebruiker. Daarom: alleen met de instelling aan, alleen met een muis (niet
+// bij aanraken), pas na even stilstaan, hooguit één aanvraag tegelijk, en een spot zonder afbeelding (of waarvan het
+// ophalen mislukte) wordt de eerste minuten niet opnieuw gevraagd. Een afbeelding op een andere website komt hier
+// nooit, ook niet met 'Alle afbeeldingen': die website zou dan al bij het aanwijzen zien wie er kijkt (/api/image
+// geeft alleen afbeeldingen van Usenet).
+const HOVER_MS = 500;      // zo lang blijft de muis op dezelfde titel voordat het kaartje komt
+const HOVER_KEEP = 24;     // zoveel opgehaalde afbeeldingen blijven klaarstaan voor een volgende keer
+const HOVER_PIC = 340;     // de afbeelding is hooguit zo hoog (style.css bij hoverpic)
+const HOVER_TEXT = 76;     // ruimte voor de titel eronder en de rand van het kaartje
+const HOVER_WAIT = 15000;  // zo lang mag één afbeelding op zich laten wachten; daarna is de volgende aan de beurt
+const HOVER_AGAIN = 5 * 60 * 1000;  // na zo lang mag een spot zonder afbeelding nog eens gevraagd worden
+const hv = { cell: null, title: null, x: 0, y: 0, px: -1, py: -1, timer: 0, watch: 0, shown: "",
+  imgs: new Map(), none: new Map(), loading: null, want: "" };
+const hoverOn = () => !!state.status?.hover_image;
+function hoverCard() {
+  let card = $("#hoverpic");
+  if (!card) {
+    card = document.createElement("div");
+    card.id = "hoverpic";
+    card.className = "hoverpic hidden";
+    card.setAttribute("aria-hidden", "true");
+    card.innerHTML = '<div class="hp-img"></div><div class="hp-title"></div>';
+    document.body.appendChild(card);
+  }
+  return card;
+}
+// De titel waar de muis op staat. Niet op een onderdeel met een eigen uitleg of actie (het aantal reacties, de
+// andere versies, een label met uitleg): dat gaat voor. En niet bij de spot die al openstaat.
+function hoverCell(el) {
+  const cell = el instanceof Element ? el.closest("#rows td.t-title") : null;
+  const mid = cell?.parentNode.dataset.mid;
+  if (!mid || mid === openMid()) return null;
+  const inner = el.closest("[title], [data-toggle], [data-cmts], button, a");
+  return inner && inner !== cell && cell.contains(inner) ? null : cell;
+}
+function hoverLeave() {
+  clearTimeout(hv.timer);
+  clearInterval(hv.watch);
+  // De uitleg van de browser (de titel) stond er zolang af: anders komt die over het kaartje heen te staan
+  if (hv.cell && hv.title !== null && !hv.cell.hasAttribute("title")) hv.cell.setAttribute("title", hv.title);
+  Object.assign(hv, { cell: null, title: null, timer: 0, watch: 0, shown: "", want: "" });
+  $("#hoverpic")?.classList.add("hidden");
+}
+function hoverPoint(e) {
+  if (e.pointerType !== "mouse" || e.buttons || !hoverOn()) return void (hv.cell && hoverLeave());
+  const cell = hoverCell(e.target);
+  if (cell === hv.cell) {
+    if (cell && hv.timer) { hv.x = e.clientX; hv.y = e.clientY; }  // het kaartje komt waar de muis dan staat
+    return;
+  }
+  hoverLeave();
+  if (!cell) return;
+  Object.assign(hv, { cell, title: cell.getAttribute("title"), x: e.clientX, y: e.clientY });
+  cell.removeAttribute("title");
+  hv.timer = setTimeout(hoverShow, HOVER_MS);
+}
+function hoverShow() {
+  hv.timer = 0;
+  const cell = hv.cell;
+  if (!cell || !cell.isConnected || !hoverOn()) return hoverLeave();
+  const card = hoverCard();
+  hv.shown = cell.parentNode.dataset.mid;
+  $(".hp-title", card).textContent = hv.title || "";
+  hoverPicture(hv.shown);
+  card.classList.remove("hidden");
+  hoverPlace(card);
+  // De lijst kan onder de muis opnieuw getekend worden (vernieuwen, andere versies openklappen): dan is de rij weg
+  hv.watch = setInterval(() => { if (!hv.cell?.isConnected) hoverLeave(); }, 400);
+}
+// Rechts onder de muis; is daar geen plek, dan links of erboven. De plek ligt vast voordat de afbeelding er is:
+// het kaartje groeit van de muis af en verspringt dus niet als hij binnenkomt.
+function hoverPlace(card) {
+  const vw = document.documentElement.clientWidth, vh = window.innerHeight, gap = 18, edge = 8, w = card.offsetWidth;
+  let left = hv.x + gap;
+  if (left + w > vw - edge) left = hv.x - gap - w;
+  const below = vh - hv.y - gap - edge, above = hv.y - gap - edge;
+  const down = below >= HOVER_PIC + HOVER_TEXT || below >= above;
+  card.style.left = Math.max(edge, Math.min(left, vw - edge - w)) + "px";
+  card.style.top = down ? hv.y + gap + "px" : "auto";
+  card.style.bottom = down ? "auto" : vh - hv.y + gap + "px";
+  card.style.setProperty("--hp-max", Math.max(60, Math.min(HOVER_PIC, (down ? below : above) - HOVER_TEXT)) + "px");
+}
+function hoverPicture(mid) {
+  const img = hv.imgs.get(mid);
+  $(".hp-img", hoverCard()).replaceChildren(...(img ? [img] : []));
+  if (img) {  // het laatst gebruikte blijft het langst klaarstaan
+    hv.imgs.delete(mid);
+    hv.imgs.set(mid, img);
+  } else if (!(Date.now() - hv.none.get(mid) < HOVER_AGAIN)) {
+    hv.want = mid;
+    hoverLoad();
+  }
+}
+function hoverLoad() {
+  if (hv.loading || !hv.want) return;  // één aanvraag tegelijk: de volgende wacht tot deze klaar is
+  const mid = hv.want, img = new Image();
+  const done = (found) => {
+    if (hv.loading !== img) return;
+    clearTimeout(wait);
+    img.onload = img.onerror = null;
+    hv.loading = null;
+    if (hv.want === mid) hv.want = "";  // intussen nog eens aangewezen: dit antwoord is ook daarvoor
+    if (found === true) {
+      hv.imgs.set(mid, img);
+      if (hv.imgs.size > HOVER_KEEP) hv.imgs.delete(hv.imgs.keys().next().value);
+      if (hv.shown === mid) $(".hp-img", hoverCard()).replaceChildren(img);
+    } else if (found === false) hv.none.set(mid, Date.now());  // geen afbeelding, of niet op te halen
+    else img.removeAttribute("src");               // duurde te lang: loslaten, een volgende keer opnieuw
+    hoverLoad();
+  };
+  const wait = setTimeout(done, HOVER_WAIT);
+  hv.want = "";
+  hv.loading = img;
+  img.alt = "";
+  img.referrerPolicy = "no-referrer";
+  img.onload = () => done(true);
+  img.onerror = () => done(false);
+  img.src = "/api/image/" + encodeURIComponent(mid);
+}
+// Alleen een echte beweging van de muis telt. Schuift de lijst onder een stilstaande muis door (scrollen, een
+// spot die binnenkomt), dan sturen sommige browsers ook een beweging: de plek in het venster is dan dezelfde.
+document.addEventListener("pointermove", (e) => {
+  const moved = e.clientX !== hv.px || e.clientY !== hv.py;
+  hv.px = e.clientX;
+  hv.py = e.clientY;
+  if (moved) hoverPoint(e);
+}, { passive: true });
+for (const ev of ["scroll", "wheel", "pointerdown", "keydown"]) {
+  document.addEventListener(ev, () => { if (hv.cell) hoverLeave(); }, { capture: true, passive: true });
+}
+document.documentElement.addEventListener("pointerleave", () => { if (hv.cell) hoverLeave(); });
+window.addEventListener("blur", () => { if (hv.cell) hoverLeave(); });
+
 // ---------- Versturen ----------
 async function sendSpots(mids) {
   if (!mids.length) return;
