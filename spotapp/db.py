@@ -359,6 +359,7 @@ DEFAULT_SETTINGS = {
     "update_check": True,       # bij het opstarten en elke dag kijken of er een nieuwe versie is (update.py)
     "update_beta": False,       # ook bètaversies aanbieden
     "images": "usenet",         # afbeeldingen bij spots: "all", "usenet" (geen andere websites) of "none" (app.py)
+    "hover_image": False,       # afbeelding tonen als de muis in de lijst op een titel blijft staan (sinds 10.0b5)
     "theme": "auto",            # licht of donker: "auto" (zoals Windows of de telefoon), "light" of "dark"
     "new_reset_on_refresh": False,  # nieuw-markeringen (dikgedrukt, +tellers) wissen bij de knop Vernieuwen (9.5)
     "desc_search": False,       # zoeken in omschrijvingen (aparte zoekdatabase, zie descindex.py)

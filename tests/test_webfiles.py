@@ -109,10 +109,12 @@ def test_windows_start_where_the_visible_screen_starts():
     assert "top: var(--vtop);" in rule(menu, ".side") and "bottom: var(--kb);" in rule(menu, ".side")
     # het meetvlak zelf blijft het hele scherm vullen waar de opmaak mee rekent
     assert rule(css, ".vprobe").strip().startswith("position: fixed; inset: 0;") and "--v" not in rule(css, ".vprobe")
-    # niets anders zit nog met een vast getal aan de bovenrand vast
+    # niets anders zit nog met een vast getal aan de bovenrand vast. Het kaartje bij het aanwijzen van een titel
+    # (.hoverpic, sinds 10.0b5) zit niet aan een rand: het staat naast de muis, op de plek die app.js uitrekent.
     fixed = [m.group(1).strip() for m in re.finditer(r"(?m)^\s*([^{}\n]+) \{[^}]*position: fixed[^}]*\}", css)]
-    assert sorted(set(fixed)) == [".bulkbar", ".drawer", ".imgview", ".modal", ".side", ".toasts", ".vprobe",
+    assert sorted(set(fixed)) == [".bulkbar", ".drawer", ".hoverpic", ".imgview", ".modal", ".side", ".toasts", ".vprobe",
                                   "body.menu-open .menu-backdrop"]
+    assert "top:" not in rule(css, ".hoverpic") and "inset" not in rule(css, ".hoverpic")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     fit = js[js.index("function fitView()"):js.index("let fitQueued")]
     assert 'top: "--vtop"' in js and 'kb: "--kb"' in js

@@ -478,6 +478,8 @@
  "Een plaatje op een andere website haalt je browser daar rechtstreeks op: die website ziet dan je IP-adres en welke spot je opent. Plaatjes van Usenet komen via je eigen provider.": "Your browser fetches an image on another website directly from that site: the site then sees your IP address and which spot you open. Images from Usenet come through your own provider.",
  "Afbeelding staat op een andere website ({host}) en is niet geladen.": "The image is on another website ({host}) and was not loaded.",
  "Toch bekijken": "View anyway",
+ "Afbeelding tonen als je een titel aanwijst": "Show the image when you point at a title",
+ "Blijf je in de lijst met de muis even op een titel staan, dan verschijnt de afbeelding van de spot. Spotvervanger haalt die op bij je Usenet-server, net als bij het openen van een spot: daarom staat dit standaard uit. Het werkt alleen voor afbeeldingen die op Usenet staan, en niet met de keuze Geen afbeeldingen. Op een telefoon of tablet zonder muis verandert er niets.": "Rest the mouse on a title in the list for a moment and the image of the spot appears. Spotvervanger fetches it from your Usenet server, just as when you open a spot: that is why this is off by default. It only works for images that are on Usenet, and not with the choice No images. Nothing changes on a phone or tablet without a mouse.",
  "Afbeeldingen staan uit (Instellingen)": "Images are switched off (Settings)",
  "SABnzbd gaf een fout (HTTP {status})": "SABnzbd returned an error (HTTP {status})",
  "Welke geschiedenis wissen": "Which history to clear",
