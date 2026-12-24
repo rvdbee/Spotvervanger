@@ -41,11 +41,11 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_all
 from itertools import zip_longest
-from contextlib import contextmanager
 from pathlib import Path
 
-from .db import DEFAULT_SETTINGS, HIDE_WITHDRAWN, ID_BITS, parse_settings
+from .db import DEFAULT_SETTINGS, HIDE_WITHDRAWN, ID_BITS, Watch, parse_settings
 from .i18n import N_, tr_msg
 from .nntp import NNTP, NNTPError
 from . import runtime, spotnet
@@ -66,6 +66,8 @@ PROGRESS_STEPS = 20_000      # ...gecontroleerd na zoveel stappen van SQLite
 RECHECK = 6 * 3600           # ook zonder nieuwe spots af en toe nalopen of er iets ontbreekt
 ORPHANS_EVERY = 24 * 3600    # spots die uit de gewone database zijn verdwenen ook hier weghalen
 TIMEOUT = 30.0               # seconden wachten op de server voordat een verbinding als vastgelopen geldt
+UNEXPECTED_WAIT = 30.0       # na een fout waar de code niet op rekende: zo lang wachten, elke keer dubbel zo lang...
+UNEXPECTED_MAX = 3600.0      # ...tot hooguit een uur
 RETRY = (900, 3600, 6 * 3600)   # een spot die apart staat opnieuw vragen na 15 min, 1 uur, en dan elke 6 uur
 GIVE_UP = 48 * 3600          # zoveel getelde wachttijd zonder antwoord: dan pas niet beschikbaar (zie _park)
 FRESH = 24 * 3600            # een spot jonger dan dit kan nog onderweg zijn: "bestaat niet" is dan niet definitief
@@ -357,6 +359,10 @@ class _Connections:
     def heads(self, mids: list[str]) -> list[tuple[int, list | None]]:
         parts = [mids[i::self.size] for i in range(self.size)]   # om en om verdelen
         futures = [self.pool.submit(self._one, i, part) for i, part in enumerate(parts) if part]
+        # Eerst wachten tot alle verbindingen klaar zijn (sinds 10.0b3). Anders kwam de fout van de ene al naar
+        # boven terwijl de andere nog bezig was, en ruimde de rest van de code verbindingen op die nog in gebruik
+        # waren.
+        wait_all(futures)
         results = [f.result() for f in futures]  # een fout (verbinding weg) komt hier naar boven
         out: list = [None] * len(mids)
         for i, res in enumerate(results):
@@ -372,7 +378,7 @@ class _Connections:
                 raise NoConnection(e) from e
         try:
             return c.heads(mids)
-        except (OSError, NNTPError):
+        except BaseException:  # ook een fout waar niemand op rekende: halverwege een antwoord is hij onbruikbaar
             c.close()
             self.conns[i] = None
             raise
@@ -470,11 +476,32 @@ class Worker:
 
     # --- de lus ---
     def run(self):
+        fails = 0
         while not self.stop.is_set():
-            wait = self.step()
+            try:
+                wait = self.step()
+                fails = 0
+            except Exception as e:  # noqa: BLE001
+                # Een fout waar step() niet op rekende. Tot 10.0b2 stopte hier het hele proces, en startte de
+                # bewaking het steeds later opnieuw (tot een uur ertussen) zonder dat je zag waarom. Nu: in het
+                # logboek, in het paneel bij Instellingen, even wachten en verder.
+                fails += 1
+                wait = min(UNEXPECTED_WAIT * 2 ** (fails - 1), UNEXPECTED_MAX)
+                log.exception("Omschrijvingen ophalen: onverwachte fout (%d keer achter elkaar), over %d s verder",
+                              fails, wait)
+                self._unexpected(e)
             if wait:
                 self.stop.wait(wait)
         self._set_state("stopped")
+
+    def _unexpected(self, e: Exception) -> None:
+        try:
+            if self.conns:
+                self.conns.close()  # in welke staat ze zijn is niet meer te zeggen
+            self._set_state("error", N_("Onverwachte fout bij het ophalen van omschrijvingen") + ": "
+                            + type(e).__name__)
+        except Exception:  # noqa: BLE001 - ook dit mag de lus niet stoppen
+            log.exception("Omschrijvingen ophalen: de fout kon niet worden bewaard")
 
     def step(self) -> float:
         """Eén stap: een portie ophalen, of opruimen, of wachten. Geeft het aantal seconden om te wachten."""
@@ -972,7 +999,7 @@ class DescIndexer:
             if time.monotonic() - self._sab_checked > 20:
                 self._sab_checked = time.monotonic()
                 try:
-                    q = self.svc.downloader().queue()
+                    q = self.svc.queue(max_age=15)  # staat de pagina open, dan is dit antwoord er al
                     self._sab_busy = (not q.get("paused") and (q.get("status") == "Downloading" or any(
                         x.get("status") == "Downloading" for x in q.get("slots") or [])))
                 except Exception:  # noqa: BLE001 - downloadprogramma niet bereikbaar: dan downloadt het ook niet
@@ -1135,7 +1162,10 @@ class DescIndexer:
                     self._reader = c
                 self._reader.set_progress_handler(lambda: int(time.monotonic() > deadline), PROGRESS_STEPS)
                 try:
-                    return self._reader.execute(sql, args).fetchall()
+                    # Ook van buitenaf afbreken (sinds 10.0b3): de voortgangsfunctie komt alleen tussen de stappen
+                    # van een opdracht aan de beurt, en de zoekindex zit soms lang in één stap (zie db.Watch)
+                    with Watch(self._reader, SEARCH_SECONDS):
+                        return self._reader.execute(sql, args).fetchall()
                 finally:
                     self._reader.set_progress_handler(None, 0)
             except sqlite3.Error as e:

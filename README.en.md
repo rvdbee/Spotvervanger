@@ -35,7 +35,9 @@ them have Dutch titles and descriptions. The app itself is available in Dutch an
      Click *Test connection*.
    - **SABnzbd** (from 9.5 under *Download program*): address `http://localhost:8080` (or whichever port you use)
      and the API key (SABnzbd → Config → General → API Key). Click *Test SABnzbd*; it also shows your SAB
-     categories. Under *Category for movies/series*, enter the names exactly as they are in SABnzbd.
+     categories. Under *Category for movies/series*, enter the names exactly as they are in SABnzbd; from 10.0 you
+     can do the same for books, music, games, applications and adult (see
+     [Your own category or subfolder per kind of spot](#your-own-category-or-subfolder-per-kind-of-spot)).
      No download program yet? From 10.0 you can choose *Built-in SABnzbd* on Windows: Spotvervanger then
      downloads SABnzbd for you and sets it up. Using NZBGet or another program? See
      [Choosing a download program](#choosing-a-download-program).
@@ -194,6 +196,25 @@ messages follow your choice: **⬇ SAB**, **⬇ NZBGet** or **⬇ Save**.
   there as `<title>.nzb`, in a separate subfolder for movies and for series if you like. A file that is already
   there is never overwritten. The folder must already exist; *Test folder* shows whether Spotvervanger can write to
   it. There is no queue with this choice: you see that in your download program.
+
+### Your own category or subfolder per kind of spot
+
+For every download program you fill in under which category movies, series and everything else arrive (with *Save
+NZB to a folder*: in which subfolder). From 10.0 you can do that for every kind of spot: open *More categories* (or
+*More subfolders*) for books, music, games, applications and adult. What you leave empty does what it always did:
+those spots go to *Category for other*, and with the folder without a subfolder.
+
+- **SABnzbd**: enter the names exactly as the categories are called in SABnzbd (capitals do not matter). SABnzbd
+  skips a name it does not know: the download then arrives without a category. *Test SABnzbd* tells you which of the
+  names you entered SABnzbd does not know. You create a category in SABnzbd under Config → Categories; that is also
+  where you choose its folder.
+- **Built-in SABnzbd**: Spotvervanger creates a category it does not know yet for you, with its own folder under
+  `Downloads\Spotvervanger\complete` (enter *Music* and music ends up in
+  `Downloads\Spotvervanger\complete\Music`). A category that already exists stays as it is, also when you change
+  its folder in SABnzbd yourself afterwards.
+- **NZBGet**: accepts any name. If the category is not set up in NZBGet itself, the download ends up in a folder
+  with that name under your download folder (that is how NZBGet is set by default).
+- **Save NZB to a folder**: the subfolder is created if it is not there yet.
 
 The NZBGet password is stored just like the SABnzbd API key: it is only in your own database, is not included in an
 export and never appears in an error message. If you change the address, you fill it in again.

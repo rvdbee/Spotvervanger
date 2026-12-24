@@ -12,8 +12,6 @@ from spotapp.releases import parse_release, Prefs, score
 from spotapp import spotnet
 from spotapp.spotnet import parse_xover_header, special_zip, unspecial_zip, parse_spot_xml
 from spotapp.db import DB
-from spotapp.nntp import NNTP
-from spotapp.sab import Sab
 from spotapp.service import SpotService
 from spotapp.series import build_show, all_seasons_plan
 from spotapp.app import create_app
@@ -496,7 +494,6 @@ def test_migrate_v1_database(tmp_path):
 
 
 def test_id_collision_and_prune(tmp_path):
-    from spotapp.db import spot_id
     from spotapp.spotnet import genre_of
     import spotapp.db as dbmod
     db = DB(tmp_path / "c.db")
@@ -1156,7 +1153,6 @@ def test_migrate_v2_to_v5(tmp_path):
     """Een database van versie 2 wordt bijgewerkt; alles blijft staan. De oude instelling 'Afzenders
     negeren' wordt de lijst met geblokkeerde afzenders."""
     import importlib.util
-    import sqlite3
     from pathlib import Path
     from spotapp.spotnet import genre_of
     spec = importlib.util.spec_from_file_location("spotapp._db_v2", Path(__file__).parent / "fixtures" / "db_v2.py")

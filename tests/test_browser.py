@@ -4,7 +4,11 @@ De andere tests lezen app.js als tekst. Dat ving niet dat Series, Verstuurd en M
 meer deden: een tweede functie met dezelfde naam verving de navigatie, en dat is pas in een browser te zien.
 
 Nodig: node met Playwright (playwright of playwright-core). Zonder slaat deze test zichzelf over. In de workflow staat
-playwright-core met de Chrome van GitHub (SPOTAPP_TEST_CHROME); hier lokaal is het de Chromium van Playwright."""
+playwright-core met de Chrome van GitHub (SPOTAPP_TEST_CHROME); hier lokaal is het de Chromium van Playwright.
+
+Sinds 10.0b3 ook met WebKit, de motor van Safari: SPOTAPP_TEST_ENGINE=webkit (de job 'webkit' in de workflow, op een
+Mac). Daar mag de test zichzelf niet overslaan: met SPOTAPP_TEST_BROWSER=required is een ontbrekende browser een fout.
+Een echte iPhone is het niet: of het daar goed gaat, is alleen daar te zien."""
 import json
 import os
 import shutil
@@ -21,17 +25,13 @@ from spotapp.app import create_app
 # Op een pc (breed scherm) en op een telefoon, daar ook alsof het een iPhone is: dan loopt ook de code die alleen op
 # iOS meet (fitView en keepField) mee.
 BROWSER_JS = r"""
-const url = process.argv[2];
-let pw;
-try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
-const exe = process.env.SPOTAPP_TEST_CHROME;
 const screens = [
   { name: "pc", width: 1280, height: 800, ios: false },
   { name: "telefoon", width: 402, height: 874, ios: false },
   { name: "iPhone", width: 402, height: 874, ios: true },
 ];
 (async () => {
-  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const browser = await launch();
   const out = [];
   for (const s of screens) {
     const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height } });
@@ -56,7 +56,7 @@ const screens = [
         .filter((id) => !document.querySelector("#view-" + id).classList.contains("hidden"))) });
     }
     const ios = await page.evaluate(() => CSS.supports("-webkit-touch-callout", "none"));
-    out.push({ screen: s.name, ios, steps, errors });
+    out.push({ screen: s.name, ios, steps, errors, agent: await page.evaluate(() => navigator.userAgent) });
     await ctx.close();
   }
   await browser.close();
@@ -65,14 +65,39 @@ const screens = [
 """
 
 
+ENGINE = os.environ.get("SPOTAPP_TEST_ENGINE", "chromium")
+
+# Het begin van elk script hieronder: het adres van de app en de browser waarin getest wordt.
+START_JS = r"""
+const url = process.argv[2];
+let pw;
+try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
+const engine = process.env.SPOTAPP_TEST_ENGINE || "chromium";
+const exe = process.env.SPOTAPP_TEST_CHROME;
+const launch = () => pw[engine].launch(engine === "chromium" && exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+"""
+
+
 def _node_with_playwright() -> str:
+    missing = pytest.fail if os.environ.get("SPOTAPP_TEST_BROWSER") == "required" else pytest.skip
     node = shutil.which("node")
     if not node:
-        pytest.skip("node is er niet")
+        missing("node is er niet")
     probe = "try { require.resolve('playwright') } catch { require.resolve('playwright-core') }"
     if subprocess.run([node, "-e", probe], capture_output=True, timeout=60).returncode:
-        pytest.skip("Playwright is er niet (playwright of playwright-core voor node)")
+        missing("Playwright is er niet (playwright of playwright-core voor node)")
     return node
+
+
+def _run_js(tmp_path, name: str, js: str, url: str, *args: str, timeout: int = 180):
+    """Draait één van de scripts hieronder met node en geeft terug wat het als laatste regel (JSON) meldt."""
+    node = _node_with_playwright()
+    script = tmp_path / name
+    script.write_text(START_JS + js, encoding="utf-8")
+    res = subprocess.run([node, str(script), url, *args], capture_output=True, text=True, timeout=timeout,
+                         env={**os.environ, "NO_COLOR": "1"})
+    assert res.returncode == 0, res.stderr[-2000:]
+    return json.loads(res.stdout.strip().splitlines()[-1])
 
 
 @pytest.fixture
@@ -98,14 +123,11 @@ def demo_url(tmp_path):
 def test_menu_opens_every_screen(demo_url, tmp_path):
     """Lijst, Series per seizoen, Verstuurd en Mijn spots: elk menu-item toont precies dat scherm, op een pc, op een
     telefoon en op een (nagebootste) iPhone, zonder fouten in het script."""
-    node = _node_with_playwright()
-    script = tmp_path / "menu.js"
-    script.write_text(BROWSER_JS, encoding="utf-8")
-    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
-                         env={**os.environ, "NO_COLOR": "1"})
-    assert res.returncode == 0, res.stderr[-2000:]
-    out = json.loads(res.stdout.strip().splitlines()[-1])
+    out = _run_js(tmp_path, "menu.js", BROWSER_JS, demo_url)
     assert [s["screen"] for s in out] == ["pc", "telefoon", "iPhone"]
+    # Het is ook echt de gevraagde browser (SPOTAPP_TEST_ENGINE): een tikfout daarin zou anders stil Chromium testen
+    assert ENGINE in ("chromium", "webkit") and ("Chrome" in out[0]["agent"]) == (ENGINE == "chromium"), out[0]["agent"]
+    assert "AppleWebKit" in out[0]["agent"], out[0]["agent"]
     for s in out:
         assert s["ios"] == (s["screen"] == "iPhone"), s
         assert not s["errors"], s
@@ -117,16 +139,12 @@ def test_menu_opens_every_screen(demo_url, tmp_path):
 # (hij schoof met de pagina mee en zat dan achter de bovenbalk), en een spot die alsnog binnenkwam (zie test_stand.py)
 # staat dikgedrukt. De status wordt hier onderweg aangepast: alsof het ophalen loopt, met één laatkomer.
 BAR_JS = r"""
-const url = process.argv[2];
-let pw;
-try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
-const exe = process.env.SPOTAPP_TEST_CHROME;
 const screens = [
   { name: "pc", width: 1280, height: 800 },
   { name: "telefoon", width: 402, height: 874 },
 ];
 (async () => {
-  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const browser = await launch();
   const out = [];
   for (const s of screens) {
     const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height } });
@@ -198,13 +216,7 @@ const screens = [
 
 
 def test_progress_bar_stays_in_view_and_late_spot_is_bold(demo_url, tmp_path):
-    node = _node_with_playwright()
-    script = tmp_path / "balk.js"
-    script.write_text(BAR_JS, encoding="utf-8")
-    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
-                         env={**os.environ, "NO_COLOR": "1"})
-    assert res.returncode == 0, res.stderr[-2000:]
-    pc, phone = json.loads(res.stdout.strip().splitlines()[-1])
+    pc, phone = _run_js(tmp_path, "balk.js", BAR_JS, demo_url)
     assert (pc["screen"], phone["screen"]) == ("pc", "telefoon")
     assert not pc["errors"] and not phone["errors"], (pc["errors"], phone["errors"])
     for where in (pc["little"], pc["far"], pc["deep"]):  # pc: de balk staat direct onder de bovenbalk, wat je ook scrolt
@@ -224,15 +236,11 @@ def test_progress_bar_stays_in_view_and_late_spot_is_bold(demo_url, tmp_path):
 # tijdens "Reacties ophalen", dan kijkt de pagina zelf of de reacties er al staan in plaats van de Engelse fout van
 # de browser te tonen. De antwoorden van de app worden hier onderweg aangepast.
 DETAIL_JS = r"""
-const url = process.argv[2];
-let pw;
-try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
-const exe = process.env.SPOTAPP_TEST_CHROME;
 const TEXT = 'Mooi [b]vet[/b] en [url=https://example.org/a?b=1&c=2]een link[/url][br]regel twee '
   + '[url]javascript:alert(1)[/url] [url="http://example.org/q"]aanhaling[/url] [COLOR=red]rood[/COLOR] '
   + '<img src=x onerror="window.hacked=1"> [url=https://example.org/"onmouseover="window.hacked=2]x[/url]';
 (async () => {
-  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const browser = await launch();
   // De meldingen worden in het Nederlands nagekeken, dus de taal van de browser staat vast
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" })).newPage();
   const errors = [];
@@ -280,13 +288,7 @@ const TEXT = 'Mooi [b]vet[/b] en [url=https://example.org/a?b=1&c=2]een link[/ur
 
 
 def test_description_shows_markup_and_lost_connection_finds_the_comments(demo_url, tmp_path):
-    node = _node_with_playwright()
-    script = tmp_path / "spot.js"
-    script.write_text(DETAIL_JS, encoding="utf-8")
-    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
-                         env={**os.environ, "NO_COLOR": "1"})
-    assert res.returncode == 0, res.stderr[-2000:]
-    out = json.loads(res.stdout.strip().splitlines()[-1])
+    out = _run_js(tmp_path, "spot.js", DETAIL_JS, demo_url)
     assert not out["errors"], out["errors"]
     desc = out["desc"]
     assert desc["bold"] == ["vet"] and "[b]" not in desc["text"] and "[url" not in desc["text"], desc
@@ -312,13 +314,9 @@ def test_description_shows_markup_and_lost_connection_finds_the_comments(demo_ur
 # opmaak mee rekent is hoger (891) dan wat je ziet (812), zoals in de app op het beginscherm. Of het op een echte
 # iPhone goed gaat, is alleen daar te zien.
 KEYBOARD_JS = r"""
-const url = process.argv[2];
-let pw;
-try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
-const exe = process.env.SPOTAPP_TEST_CHROME;
 const FULL = 891, SEEN = 812;
 (async () => {
-  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const browser = await launch();
   const out = [];
   // naam, hoe ver iOS het beeld verschuift, zichtbare hoogte met toetsenbord, meldt iOS de verandering?
   for (const [name, top, height, told] of [["bovenaan", 0, 477, true], ["verschoven", 240, 477, true], ["zonder melding", 0, 403, false]]) {
@@ -370,13 +368,7 @@ const FULL = 891, SEEN = 812;
 
 
 def test_comment_box_stays_above_the_keyboard_on_an_iphone(demo_url, tmp_path):
-    node = _node_with_playwright()
-    script = tmp_path / "toetsenbord.js"
-    script.write_text(KEYBOARD_JS, encoding="utf-8")
-    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
-                         env={**os.environ, "NO_COLOR": "1"})
-    assert res.returncode == 0, res.stderr[-2000:]
-    out = json.loads(res.stdout.strip().splitlines()[-1])
+    out = _run_js(tmp_path, "toetsenbord.js", KEYBOARD_JS, demo_url)
     assert [s["name"] for s in out] == ["bovenaan", "verschoven", "zonder melding"]
     for s in out:
         assert not s["errors"], s
@@ -395,17 +387,13 @@ def test_comment_box_stays_above_the_keyboard_on_an_iphone(demo_url, tmp_path):
 # (een gekleurd streepje links en een andere achtergrond), ook in het donkere thema: alleen dikgedrukt was daar te
 # weinig.
 WIDE_JS = r"""
-const url = process.argv[2];
-let pw;
-try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
-const exe = process.env.SPOTAPP_TEST_CHROME;
 const screens = [
   { name: "breed", width: 1920, height: 1000 },
   { name: "laptop", width: 1536, height: 864 },
   { name: "smal", width: 1366, height: 768 },
 ];
 (async () => {
-  const browser = await pw.chromium.launch(exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+  const browser = await launch();
   const out = [];
   for (const s of screens) {
     const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height } });
@@ -470,13 +458,7 @@ const screens = [
 
 
 def test_list_slides_in_next_to_an_open_spot_and_new_spots_stand_out(demo_url, tmp_path):
-    node = _node_with_playwright()
-    script = tmp_path / "breed.js"
-    script.write_text(WIDE_JS, encoding="utf-8")
-    res = subprocess.run([node, str(script), demo_url], capture_output=True, text=True, timeout=180,
-                         env={**os.environ, "NO_COLOR": "1"})
-    assert res.returncode == 0, res.stderr[-2000:]
-    wide, laptop, narrow = json.loads(res.stdout.strip().splitlines()[-1])
+    wide, laptop, narrow = _run_js(tmp_path, "breed.js", WIDE_JS, demo_url)
     assert (wide["screen"], laptop["screen"], narrow["screen"]) == ("breed", "laptop", "smal")
     for s in (wide, laptop, narrow):
         assert not s["errors"], s["errors"]
@@ -513,3 +495,242 @@ def test_list_slides_in_next_to_an_open_spot_and_new_spots_stand_out(demo_url, t
         assert c["weight"] in ("700", "bold"), c
     assert colors["light"]["newRow"] != colors["dark"]["newRow"]
     assert wide["opened"]["openColor"] not in ("", "rgba(0, 0, 0, 0)")
+
+
+# Sinds 10.0b3: de opmaak van omschrijvingen en reacties (descHtml en bbcode in app.js) met tienduizenden willekeurige
+# teksten, in de echte pagina. Er mag alleen uitkomen wat de app zelf maakt: vet, schuin, onderstreept, een citaat,
+# een smiley en een link naar http of https, elk met alleen de eigenschappen die daarbij horen. De teksten zijn elke
+# keer dezelfde (een vast begingetal), dus een fout komt bij een tweede keer draaien precies zo terug. Twee soorten:
+# losse stukjes door elkaar, en teksten waar altijd een link in zit met van alles in en om het adres.
+FUZZ_JS = r"""
+const N = parseInt(process.argv[3], 10);
+(async () => {
+  const browser = await launch();
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(url);
+  await page.waitForFunction(() => typeof descHtml === "function" && typeof bbcode === "function");
+  const out = await page.evaluate((N) => {
+    const tokens = ["<", ">", '"', "'", "&", "&lt;", "&quot;", "&#x22;", "[url]", "[url=", '[url="', "]", "[/url]", "[b]", "[/b]",
+      "[i]", "[/i]", "[u]", "[/u]", "[quote]", '[quote="', '"]', "[/quote]", "[br]", "[img=cool]", "[img=wink]", "[img=x]",
+      "[img=", "[color=red]", "[/color]", "[size=", "[center]", "http://x.nl/", "https://y.nl/a?b=c&d=e",
+      "javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "HTTP://Z/", " ", "\n", "\t",
+      "onmouseover=alert(1)", "onerror=", "style=", "src=", "href=", "<script>", "</script>",
+      "<img src=x onerror=alert(1)>", "<svg/onload=alert(1)>", "a", "tekst", "=", "/", "\\", "`", "\u0000", "\u202e",
+      "\uE000", "\uE0000\uE001", "\uE001", "%22", "%3C", "//", ":", ";", "(", ")", "{", "}", "[", "[/", "*", "#"];
+    const allowed = { A: ["href", "rel", "target"], B: [], I: [], U: [], SPAN: ["title"], BLOCKQUOTE: ["class"] };
+    const run = (seed, make) => {
+      const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+      const pick = (k) => { let r = ""; for (let i = 0; i < k; i++) r += tokens[Math.floor(rnd() * tokens.length)]; return r; };
+      const tags = {}, wrong = [];
+      const tpl = document.createElement("template");
+      for (let n = 0; n < N; n++) {
+        const text = make(rnd, pick);
+        for (const [kind, html] of [["omschrijving", descHtml(text)], ["reactie", bbcode(smileys(esc(text)))]]) {
+          tpl.innerHTML = html;
+          for (const el of tpl.content.querySelectorAll("*")) {
+            tags[el.tagName] = (tags[el.tagName] || 0) + 1;
+            const ok = allowed[el.tagName];
+            let odd = !ok ? "element" : [...el.attributes].map((a) => a.name).find((name) => !ok.includes(name)) || "";
+            if (!odd && el.tagName === "A" && !/^https?:\/\/\S+$/i.test(el.getAttribute("href") || "")) odd = "adres";
+            if (!odd && el.tagName === "A" && (el.rel !== "noopener noreferrer" || el.target !== "_blank")) odd = "rel";
+            if (odd && wrong.length < 5) wrong.push({ kind, text, html, tag: el.tagName, odd });
+          }
+          // De twee tekens waarmee descHtml de plek van een link onthoudt, blijven nooit in de omschrijving staan
+          if (kind === "omschrijving" && /[\uE000\uE001]/.test(html) && wrong.length < 5) wrong.push({ kind, text, html, odd: "merkteken" });
+        }
+      }
+      return { tags, wrong };
+    };
+    const noSpace = (x) => x.replace(/\s/g, "");
+    return {
+      loose: run(12345, (rnd, pick) => pick(1 + Math.floor(rnd() * 14))),
+      links: run(54321, (rnd, pick) => {
+        const before = pick(Math.floor(rnd() * 3)), after = pick(Math.floor(rnd() * 3));
+        const addr = (rnd() < 0.5 ? "http://x.nl/" : "https://y.nl/?q=") + noSpace(pick(Math.floor(rnd() * 5)));
+        const label = rnd() < 0.5 ? pick(1 + Math.floor(rnd() * 4)) : addr;
+        const form = Math.floor(rnd() * 4);
+        return before + (form === 0 ? `[url=${addr}]${label}[/url]` : form === 1 ? `[url]${addr}[/url]`
+          : form === 2 ? `[url="${addr}"]${label}[/url]` : `[b][url]${addr}[/url][/b]`) + after;
+      }),
+    };
+  }, N);
+  await browser.close();
+  console.log(JSON.stringify({ ...out, errors }));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_markup_of_random_texts_is_only_what_the_app_makes(demo_url, tmp_path):
+    count = 50000
+    out = _run_js(tmp_path, "willekeurig.js", FUZZ_JS, demo_url, str(count), timeout=300)
+    assert not out["errors"], out["errors"]
+    loose, links = out["loose"], out["links"]
+    assert loose["wrong"] == [] and links["wrong"] == [], (loose["wrong"], links["wrong"])
+    # De proef stelt alleen iets voor als de opmaak ook echt ontstaat: alle soorten komen voor, en bijna elke tekst
+    # van de tweede soort levert een link op
+    for tag in ("A", "B", "I", "U", "SPAN", "BLOCKQUOTE"):
+        assert loose["tags"].get(tag, 0) > 0, loose["tags"]
+    assert links["tags"].get("A", 0) > count // 2, links["tags"]
+
+
+# Sinds 10.0b3, drie wensen van een gebruiker. (1) Een kruisje in het zoekveld: het staat er alleen als er tekst staat,
+# en een klik maakt het veld leeg en toont meteen weer alles. (2) Het vinkje "Varianten samenvoegen" staat na
+# opnieuw laden zoals je het achterliet (het stond altijd weer aan). (3) Bij Instellingen heeft elke categorie een
+# eigen veld; die voor boeken, muziek enz. zitten ingeklapt en klappen open als daar iets is ingevuld.
+WISHES_JS = r"""
+const screens = [
+  { name: "pc", width: 1280, height: 800 },
+  { name: "telefoon", width: 402, height: 874 },
+];
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" });
+    const page = await ctx.newPage();
+    const errors = [], asked = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("request", (r) => { if (r.url().includes("/api/spots?")) asked.push(new URL(r.url()).searchParams); });
+    const rows = () => page.evaluate(() => document.querySelectorAll("#rows tr[data-mid]").length);
+    const settle = async (n) => {
+      await page.waitForFunction((want) => document.querySelectorAll("#rows tr[data-mid]").length === want, n);
+      return rows();
+    };
+    const look = () => page.evaluate(() => {
+      const q = document.querySelector("#q"), x = document.querySelector("#q-clear");
+      const a = q.getBoundingClientRect(), b = x.getBoundingClientRect();
+      return { value: q.value, q: state.q, shown: getComputedStyle(x).display !== "none", size: Math.round(b.width),
+               inside: b.left > a.left + a.width / 2 && b.right <= a.right && b.top >= a.top && b.bottom <= a.bottom,
+               focus: document.activeElement === q };
+    });
+    const menu = async () => {
+      if (await page.isVisible("#btn-menu")) { await page.click("#btn-menu"); await page.waitForTimeout(400); }
+    };
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForTimeout(300);
+    await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));  // de welkomstmelding
+    const all = await rows();
+
+    // (1) Het kruisje
+    const empty = await look();
+    await page.fill("#q", "Diepzee");
+    await page.waitForFunction(() => state.q === "Diepzee" && document.querySelector("#list-title").textContent.includes("Diepzee"));
+    await page.waitForTimeout(300);
+    const typed = { ...(await look()), rows: await rows() };
+    // Chrome en Safari zetten zelf ook een kruisje in een zoekveld; dat mag er niet naast staan. Een foto van het
+    // stukje links van ons kruisje is daarom gelijk aan die met het kruisje van de browser uitdrukkelijk weg, en
+    // anders dan die met het kruisje van de browser uitdrukkelijk aan (zo is te zien dat de proef iets meet).
+    const strip = async (css) => {
+      // (een regel erbij in het eigen stijlblad: een los stukje stijl houdt de app tegen)
+      const at = css ? await page.evaluate((rule) => document.styleSheets[0].insertRule(rule, document.styleSheets[0].cssRules.length),
+                                           `#q::-webkit-search-cancel-button { ${css} }`) : -1;
+      const clip = await page.evaluate(() => {
+        const q = document.querySelector("#q").getBoundingClientRect();
+        const x = document.querySelector("#q-clear").getBoundingClientRect();
+        return { x: Math.round(x.left) - 44, y: Math.round(q.top) + 4, width: 40, height: Math.round(q.height) - 8 };
+      });
+      const shot = (await page.screenshot({ clip })).toString("base64");
+      if (at >= 0) await page.evaluate((n) => document.styleSheets[0].deleteRule(n), at);
+      return shot;
+    };
+    const own = await strip("");
+    const twin = { none: own === await strip("display: none !important;"),
+                   forced: own === await strip("display: block !important; -webkit-appearance: auto !important; appearance: auto !important; opacity: 1 !important;") };
+    await page.click("#q-clear");
+    const cleared = { rows: await settle(all), ...(await look()) };
+    // Typen en meteen op het kruisje, vóór het zoeken na een tel begint: er volgt geen zoekopdracht alsnog
+    await page.type("#q", "Krimp");
+    await page.click("#q-clear");
+    await page.waitForTimeout(600);
+    const quick = { ...(await look()), rows: await rows(), searched: asked.some((p) => p.get("q") === "Krimp") };
+
+    // (2) Varianten samenvoegen
+    await menu();
+    const first = await page.isChecked("#f-group");
+    await page.uncheck("#f-group");
+    await page.waitForFunction((n) => document.querySelectorAll("#rows tr[data-mid]").length > n, all);
+    const loose = await rows();
+    await page.reload();
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForTimeout(400);
+    const kept = { checked: await page.evaluate(() => document.querySelector("#f-group").checked),
+                   group: await page.evaluate(() => state.group), rows: await rows(), asked: asked.at(-1).get("group"),
+                   dot: await page.evaluate(() => !document.querySelector("#menu-dot").classList.contains("hidden")) };
+    await menu();
+    await page.check("#f-group");
+    await settle(all);
+    await page.reload();
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForTimeout(400);
+    const back = { checked: await page.evaluate(() => document.querySelector("#f-group").checked), rows: await rows(),
+                   asked: asked.at(-1).get("group"),
+                   dot: await page.evaluate(() => !document.querySelector("#menu-dot").classList.contains("hidden")) };
+
+    // (3) Instellingen: de velden per categorie
+    const boxes = () => page.evaluate(() => {
+      const seen = (el) => !!el && el.checkVisibility();   // ook niet in een ingeklapt deel
+      const f = document.querySelector("#settings-form");
+      return { open: [...document.querySelectorAll("#dl-box details")].map((d) => d.open),
+               boeken: seen(f.elements.sab_cat_boeken), films: seen(f.elements.sab_cat_films),
+               fields: ["sab_cat_", "nzbget_cat_", "nzb_dir_"].map((p) => ["boeken", "muziek", "spellen", "applicaties", "erotiek"]
+                 .every((c) => f.elements[p + c] instanceof HTMLInputElement)),
+               hints: [...document.querySelectorAll("#dl-box p.hint[data-dl]")].map((p) => [p.dataset.dl, seen(p)]) };
+    });
+    const openSettings = async () => {
+      await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));
+      await page.click("#btn-settings");
+      await page.waitForSelector("#settings:not(.hidden)");
+      await page.waitForTimeout(300);
+    };
+    await openSettings();
+    const closed = await boxes();
+    await page.click('#dl-box [data-dl~="sabnzbd"] summary');
+    await page.fill('#settings-form [name="sab_cat_boeken"]', "boeken");
+    const opened = await boxes();
+    await page.click("#settings-form .modal-actions button");
+    await page.waitForSelector("#settings", { state: "hidden" });
+    await openSettings();
+    const again = { ...(await boxes()), value: await page.inputValue('#settings-form [name="sab_cat_boeken"]') };
+    await page.fill('#settings-form [name="sab_cat_boeken"]', "");   // weer zoals het was
+    await page.click("#settings-form .modal-actions button");
+    await page.waitForSelector("#settings", { state: "hidden" });
+
+    out.push({ screen: s.name, all, empty, typed, twin, cleared, quick, first, loose, kept, back, closed, opened, again, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_search_cross_remembered_variants_and_fields_per_category(demo_url, tmp_path):
+    out = _run_js(tmp_path, "wensen.js", WISHES_JS, demo_url)
+    assert [s["screen"] for s in out] == ["pc", "telefoon"]
+    for s in out:
+        assert not s["errors"], s
+        # (1) Zonder tekst geen kruisje; met tekst staat het rechts in het veld, groot genoeg om te raken
+        assert not s["empty"]["shown"] and s["empty"]["value"] == "", s["empty"]
+        assert s["typed"]["shown"] and s["typed"]["inside"] and s["typed"]["q"] == "Diepzee", s["typed"]
+        assert 0 < s["typed"]["rows"] < s["all"] and s["typed"]["size"] >= (36 if s["screen"] == "telefoon" else 28), s
+        assert s["twin"] == {"none": True, "forced": False}, s["twin"]   # geen tweede kruisje van de browser ernaast
+        # Eén klik: veld leeg, alles staat er weer, het kruisje is weg en de cursor staat in het veld
+        assert s["cleared"] == {"rows": s["all"], "value": "", "q": "", "shown": False, "size": 0, "inside": False,
+                                "focus": True}, s["cleared"]
+        assert s["quick"]["value"] == "" and s["quick"]["q"] == "" and s["quick"]["rows"] == s["all"], s["quick"]
+        assert not s["quick"]["searched"] and not s["quick"]["shown"], s["quick"]
+        # (2) Uitgezet blijft uitgezet na opnieuw laden (meer regels: elke variant apart), en weer aangezet ook
+        assert s["first"] is True and s["loose"] > s["all"], s
+        # (de stip op de menuknop van de telefoon zegt dat er links iets anders staat dan gewoonlijk)
+        assert s["kept"] == {"checked": False, "group": False, "rows": s["loose"], "asked": "false", "dot": True}, s["kept"]
+        assert s["back"] == {"checked": True, "rows": s["all"], "asked": "true", "dot": False}, s["back"]
+        # (3) Elke categorie heeft een veld bij SABnzbd, NZBGet en de map. Ingeklapt zolang er niets is ingevuld;
+        # films en series staan er gewoon. Is er iets ingevuld, dan staat dat deel de volgende keer open.
+        assert s["closed"]["open"] == [False, False, False] and s["closed"]["fields"] == [True, True, True], s["closed"]
+        assert s["closed"]["films"] and not s["closed"]["boeken"], s["closed"]
+        assert s["closed"]["hints"] == [["sabnzbd", True], ["embedded", False]], s["closed"]  # de uitleg bij deze keuze
+        assert s["opened"]["open"] == [True, False, False] and s["opened"]["boeken"], s["opened"]
+        assert s["again"]["open"] == [True, False, False] and s["again"]["boeken"] and s["again"]["value"] == "boeken", s["again"]

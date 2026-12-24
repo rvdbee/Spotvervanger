@@ -4,13 +4,20 @@ Wat er van de server komt, is voor een deel geschreven door onbekenden (spots, r
 regels van hooguit MAX_LINE, een antwoord van hooguit MAX_RESPONSE, en per bericht en per reeks opgevraagde
 berichten hooguit MAX_ARTICLE en MAX_BATCH. En een commando kan geen tweede commando bevatten: een
 message-id uit een spot met bijvoorbeeld een regeleinde erin wordt nooit naar de server gestuurd.
+
+Ook de tijd heeft een grens. Elke keer lezen wacht hooguit `timeout` seconden. Daarnaast (sinds 10.0b3) mag één
+antwoord niet eindeloos blijven druppelen: is het na SLOW_AFTER seconden nog bezig en kwam er gemiddeld minder dan
+MIN_SPEED bytes per seconde binnen, dan breekt de app het af. Een vaste tijd per antwoord zou een trage lijn
+afstraffen (een XOVER van 10.000 berichten is zo'n 15 MB); een ondergrens aan het tempo doet dat niet.
 """
 from __future__ import annotations
 
+import io
 import re
 import socket
 import ssl
 import threading
+import time
 
 from . import runtime
 from .i18n import N_
@@ -19,6 +26,11 @@ MAX_LINE = 1 << 20          # één regel (een kopregel met Spotnet-XML is zo'n 
 MAX_RESPONSE = 256 << 20    # één antwoord met meerdere regels, bijv. XOVER van 10.000 berichten (~15 MB)
 MAX_ARTICLE = 16 << 20      # één bericht bij BODY, HEAD of ARTICLE (Spotnet-delen zijn kleiner dan 1 MB)
 MAX_BATCH = 256 << 20       # alle berichten van één reeks samen (bijv. de delen van een NZB)
+MAX_OVERVIEW = 16 << 10     # één regel uit XOVER (onderwerp, afzender, datum, message-id): gewoon een paar honderd tekens
+MAX_MESSAGE = 200           # zoveel tekens van wat de server bij een antwoordcode zegt komen in een melding
+SLOW_AFTER = 300.0          # zo lang mag één antwoord hoe dan ook duren...
+MIN_SPEED = 512             # ...en daarna alleen als er gemiddeld zoveel bytes per seconde binnenkwamen
+BUFFER = 1 << 16
 # Message-id zoals RFC 5536 en 3977 het toestaan: zichtbare ASCII zonder < en >, met een @, hooguit 250 tekens
 _MID = re.compile(r"[\x21-\x3b\x3d\x3f-\x7e]+@[\x21-\x3b\x3d\x3f-\x7e]+")
 
@@ -39,9 +51,49 @@ def login_tip(error) -> str:
 
 class NNTPError(Exception):
     def __init__(self, code: int, msg: str):
+        msg = _short(str(msg), 4 * MAX_MESSAGE)  # een melding komt in beeld en in het logboek: nooit een lap tekst
         super().__init__(f"{code} {msg}")
         self.code = code
         self.msg = msg
+
+
+def _short(text: str, limit: int = MAX_MESSAGE) -> str:
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+class _Slow(Exception):
+    """Het antwoord dat nu binnenkomt, druppelt (zie SLOW_AFTER en MIN_SPEED)."""
+
+
+class _Reader(io.RawIOBase):
+    """Leest van de socket en telt mee hoeveel er van het antwoord dat nu loopt is binnengekomen."""
+
+    def __init__(self, sock):
+        self._sock = sock
+        self._broken = False
+        self.restart()
+
+    def readable(self) -> bool:
+        return True
+
+    def restart(self) -> None:
+        """Er begint een nieuw antwoord: de klok en de teller opnieuw."""
+        self._since, self._count = time.monotonic(), 0
+
+    def readinto(self, b) -> int:
+        if self._broken:  # na een fout halverwege een antwoord is niet meer te zeggen waar het volgende begint
+            raise OSError("cannot read from a broken connection")
+        try:
+            n = self._sock.recv_into(b)
+        except OSError:
+            self._broken = True
+            raise
+        self._count += n
+        waited = time.monotonic() - self._since
+        if waited > SLOW_AFTER and self._count < waited * MIN_SPEED:
+            self._broken = True
+            raise _Slow()
+        return n
 
 
 def valid_messageid(messageid: str) -> bool:
@@ -57,6 +109,7 @@ class NNTP:
         self.user, self.password, self.timeout = user, password, timeout
         self.sock = None
         self.f = None
+        self._reader: _Reader | None = None
         self.lock = threading.Lock()
 
     # --- verbinding ---
@@ -66,8 +119,7 @@ class NNTP:
             ctx = runtime.ssl_context()  # de certificaten van de computer zelf
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2  # standaard al zo; hier vastgelegd
             raw = ctx.wrap_socket(raw, server_hostname=self.host)
-        self.sock = raw
-        self.f = raw.makefile("rb")
+        self._attach(raw)
         code, msg = self._resp()
         if code not in (200, 201):
             raise NNTPError(code, msg)
@@ -79,14 +131,24 @@ class NNTP:
                 raise NNTPError(code, LOGIN_FAILED + ": " + msg)
         return self
 
+    def _attach(self, raw) -> None:
+        """Vanaf hier over deze (al verbonden) socket."""
+        self.sock = raw
+        self._reader = _Reader(raw)
+        self.f = io.BufferedReader(self._reader, BUFFER)
+
     def close(self):
+        sock, self.sock = self.sock, None
+        if sock is None:
+            return
         try:
-            if self.sock:
-                self._send("QUIT")
-                self.sock.close()
-        except Exception:
+            sock.sendall(b"QUIT\r\n")
+        except Exception:  # noqa: BLE001 - sluiten geeft zelf nooit een fout
             pass
-        self.sock = None
+        try:
+            sock.close()
+        except Exception:  # noqa: BLE001
+            pass
 
     def __enter__(self):
         return self.connect()
@@ -100,9 +162,15 @@ class NNTP:
             raise NNTPError(501, N_("Ongeldig teken in een commando aan de server"))
         self.sock.sendall(line.encode("utf-8") + b"\r\n")
 
-    def _readline(self) -> bytes:
-        line = self.f.readline(MAX_LINE + 1)
-        if len(line) > MAX_LINE:
+    def _readline(self, part: bool = False) -> bytes:
+        """Eén regel van de server. Met part mag het ook een stuk zijn van een regel die langer is dan MAX_LINE: dan
+        beslist de aanroeper wat daarmee gebeurt (zie _multiline)."""
+        try:
+            line = self.f.readline(MAX_LINE + 1)
+        except _Slow:
+            self._abort()
+            raise NNTPError(0, N_("De server antwoordt te traag")) from None
+        if len(line) > MAX_LINE and not part:
             self._abort()
             raise NNTPError(0, N_("Te lange regel van de server"))
         return line
@@ -110,36 +178,50 @@ class NNTP:
     def _abort(self):
         """Het antwoord is niet helemaal gelezen: deze verbinding is niet meer bruikbaar."""
         try:
-            self.sock.close()
+            if self.sock is not None:
+                self.sock.close()
         except OSError:
             pass
 
     def _resp(self) -> tuple[int, str]:
+        self._reader.restart()  # hier begint een antwoord: vanaf nu telt het tempo
         line = self._readline()
         if not line:
             raise NNTPError(0, N_("Verbinding verbroken"))
-        line = line.decode("utf-8", "replace").rstrip("\r\n")
+        line = _short(line.decode("utf-8", "replace").rstrip("\r\n"))
         try:
             return int(line[:3]), line[4:]
         except ValueError:
-            raise NNTPError(0, N_("Onverwacht antwoord") + ": " + line)
+            raise NNTPError(0, N_("Onverwacht antwoord") + ": " + line) from None
 
     def _cmd(self, line: str) -> tuple[int, str]:
         self._send(line)
         return self._resp()
 
-    def _multiline(self, limit: int = MAX_RESPONSE) -> list[bytes]:
+    def _multiline(self, limit: int = MAX_RESPONSE, skip_long: bool = False) -> list[bytes]:
+        """De regels van een antwoord. skip_long is voor een overzicht, waar elke regel over een ander bericht gaat
+        (sinds 10.0b3): een regel die langer is dan MAX_LINE valt dan weg en de rest blijft bruikbaar. In een bericht
+        zelf hoort elke regel erbij: daar blijft zo'n regel een fout."""
         lines, size = [], 0
         while True:
-            line = self._readline()
+            line = self._readline(part=skip_long)
             if not line:
                 raise NNTPError(0, N_("Verbinding verbroken tijdens lezen"))
-            if line in (b".\r\n", b".\n"):
+            long = len(line) > MAX_LINE
+            if not long and line in (b".\r\n", b".\n"):
                 break
-            size += len(line)
-            if size > limit:
-                self._abort()
-                raise NNTPError(0, N_("Te groot antwoord van de server"))
+            while True:
+                size += len(line)
+                if size > limit:
+                    self._abort()
+                    raise NNTPError(0, N_("Te groot antwoord van de server"))
+                if not long or line.endswith(b"\n"):
+                    break
+                line = self._readline(part=True)  # het vervolg van de te lange regel, tot en met zijn regeleinde
+                if not line:
+                    raise NNTPError(0, N_("Verbinding verbroken tijdens lezen"))
+            if long:
+                continue
             if line.startswith(b".."):
                 line = line[1:]
             lines.append(line.rstrip(b"\r\n"))
@@ -151,7 +233,10 @@ class NNTP:
             code, msg = self._cmd(f"GROUP {name}")
             if code != 211:
                 raise NNTPError(code, msg)
-            count, first, last = (int(x) for x in msg.split()[:3])
+            try:
+                count, first, last = (int(x) for x in msg.split()[:3])
+            except ValueError:  # te weinig getallen, of iets anders dan getallen
+                raise NNTPError(0, N_("Onverwacht antwoord") + ": " + msg) from None
             return count, first, last
 
     def xover(self, first: int, last: int) -> list[dict]:
@@ -161,12 +246,12 @@ class NNTP:
                 return []
             if code != 224:
                 raise NNTPError(code, msg)
-            return [h for h in map(_overview, self._multiline()) if h]
+            return [h for h in map(_overview, self._multiline(skip_long=True)) if h]
 
     def xover_each(self, nums: list[int]) -> list[dict | None]:
         """De overzichtsregel van losse artikelnummers (in de gekozen groep), in één keer gevraagd."""
         return [_overview(lines[0]) if lines else None
-                for lines in self._pipelined("XOVER", 224, nums, arg=lambda num: f"{num}-{num}")]
+                for lines in self._pipelined("XOVER", 224, nums, arg=lambda num: f"{num}-{num}", skip_long=True)]
 
     def heads_raw(self, messageids: list[str]) -> list[dict[str, str] | None]:
         """Headers van berichten op message-id, als latin-1 gelezen (dus met de oorspronkelijke bytes):
@@ -197,7 +282,7 @@ class NNTP:
             if code != 221:
                 raise NNTPError(code, msg)
             out = []
-            for raw in self._multiline():
+            for raw in self._multiline(skip_long=True):
                 num, _, value = raw.decode("utf-8", "replace").partition(" ")
                 if num.isdigit():
                     out.append((int(num), value.strip()))
@@ -245,7 +330,7 @@ class NNTP:
             return msg
 
     def _pipelined(self, verb: str, ok_code: int, refs: list, batch: int = 40, arg=None,
-                   codes: list[int] | None = None) -> list[list[bytes] | None]:
+                   codes: list[int] | None = None, skip_long: bool = False) -> list[list[bytes] | None]:
         """Stuurt meerdere commando's tegelijk (pipelining) en leest daarna de antwoorden.
         Scheelt bij elk bericht een volledige heen-en-terugreis naar de server.
         refs: message-id's, of artikelnummers in de gekozen groep. Een ongeldig message-id wordt niet
@@ -269,7 +354,7 @@ class NNTP:
                     if codes is not None:
                         codes[i] = code
                     if code == ok_code:
-                        out[i] = self._multiline(min(MAX_ARTICLE, MAX_BATCH - total))
+                        out[i] = self._multiline(min(MAX_ARTICLE, MAX_BATCH - total), skip_long)
                         total += sum(len(x) + 2 for x in out[i])
         return out
 
@@ -300,7 +385,10 @@ class NNTP:
 def _overview(raw: bytes) -> dict | None:
     """Eén regel uit XOVER. subject_raw en from_raw zijn de onbewerkte headers als latin-1 (één teken per
     byte), om handtekeningen te kunnen controleren; subject en from zijn leesbaar: UTF-8, of anders ISO-8859-1
-    (Windows-1252), zoals Spotweb en Spotvervanger titels met accenten plaatsen."""
+    (Windows-1252), zoals Spotweb en Spotvervanger titels met accenten plaatsen. None voor een regel die geen
+    overzichtsregel is, of die veel langer is dan een bericht in deze groepen ooit heeft."""
+    if len(raw) > MAX_OVERVIEW:
+        return None
     try:
         parts = raw.decode("utf-8").split("\t")
     except UnicodeDecodeError:

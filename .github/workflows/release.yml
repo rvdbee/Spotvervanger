@@ -27,6 +27,10 @@
 # Pakketten (sinds 9.4): precies de versies uit requirements.lock, gecontroleerd op hash en alleen als kant-en-klaar
 # wheel. Zo bevat elke build van dezelfde commit dezelfde pakketten. Bijwerken: uv pip compile met --upgrade (het
 # commando staat bovenin requirements.lock) en VERSION ophogen.
+# Gereedschap van de bouwstraat zelf (sinds 10.0b3): pytest, pip-audit en ruff liggen op dezelfde manier vast, met
+# hashes, in tools/ci/test.lock, audit.lock en lint.lock (het commando staat bovenin elk bestand; uitvoeren in de
+# map tools/ci). Ze komen in een eigen map op de runner, niet tussen de pakketten van de app. Zo draait er in de
+# jobs die de zip en de pakketten maken geen code die niet vooraf vastlag.
 # Actions staan vast op een commit-hash in plaats van een versietag (een tag kan later naar andere code wijzen);
 # Dependabot stelt eens per maand nieuwe versies voor.
 name: Release
@@ -73,7 +77,8 @@ env:
   # 9.6.4b1 is eerst een concept om op de iPhone te testen: weer "true". De stabiele 9.6.4 (zelfde code als
   # 9.6.4b1) weer "false": samenvoegen is publiceren.
   # 10.0b1 (de eerste met pakketten voor Linux en macOS) is eerst een concept, om op een echte Mac en Linux-pc te
-  # testen: weer "true". 10.0b2 (de ingebouwde SABnzbd onder Windows) ook: een interne testversie.
+  # testen: weer "true". 10.0b2 (de ingebouwde SABnzbd onder Windows) ook: een interne testversie. 10.0b3 (sneller,
+  # zuiniger en steviger, na het nalopen van de code van 10.0b2) ook.
   RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -99,6 +104,10 @@ jobs:
             python: "3.13"  # voor wie de app vanuit de broncode draait
     name: tests (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    # Een tijdslimiet per job (sinds 10.0b3): zonder limiet houdt een test die blijft hangen zes uur een runner
+    # bezet, en is pas daarna in het logboek te zien waar. Gewoon duurt deze job 4 tot 10 minuten. Waar een test
+    # mee bezig is als hij lang duurt, staat dan in het logboek (faulthandler_timeout in pytest.ini).
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -130,6 +139,15 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
           echo "SPOTAPP_TEST_CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: Stijlcontrole (ruff, sinds 10.0b3)
+        # Ongebruikte imports en variabelen, onbekende namen, een functie die twee keer bestaat, een kale
+        # 'except Exception' zonder uitleg: zie ruff.toml. Eén keer is genoeg, op Linux met Python 3.14.
+        if: runner.os == 'Linux' && matrix.python == '3.14'
+        run: |
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: \
+            --target "$RUNNER_TEMP/lint" -r "$SRC/tools/ci/lint.lock"
+          cd "$SRC"
+          PYTHONPATH="$RUNNER_TEMP/lint" python -m ruff check --no-cache --output-format github .
       - name: Tests
         env:
           # Python 3.14 (Windows-zip, de pakketten voor Linux en macOS, en Docker): precies de pakketten uit
@@ -143,13 +161,83 @@ jobs:
           else
             python -m pip install --disable-pip-version-check -q -r requirements.txt
           fi
-          python -m pip install --disable-pip-version-check -q pytest
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: -r tools/ci/test.lock
           python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
           python -m pytest -q -rs  # -rs: waarom een test is overgeslagen
+
+  # Snelheidsbewaking (sinds 10.0b3): tests/test_speed.py met SPOTAPP_SPEED=1. Maakt een database van 125.000 en een
+  # van een miljoen verzonnen spots en doet op allebei hetzelfde: de lijst, een map, zoeken, alleen nieuw, de status,
+  # nieuwe spots opslaan. Wat niet van de grootte mag afhangen, mag op de grote hooguit twee keer zo lang duren.
+  # Geen andere job wacht hierop: een meting op een gedeelde runner kan een keer tegenvallen, en dat mag een release
+  # niet tegenhouden. Een rode job staat wel bij de pull request, met de tabel met tijden in het logboek. Bij het
+  # maken van de release zelf (push naar main) draait hij niet: die code is dan al bij de pull request gemeten.
+  speed:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Broncode ophalen
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
+          python -m zipfile -e src.zip src
+          echo "SRC=$(ls -d src/*/ | head -1)" >> "$GITHUB_ENV"
+      - name: Meten op een grote database
+        env:
+          SPOTAPP_SPEED: "1"
+        run: |
+          cd "$SRC"
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: -r requirements.lock
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: -r tools/ci/test.lock
+          python -c "import sqlite3; print('SQLite', sqlite3.sqlite_version)"
+          python -m pytest tests/test_speed.py -q -rs -s  # -s: de tabel met tijden komt in het logboek
+
+  # Safari (sinds 10.0b3): de browsertests van tests/test_browser.py nog een keer, nu in WebKit. Dat is de motor van
+  # Safari, en dus van elke browser op een iPhone. Op een Mac, want daar lijkt de WebKit van Playwright het meest op
+  # de echte Safari. Het is niet Safari zelf en geen iPhone: wat alleen daar misgaat, blijft een test met de hand.
+  # Geen andere job wacht hierop: een verschil in deze WebKit moet eerst bekeken worden voordat het een release
+  # tegenhoudt. Een rode job staat wel bij de pull request. Bij het maken van de release zelf (push naar main)
+  # draait hij niet, net als de job 'speed'.
+  # playwright-core in een vaste versie, zonder afhankelijkheden of installatiescripts; die versie bepaalt ook welke
+  # WebKit er wordt opgehaald (van de servers van Playwright). Deze job maakt niets wat in een release komt.
+  webkit:
+    if: github.event_name != 'push'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Broncode ophalen
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/zipball/$SHA" > src.zip
+          python -m zipfile -e src.zip src
+          echo "SRC=$(ls -d src/*/ | head -1)" >> "$GITHUB_ENV"
+      - name: WebKit van Playwright
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/pw-browsers" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/pw-browsers" node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install webkit
+      - name: Browsertests in WebKit
+        env:
+          SPOTAPP_TEST_ENGINE: webkit
+          SPOTAPP_TEST_BROWSER: required  # geen browser is hier een fout, geen reden om over te slaan
+        run: |
+          cd "$SRC"
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: -r requirements.lock
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: -r tools/ci/test.lock
+          python -m pytest tests/test_browser.py -q -rs
 
   zip:
     needs: tests
     runs-on: windows-latest
+    timeout-minutes: 45
     outputs:
       components: ${{ steps.parts.outputs.components }}
       appver: ${{ steps.src.outputs.appver }}
@@ -220,8 +308,10 @@ jobs:
           echo "components=$PARTS" >> "$GITHUB_OUTPUT"
       - name: Bekende kwetsbaarheden in de meegeleverde pakketten (pip-audit)
         run: |
-          python -m pip install --disable-pip-version-check -q pip-audit
-          python -m pip_audit --progress-spinner off --path "dist/$OUT/app/$APPVER/python/Lib/site-packages"
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: \
+            --target "$RUNNER_TEMP/audit" -r "$SRC/tools/ci/audit.lock"
+          PYTHONPATH="$RUNNER_TEMP/audit" python -m pip_audit --progress-spinner off \
+            --path "dist/$OUT/app/$APPVER/python/Lib/site-packages"
       - name: Proefstart op Windows (demo en ophaalproces)
         shell: pwsh
         run: |
@@ -340,6 +430,7 @@ jobs:
             sha256: 9e108fdb39f20ebcd1e618c3ece8d34e9b98731429e5f81729c867e94604b191
     name: package (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     env:
       PLATFORM: ${{ matrix.platform }}
     steps:
@@ -379,8 +470,10 @@ jobs:
           ls -la "dist/$ASSET"
       - name: Bekende kwetsbaarheden in de meegeleverde pakketten (pip-audit)
         run: |
-          python -m pip install --disable-pip-version-check -q pip-audit
-          python -m pip_audit --progress-spinner off --path "$(ls -d "dist/$OUT/app/$APPVER"/python/lib/python3.*/site-packages)"
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: \
+            --target "$RUNNER_TEMP/audit" -r "$SRC/tools/ci/audit.lock"
+          PYTHONPATH="$RUNNER_TEMP/audit" python -m pip_audit --progress-spinner off \
+            --path "$(ls -d "dist/$OUT/app/$APPVER"/python/lib/python3.*/site-packages)"
       - name: Proefstart (start.sh, demo, HTTPS, ophaalproces, beveiligde verbinding)
         run: python "$SRC/tests/package_smoke.py" run "dist/$OUT" --expect-python "$EMBED_PYTHON" --online
       - name: Oudere en andere Linux-versies (glibc 2.28 en nieuwer, elk met zijn eigen certificaten)
@@ -411,7 +504,8 @@ jobs:
           done
       - name: Alle tests met de Python en de pakketten uit het pakket
         run: |
-          python -m pip install --disable-pip-version-check -q --target "$RUNNER_TEMP/pytest" pytest
+          python -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: \
+            --target "$RUNNER_TEMP/pytest" -r "$SRC/tools/ci/test.lock"
           cd "$SRC"
           # pytest achteraan in het zoekpad: de pakketten uit het pakket gaan voor. De tests zelf en spotapp komen
           # uit de broncode (dezelfde commit), zoals bij de tests in het Docker-image.
@@ -445,6 +539,7 @@ jobs:
             syft_sha256: 8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6
     name: docker (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     env:
       ARCH: ${{ matrix.arch }}
       KEEP: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
@@ -474,7 +569,8 @@ jobs:
         run: |
           docker run --rm -e SPOTAPP_RUNTIME= -e SPOTAPP_LOCKED=1 -v "$SRC:/src:ro" -w /src --entrypoint sh \
             "spotvervanger:$APPVER" -c '
-              /usr/local/bin/python -m pip install -q --no-cache-dir --disable-pip-version-check --target /tmp/pytest pytest
+              /usr/local/bin/python -m pip install -q --no-cache-dir --disable-pip-version-check --require-hashes \
+                --only-binary :all: --target /tmp/pytest -r /src/tools/ci/test.lock
               # pytest achteraan in het zoekpad: de pakketten van het image gaan voor
               exec /opt/venv/bin/python -c "import sys; sys.path.append(\"/tmp/pytest\"); import pytest; sys.exit(pytest.main([\"-q\", \"-p\", \"no:cacheprovider\"]))"'
       - name: Bekende kwetsbaarheden (Grype, Debian en Python-pakketten)
@@ -537,6 +633,7 @@ jobs:
     needs: [zip, package]
     if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read  # de zip en de pakketten uit de jobs 'zip' en 'package' ophalen

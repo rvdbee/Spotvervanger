@@ -8,8 +8,6 @@ from dataclasses import dataclass, field, asdict
 
 # --- Serie-patronen --------------------------------------------------------
 
-_SEP = r"[ ._\-\[\(]"
-
 # S01E01, S01E01E02, S01E01-E03, S01E01-03
 RE_SXXEYY = re.compile(
     r"(?<![a-z0-9])s(\d{1,2})[ ._]?e(\d{1,3})(?:(?:[ ._]?-?[ ._]?e|-)(\d{1,3}))?(?![0-9])", re.I)
@@ -101,11 +99,12 @@ def normalize_key(name: str) -> str:
 
 
 def _clean_name(raw: str) -> str:
-    s = _RE_DOTS.sub(" ", raw)
+    # Eerst van elke reeks witruimte één spatie maken: dan zijn de twee patronen daarna ook snel klaar met een titel
+    # die uit duizenden spaties bestaat
+    s = _RE_SPACES.sub(" ", _RE_DOTS.sub(" ", raw))
     s = _RE_OPEN_END.sub("", s)
     s = _RE_DASH_END.sub("", s)
-    s = _RE_SPACES.sub(" ", s).strip(" -([{")
-    return s
+    return s.strip(" -([{")
 
 
 def parse_release(title: str) -> Release:

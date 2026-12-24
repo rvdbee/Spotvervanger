@@ -29,13 +29,13 @@ for _name in ("httpx", "httpcore"):
 
 SABNZBD, NZBGET, FOLDER = "sabnzbd", "nzbget", "folder"
 CLIENTS = (SABNZBD, NZBGET, FOLDER)
-LABELS = {SABNZBD: "SABnzbd", NZBGET: "NZBGet", FOLDER: ""}  # de map heeft geen eigen naam (zie app.js)
-# Per soort de instellingen voor de categorie (SABnzbd, NZBGet) of de submap (map) van films, series en de rest
-CATEGORY_KEYS = {
-    SABNZBD: ("sab_cat_films", "sab_cat_series", "sab_cat_other"),
-    NZBGET: ("nzbget_cat_films", "nzbget_cat_series", "nzbget_cat_other"),
-    FOLDER: ("nzb_dir_films", "nzb_dir_series", ""),
-}
+# Waar een spot heen gaat, stel je per categorie van Spotvervanger in: bij SABnzbd en NZBGet een categorie van dat
+# programma, bij een map een submap. De instelling heet het begin hieronder met de categorie erachter, bijvoorbeeld
+# sab_cat_boeken. Films en series hadden altijd al een eigen veld, de andere categorieën sinds 10.0b3. Daarnaast
+# is er bij SABnzbd en NZBGet "other" (overig): die geldt voor een categorie waar niets is ingevuld.
+SPOT_CATEGORIES = ("films", "series", "boeken", "muziek", "spellen", "applicaties", "erotiek")  # spotnet.CATEGORIES
+CATEGORY_PREFIX = {SABNZBD: "sab_cat_", NZBGET: "nzbget_cat_", FOLDER: "nzb_dir_"}
+OTHER = "other"
 
 
 class DownloadError(Exception):
@@ -76,11 +76,38 @@ def configured(settings: dict) -> bool:
     return bool(settings.get("sab_apikey"))
 
 
+def category_settings(kind: str) -> tuple[str, ...]:
+    """De namen van de instellingen voor de categorie of submap bij deze soort: één per categorie van
+    Spotvervanger, en bij SABnzbd en NZBGet ook die voor overig (een map heeft geen overig)."""
+    prefix = CATEGORY_PREFIX[kind]
+    return tuple(prefix + c for c in SPOT_CATEGORIES) + (() if kind == FOLDER else (prefix + OTHER,))
+
+
 def category_for(settings: dict, spot_category: str) -> str:
-    """De categorie (of bij een map: de submap) voor een spot uit deze categorie van Spotvervanger."""
-    films, series, other = CATEGORY_KEYS[client_of(settings)]
-    key = {"films": films, "series": series}.get(spot_category, other)
-    return str(settings.get(key) or "").strip() if key else ""
+    """De categorie (of bij een map: de submap) voor een spot uit deze categorie van Spotvervanger.
+
+    Is het eigen veld van de categorie leeg, dan geldt bij SABnzbd en NZBGet wat bij overig staat: zo ging het
+    voor boeken, muziek, spellen, applicaties en erotiek altijd al, dus wie niets invult merkt niets. Bij films en
+    series is leeg gewoon leeg (de standaard van het downloadprogramma); ook dat was altijd zo."""
+    kind = client_of(settings)
+    prefix = CATEGORY_PREFIX[kind]
+    if spot_category in SPOT_CATEGORIES:
+        own = str(settings.get(prefix + spot_category) or "").strip()
+        if own or spot_category in ("films", "series"):
+            return own
+    return "" if kind == FOLDER else str(settings.get(prefix + OTHER) or "").strip()
+
+
+def category_names(settings: dict, kind: str) -> list[str]:
+    """De namen die bij deze soort zijn ingevuld, elke naam één keer (hoofdletters maken niet uit), in de volgorde
+    van het scherm. Voor de testknop, en voor de ingebouwde SABnzbd: die maakt een categorie die hij nog niet kent
+    zelf aan (zie sabembed.py)."""
+    out: list[str] = []
+    for key in category_settings(kind):
+        name = str(settings.get(key) or "").strip()
+        if name and name.lower() not in [n.lower() for n in out]:
+            out.append(name)
+    return out
 
 
 def refused(e: BaseException) -> bool:

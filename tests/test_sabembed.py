@@ -9,8 +9,10 @@ import random
 import socket
 import subprocess
 import sys
+import threading
 import time
 import zipfile
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import httpx
@@ -25,6 +27,8 @@ from spotapp.sab import SabError
 from spotapp.sabembed import EmbedError, SabEmbed
 from spotapp.service import SpotService
 from spotapp.transfer import DEVICE_SETTINGS
+
+import fake_sab
 
 FAKE = Path(__file__).resolve().parent / "fake_sab.py"
 os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")
@@ -80,6 +84,38 @@ def calls(emb: SabEmbed) -> list:
     return json.loads((emb.root / "admin" / "calls.json").read_text(encoding="utf-8"))
 
 
+class Stranger:
+    """Een ander programma dat op de poort van de ingebouwde SABnzbd is gaan luisteren en doet alsof het SABnzbd
+    is: het antwoordt op alles zoals SABnzbd, en onthoudt wat het kreeg."""
+
+    def __init__(self, port: int):
+        got = self.got = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def answer(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                got.append((self.command, self.path, self.rfile.read(length) if length else b""))
+                data = json.dumps({"status": True, "version": "5.2.0", "categories": ["*"], "queue": {"slots": []},
+                                   "config": {"servers": [], "misc": {}}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = answer
+
+        self.server = fake_sab.Server(("127.0.0.1", port), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 class Rig:
     """Wat de tests in plaats van GitHub en SABnzbd.exe gebruiken."""
 
@@ -88,6 +124,7 @@ class Rig:
         self.zips = {"5.2.0": fake_zip()}
         self.fetched: list[str] = []
         self.procs: list[subprocess.Popen] = []
+        self.started: list[tuple[subprocess.Popen, Path, int]] = []  # (proces, 'SABnzbd.exe', poort bij het starten)
         self.broken: set[str] = set()   # versies die niet starten
 
     def fetch(self, url, dest, size, sha256, progress):
@@ -105,12 +142,24 @@ class Rig:
             p = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(1)"])
         else:
             p = subprocess.Popen([sys.executable, str(FAKE), "-d", "-f", str(ini), "-b", "0"])
+            self.started.append((p, exe, int(sabembed.read_ini(ini)["misc"]["port"])))
         self.procs.append(p)
         return p
 
+    def owner(self, port: int) -> str:
+        """Wat sabembed.listener_exe onder Windows uitzoekt: welk programma op deze poort luistert. Voor de
+        nagemaakte SABnzbd is dat het 'SABnzbd.exe' waarvoor hij gestart is; voor al het andere niets. Onder
+        Windows komt het proces dat luistert uit de echte tabel van Windows (sabembed._listeners), elders uit wat
+        deze tests zelf gestart hebben."""
+        alive = [(p, exe, at) for p, exe, at in self.started if p.poll() is None]
+        if sys.platform == "win32":
+            pids = sabembed._listeners(port)
+            return next((str(exe) for p, exe, _ in alive if p.pid in pids), "")
+        return next((str(exe) for _, exe, at in alive if at == port), "")
+
     def make(self, db: DB, data: Path | None = None) -> SabEmbed:
         emb = SabEmbed(db, data or self.tmp / "data", fetch=self.fetch, launch=self.launch,
-                       downloads=lambda: self.tmp / "Downloads")
+                       downloads=lambda: self.tmp / "Downloads", owner=self.owner)
         emb.pinned = pin(self.zips["5.2.0"])
         return emb
 
@@ -318,6 +367,96 @@ def test_usenet_account_is_only_sent_when_it_changes(emb, db):
     assert sabembed.decode_password(server["password"]) == "nieuw wachtwoord" and server["connections"] == "12"
 
 
+# ---------- categorieën (sinds 10.0b3) ----------
+@pytest.mark.parametrize("name,ok", [
+    ("boeken", True), ("Films 4K", True), ("E-books", True), ("Muziek & Audio", True), ("é-boeken", True),
+    ("", False), ("*", False), ("Default", False), ("none", False), ("..", False), ("a/b", False),
+    ("C:\\Boeken", False), ("con", False), ("boeken.", False), (" boeken", False), ("[boeken]", False),
+    ("a,b", False), ("a=b", False), ("a#b", False), ("jan's", False), ("x" * 41, False),
+])
+def test_only_a_plain_name_becomes_a_category(name, ok):
+    """De app maakt in de ingebouwde SABnzbd alleen een categorie aan met een gewone naam: die wordt ook de naam van
+    de map. Geen pad, niets wat in sabnzbd.ini iets betekent, en niet wat SABnzbd leest als 'geen categorie'."""
+    assert sabembed.creatable(name) is ok
+
+
+def test_filled_in_category_is_created_with_its_own_folder(emb, db, monkeypatch):
+    """Een categorie die je bij Instellingen invult en die de ingebouwde SABnzbd nog niet kent, maakt de app aan, met
+    een eigen map. SABnzbd slaat een categorie die hij niet kent stil over: zonder dit deed het veld niets."""
+    def made():
+        return [c for c in calls(emb) if c.get("section") == "categories"]
+
+    def cats():
+        return sabembed.read_ini(emb.ini)["categories"]
+    assert not made() and list(cats()) == ["*", "movies", "tv", "audio", "software"]  # de voorbeelden van SABnzbd zelf
+    asked = len(calls(emb))
+    emb.configure()
+    assert len(calls(emb)) == asked  # films en series staan er al: SABnzbd hoort niets
+    db.save_settings({"sab_cat_boeken": "Boeken", "sab_cat_muziek": "AUDIO", "sab_cat_spellen": "a/b",
+                      "sab_cat_erotiek": "boeken", "sab_cat_other": "Default"})
+    emb.configure()
+    # Eén nieuwe, ook al staat hij twee keer ingevuld: de naam in kleine letters, de map zoals jij hem schreef
+    assert [(c["keyword"], c["dir"], c["order"]) for c in made()] == [("boeken", "Boeken", "5")]
+    assert cats()["boeken"]["dir"] == "Boeken" and list(cats())[-1] == "boeken"
+    # Wat er al was, blijft zoals het was (hoofdletters maken niet uit): audio heeft nog steeds geen eigen map
+    assert cats()["audio"]["dir"] == "" and cats()["movies"]["dir"] == ""
+    # Geen pad, en niet wat SABnzbd leest als 'geen categorie': dat maakt de app niet aan
+    assert "a/b" not in cats() and "default" not in cats()
+    asked = len(calls(emb))
+    emb.configure()
+    assert len(calls(emb)) == asked  # staat er nu: niets meer te vragen
+    # Wat je daarna zelf in SABnzbd aan de categorie verandert, laat de app met rust
+    emb._call({"mode": "set_config", "section": "categories", "keyword": "boeken", "dir": "D:\\Lezen"})
+    emb.configure()
+    assert cats()["boeken"]["dir"] == "D:\\Lezen" and len(made()) == 2
+    # Staat een categorie niet in sabnzbd.ini, dan zegt SABnzbd zelf of hij er is, vóór de app iets aanmaakt
+    real = sabembed.read_ini
+    monkeypatch.setattr(sabembed, "read_ini", lambda path: {k: v for k, v in real(path).items() if k != "categories"})
+    emb.configure()
+    assert calls(emb)[-1]["mode"] == "get_cats" and len(made()) == 2
+    monkeypatch.setattr(sabembed, "read_ini", real)
+    assert cats()["boeken"]["dir"] == "D:\\Lezen" and cats()["movies"]["dir"] == ""
+
+
+def test_spot_arrives_in_the_category_you_filled_in(emb, db, tmp_path):
+    """Vóór het versturen zorgt de app dat de categorie er is (ook als Opslaan dat op de achtergrond nog niet deed):
+    de download komt dan onder die categorie binnen, en niet zonder categorie."""
+    svc = SpotService(db, tmp_path / "cache")
+    svc.embedded = emb
+    db.save_settings({"sab_cat_boeken": "Boeken"})
+    emb.ensure()
+    category = dl.category_for(db.settings(), "boeken")
+    svc.sab().add_nzb(b"<nzb/>", "Een boek", category)
+    svc.sab().add_nzb(b"<nzb/>", "Een film", dl.category_for(db.settings(), "films"))
+    svc.sab().add_nzb(b"<nzb/>", "Iets anders", "bestaat-niet")
+    slots = emb._call({"mode": "queue"})["queue"]["slots"]
+    assert [(x["filename"], x["cat"]) for x in slots] == [("Een boek", "boeken"), ("Een film", "movies"),
+                                                           ("Iets anders", "*")]
+
+
+def test_changed_categories_follow_after_saving(rig, tmp_path):
+    """Opslaan bij Instellingen geeft een nieuwe categorie door (op de achtergrond), en de testknop maakt wat nog
+    ontbreekt meteen aan en noemt alleen wat de ingebouwde SABnzbd echt niet kent."""
+    app, emb = _app(tmp_path, rig)
+    pc = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))
+    pc.post("/api/settings", json={"nntp_host": "news.example.nl", "nntp_user": "ikke", "nntp_pass": "pw"})
+    assert pc.post("/api/sabnzbd/install").status_code == 200
+    wait(emb)
+    assert pc.get("/api/test/sab").json()["unknown"] == []
+    pc.post("/api/settings", json={"sab_cat_muziek": "Muziek"})
+    wait_for(lambda: "muziek" in sabembed.read_ini(emb.ini)["categories"])
+    pc.post("/api/settings", json={"sab_cat_boeken": "Strips", "sab_cat_spellen": "spel/len"})
+    t = pc.get("/api/test/sab").json()
+    assert t["ok"] and t["categories"][-2:] == ["muziek", "strips"] and t["unknown"] == ["spel/len"], t
+    assert sabembed.read_ini(emb.ini)["categories"]["strips"]["dir"] == "Strips"
+    # Een andere instelling opslaan vraagt SABnzbd niets over categorieën
+    wait_for(lambda: not any(th.name == "sabnzbd-instellingen" for th in threading.enumerate()))
+    asked = len(calls(emb))
+    pc.post("/api/settings", json={"hide_erotiek": False})
+    time.sleep(0.3)
+    assert len(calls(emb)) == asked
+
+
 def test_no_account_yet_installs_and_follows_later(rig, tmp_path):
     db = DB(tmp_path / "leeg.db")
     emb = rig.make(db)
@@ -350,7 +489,7 @@ def test_spots_go_to_the_embedded_sabnzbd(emb, db, tmp_path):
 def test_running_instance_is_adopted_not_started_twice(rig, emb, db):
     def never(exe, ini):
         raise AssertionError("er draait er al een")
-    again = SabEmbed(db, emb.root.parent, launch=never, downloads=emb._downloads)
+    again = SabEmbed(db, emb.root.parent, launch=never, downloads=emb._downloads, owner=emb._owner)
     again.pinned = emb.pinned
     assert again.running()
     again.start()
@@ -372,6 +511,117 @@ def test_port_taken_by_something_else_moves_to_the_next(rig, emb):
         assert emb.port() == first + 1 and emb.running() and emb.link()[0] == f"http://127.0.0.1:{first + 1}"
     finally:
         blocker.close()
+
+
+def test_another_program_on_the_port_gets_nothing(rig, emb, db, tmp_path):
+    """Alleen onze eigen SABnzbd krijgt de API-key en de Usenet-gegevens. Een ander programma dat op zijn poort
+    is gaan luisteren krijgt geen enkel verzoek, ook niet als het precies antwoordt zoals SABnzbd."""
+    port = emb.port()
+    assert emb.listening() and emb.ours()
+    assert emb.stop() and not emb.ours()
+    stranger = Stranger(port)
+    try:
+        assert not emb.ours() and not emb.listening() and not emb.ping() and not emb.running()
+        with pytest.raises(EmbedError) as e:
+            emb._call({"mode": "queue"})
+        assert "ander programma" in str(e.value)
+        db.save_settings({"nntp_pass": "een nieuw wachtwoord"})   # dat zou de app nu aan SABnzbd doorgeven
+        with pytest.raises(EmbedError):
+            emb.configure()
+        emb.ask_to_stop()
+        assert emb.stop()        # er valt niets te stoppen
+        service = SpotService(db, tmp_path / "cache")
+        service.embedded = emb
+        db.save_settings({"download_client": "sabnzbd", "sab_embedded": True})
+        with pytest.raises(EmbedError):
+            service.queue()
+        assert stranger.got == []
+        emb.start()              # onze SABnzbd gaat naar een andere poort; het andere programma hoort nog steeds niets
+        assert emb.port() != port and emb.running() and service.queue()["slots"] == []
+        assert sabembed.decode_password(
+            sabembed.read_ini(emb.ini)["servers"]["spotvervanger"]["password"]) == "een nieuw wachtwoord"
+        assert stranger.got == []
+    finally:
+        stranger.close()
+
+
+def test_own_program_is_the_file_itself_not_the_name(rig, emb, tmp_path):
+    exe = emb.program(emb.installed()) / "SABnzbd.exe"
+    other = tmp_path / "elders" / "SABnzbd.exe"
+    other.parent.mkdir()
+    other.write_bytes(exe.read_bytes())
+    older = emb.root / "program" / "5.1.0" / "SABnzbd.exe"   # een vorige versie die nog draait, is ook van ons
+    older.parent.mkdir()
+    older.write_bytes(b"MZ")
+    for seen, ours in ((str(exe), True), (str(exe.parent / ".." / exe.parent.name / "SABnzbd.exe"), True),
+                       (str(older), True), (str(other), False), (str(tmp_path / "weg" / "SABnzbd.exe"), False),
+                       (sys.executable, False), ("", False)):
+        emb._owner = lambda port, seen=seen: seen
+        assert emb.ours() is ours, seen
+    emb._owner = rig.owner
+    assert emb.ours()
+
+
+def test_slow_starting_instance_is_waited_for_not_started_twice(rig, emb, db, monkeypatch):
+    """Luistert onze SABnzbd al maar antwoordt hij nog niet (hij start nog, bijvoorbeeld na een herstart van de
+    app), dan wacht de app daarop in plaats van er een tweede naast te starten."""
+    exe, port = emb.program(emb.installed()) / "SABnzbd.exe", emb.port()
+    assert emb.stop()
+    monkeypatch.setenv("FAKE_SAB_SILENT", "2.5")
+    rig.launch(exe, emb.ini)
+    monkeypatch.delenv("FAKE_SAB_SILENT")
+    wait_for(lambda: not sabembed.port_free(port))
+
+    def never(exe, ini):
+        raise AssertionError("er draait er al een")
+    again = SabEmbed(db, emb.root.parent, launch=never, downloads=emb._downloads, owner=emb._owner)
+    again.pinned = emb.pinned
+    assert again.listening() and not again.ping(timeout=0.3)
+    again.start()
+    assert again.running() and again.port() == port and len(rig.procs) == 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows zoekt uit welk programma op een poort luistert")
+def test_windows_tells_which_program_listens():
+    me = getattr(sys, "_base_executable", "") or sys.executable   # in een venv draait de Python waar die van is
+    assert os.path.samefile(sabembed._image(os.getpid()), me)
+    assert sabembed._image(0) == "" and sabembed._image(4) == ""   # het systeem zelf: niet op te vragen
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        assert sabembed._listeners(port) == []   # vastgelegd, maar luistert nog niet
+        s.listen(1)
+        assert sabembed._listeners(port) == [os.getpid()]
+        assert os.path.samefile(sabembed.listener_exe(port), me)
+    assert sabembed._listeners(port) == [] and sabembed.listener_exe(port) == ""
+
+
+def test_listeners_are_picked_by_port_and_address():
+    """De tabel van Windows met wat er luistert (zie sabembed._listening), hier nagemaakt: alleen wat op de gevraagde
+    poort luistert, op 127.0.0.1 of op alle adressen, telt mee. Zo is de eigen SABnzbd ook te herkennen als iemand
+    hem in SABnzbd zelf op alle adressen heeft laten luisteren."""
+    def row(address: str, port: int, pid: int) -> bytes:   # toestand 2 = luistert; na de poort twee bytes die niets zeggen
+        return (bytes([2, 0, 0, 0]) + socket.inet_aton(address) + port.to_bytes(2, "big") + b"\xaa\xbb" + bytes(8)
+                + pid.to_bytes(4, "little"))
+    rows = [row("127.0.0.1", 8790, 1111), row("0.0.0.0", 8790, 2222), row("192.168.1.20", 8790, 3333),
+            row("127.0.0.1", 8791, 4444), row("0.0.0.0", 22050, 5555)]   # 22050 is 8790 met de twee bytes omgedraaid
+    table = len(rows).to_bytes(4, "little") + b"".join(rows)
+    assert sabembed._listening(table, 8790) == [1111, 2222]
+    assert sabembed._listening(table, 8791) == [4444]
+    assert sabembed._listening(table, 22050) == [5555]
+    assert sabembed._listening(table, 8792) == []
+    # Een tabel die meer rijen belooft dan erin staan: alleen de hele rijen tellen
+    assert sabembed._listening((99).to_bytes(4, "little") + rows[1] + rows[0][:20], 8790) == [2222]
+    assert sabembed._listening(b"", 8790) == [] and sabembed._listening(bytes(3), 8790) == []
+
+
+def test_elsewhere_nothing_is_ours(tmp_path, monkeypatch):
+    """Buiten Windows bestaat de ingebouwde SABnzbd niet; de app zoekt daar ook niet uit wat er luistert."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen(1)
+        assert sabembed.listener_exe(s.getsockname()[1]) == ""
 
 
 def test_start_failure_is_reported_with_the_log_file(rig, db):
@@ -525,6 +775,7 @@ def _app(tmp_path, rig):
     app = create_app(db_path=str(tmp_path / "a.db"), data_dir=str(tmp_path / "data"), start_scheduler=False)
     emb = app.state.sabembed
     emb._fetch, emb._launch, emb._downloads = rig.fetch, rig.launch, lambda: tmp_path / "Downloads"
+    emb._owner = rig.owner
     emb.pinned = pin(rig.zips["5.2.0"])
     return app, emb
 

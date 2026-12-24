@@ -31,7 +31,7 @@ from . import i18n, runtime, spotnet, winshortcut, wintray
 from .assets import Assets
 from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
 from .compress import Compress
-from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, sort_rows
+from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, SearchError, sort_rows
 from .descindex import DescIndexer, norm_connections, norm_days
 from . import filterimport
 from . import filters as myfilters
@@ -41,8 +41,9 @@ from .nntp import NNTPError, login_tip
 from .nzbfolder import NzbFolder, clean_subdir
 from .nzbget import clean_url as nzbget_url, split_login
 from .releases import quality_label
+from . import sabembed
 from .sabembed import SabEmbed
-from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label, spot_score
+from .series import group_variants, build_show, all_seasons_plan, season_suggestion, ep_label
 from .service import SpotService, post_host
 from .spotnet import CATEGORY_LABELS, SPOT_GROUP, genre_of
 from .transfer import NeedConfirm, Transfer, TransferError, apply_pending
@@ -220,7 +221,7 @@ def nzb_example() -> str:
 # Tekstvelden waar bij plakken makkelijk een spatie voor of achter komt (uit een wachtwoordmanager of een mail). De
 # server weigert dan de inlog terwijl alles goed lijkt; bij het opslaan gaan die spaties eraf (sinds 9.5).
 TRIMMED = ("nntp_host", "nntp_user", "nntp_pass", "nntp_post_host", "sab_url", "sab_apikey", "nzbget_url",
-           "nzbget_user", "nzbget_pass", "nzbget_cat_films", "nzbget_cat_series", "nzbget_cat_other", "nzb_dir")
+           "nzbget_user", "nzbget_pass", *dl.category_settings(dl.SABNZBD), *dl.category_settings(dl.NZBGET), "nzb_dir")
 FORGOTTEN = (  # (instelling, voor het logboek, melding in de interface)
     ("nntp_pass", "Usenet-wachtwoord",
      N_("Je Usenet-wachtwoord is gewist, omdat de server is gewijzigd. Vul het opnieuw in.")),
@@ -621,8 +622,17 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         for k, v in SECURITY_HEADERS.items():
             resp.headers.setdefault(k, v)
         resp.headers.setdefault("Content-Security-Policy", content_security_policy(images["v"]))
-        if request.url.path.startswith("/api/"):  # niets uit de app in een cache (behalve wat zelf iets zegt)
+        path = request.url.path
+        if path.startswith("/api/"):  # niets uit de app in een cache (behalve wat zelf iets zegt)
             resp.headers.setdefault("Cache-Control", "no-store")
+        elif path.startswith("/static/") and resp.status_code in (200, 304):
+            # Script en opmaak (sinds 10.0b3): de pagina vraagt ze met het kenmerk van hun inhoud in het adres
+            # (zie assets.py). Klopt dat kenmerk met het bestand van nu, dan hoeft de browser een jaar lang niet
+            # eens te vragen of het veranderd is: een ander bestand heeft een ander adres. Zonder (of met een oud)
+            # kenmerk blijft het zoals het was: de browser vraagt het na.
+            asked = request.query_params.get("v")
+            if asked and asked == assets.token(path[len("/static/"):]):
+                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return resp
 
     # Taal van elk verzoek: de keuze in Instellingen, anders die van de browser (zie i18n.py).
@@ -660,16 +670,26 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except sqlite3.OperationalError:  # database even bezet: dan deze keer zonder
             return ()
 
-    def cached(name: str, fn):
-        """Onthoud een uitkomst tot er spots bijkomen (of verdwijnen)."""
-        late = late_new()
-        key = (seen["baseline"], db.count(), late)
-        if name not in cache or cache[name][0] != key:
-            cache[name] = (key, fn(seen["baseline"], late))
-        return cache[name][1]
+    def cached(name: str, fn, late: tuple | None = None, total: int | None = None):
+        """Onthoud een uitkomst tot er spots bijkomen (of verdwijnen). `late` en `total` (late_new() en
+        db.count()) mag de aanroeper meegeven als hij ze al heeft: de status vraagt ze dan één keer op in plaats
+        van voor elk onderdeel opnieuw."""
+        late = late_new() if late is None else late
+        key = (seen["baseline"], db.count() if total is None else total, late)
+        # Eén keer uit de cache lezen: een ander verzoek kan hem op elk moment legen (cache.clear())
+        hit = cache.get(name)
+        if hit is None or hit[0] != key:
+            hit = cache[name] = (key, fn(seen["baseline"], late))
+        return hit[1]
 
     def new_counts() -> dict:
         return cached("counts", db.new_counts)
+
+    @app.exception_handler(SearchError)
+    async def search_refused(_request: Request, e: SearchError):
+        """Een zoekopdracht met te veel woorden, of een die te lang duurde (zie db.py): een gewone melding."""
+        return JSONResponse({"detail": tr(e.text, **{k: (i18n.num(v) if isinstance(v, int) else v)
+                                                     for k, v in e.values.items()})}, status_code=400)
 
     # --- Mijn filters (sinds 9.3b6, zie filters.py) ---
     def filter_error(e: myfilters.FilterError) -> HTTPException:
@@ -703,7 +723,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             desc=desc if use_desc and words and desc.enabled() else None, extra=myfilters.spec_where(spec),
             sort=sort, before=before, offset=offset, new_also=new_also)
 
-    def filter_list() -> list[dict]:
+    def filter_list(late: tuple | None = None, total: int | None = None) -> list[dict]:
         """Voor de zijbalk: de filters met het aantal nieuwe spots (tot er spots bijkomen of een filter
         verandert onthouden; alleen nieuwe spots tellen is snel, een totaal per filter niet)."""
         def build(baseline: int, late: tuple) -> list[dict]:
@@ -713,11 +733,11 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
                 if f["show_new"] and not f.get("broken"):
                     try:
                         n = len(run_spec(f["spec"], limit=1000, new_after=baseline, new_also=late))
-                    except sqlite3.OperationalError as e:
+                    except (sqlite3.OperationalError, SearchError) as e:
                         log.warning("Nieuwe spots tellen voor filter %s lukte niet: %s", f["id"], e)
                 out.append({**f, "new": n})
             return out
-        return cached("filters", build)
+        return cached("filters", build, late, total)
 
     def remember_seen(newest: int, late: tuple = ()):
         """Onthoudt tot waar de geopende interface de spots heeft gezien, en wanneer. Het moment hooguit eens per
@@ -946,13 +966,17 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         s = db.settings()
         late = late_new()
         remember_seen(db.newest_artnum(), late)  # de interface staat open: alles tot hier is gezien
+        # De tellers en `late` één keer ophalen en doorgeven (sinds 10.0b3): elk onderdeel hieronder vroeg ze
+        # eerder zelf nog eens op, en dit loopt om de paar seconden voor elk open tabblad.
+        counts = db.category_counts()
+        total = sum(counts.values())
         return {
-            "total": db.count(),
-            "counts": db.category_counts(),
+            "total": total,
+            "counts": counts,
             "new_after": seen["baseline"],
             "new_also": list(late),
-            "new_counts": new_counts(),
-            "hidden": cached("hidden", lambda *_: db.hidden_counts()["total"]),
+            "new_counts": cached("counts", db.new_counts, late, total),
+            "hidden": cached("hidden", lambda *_: db.hidden_counts()["total"], late, total),
             "labels": CATEGORY_LABELS,
             "sync": svc.sync_status(),
             # Wat er nog ontbreekt (welkomstmelding): Usenet, en wat het gekozen downloadprogramma nodig heeft
@@ -966,7 +990,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "build": assets.build(),  # kenmerk van pagina, script en opmaak: anders dan in de pagina = herladen
             "login": bool(request.state.sid),  # knop Uitloggen
             "imported": xfer.last_result(),   # na een herstart: de database is geïmporteerd (of niet)
-            "filters": filter_list(),         # Mijn filters (zijbalk), met het aantal nieuwe spots
+            "filters": filter_list(late, total),  # Mijn filters (zijbalk), met het aantal nieuwe spots
             "folders": db.list_folders(),     # ...en hun mappen (sinds 9.6)
         }
 
@@ -1613,6 +1637,10 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         except sqlite3.OperationalError as e:
             log.warning("Newznab: zoeken mislukt: %s", e)
             return nz_xml(newznab.xml_error(900, "Database busy, try again"))
+        except SearchError as e:  # te veel woorden, of het zoeken duurde te lang (zie db.py)
+            if e.slow:
+                return nz_xml(newznab.xml_error(900, "Search took too long, use fewer or longer words"))
+            return nz_xml(newznab.xml_error(201, "Too many search words"))
         more = len(rows) > limit
         rows = rows[:limit]
         return nz_xml(newznab.rss(rows, base, key, offset, offset + len(rows) + (limit if more else 0),
@@ -1831,7 +1859,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         clean.pop("newznab_key", None)  # die maakt de app zelf (/api/newznab/key)
         if clean.get("newznab_enabled") is True and not db.settings().get("newznab_key"):
             clean["newznab_key"] = newznab.new_key()
-        for k in ("nzb_dir_films", "nzb_dir_series"):  # een submap is één naam, geen pad
+        for k in dl.category_settings(dl.FOLDER):  # een submap is één naam, geen pad
             if k in clean:
                 clean[k] = clean_subdir(clean[k])
         if "desc_days" in clean:
@@ -1880,8 +1908,16 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         try:
             if emb.enabled() and not emb.running():  # de ingebouwde: zeggen wat er aan de hand is, niet 'adres klopt niet'
                 return {"ok": False, "error": tr_msg(emb.waiting_text())}
+            if emb.enabled():  # een ingevulde categorie die hij nog niet kent, maakt de app nu aan (zie sabembed.py)
+                emb.configure()
             sab = svc.sab()
-            return {"ok": True, "version": sab.version(), "categories": sab.categories()}
+            version, categories = sab.version(), sab.categories()
+            # SABnzbd negeert een categorie die hij niet kent: de download komt dan zonder categorie binnen. De
+            # testknop zegt het erbij (sinds 10.0b3), want anders merk je het pas aan waar je downloads terechtkomen.
+            known = {str(c).lower() for c in categories} | set(sabembed.NO_CATEGORY)
+            unknown = [name for name in dl.category_names(db.settings(), dl.SABNZBD)
+                       if categories and name.lower() not in known]
+            return {"ok": True, "version": version, "categories": categories, "unknown": unknown}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": tr_msg(e)}
 
@@ -1969,13 +2005,19 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         kind = dl.client_of(s)
         if kind == dl.FOLDER:
             return {"ok": True, "client": kind, "none": True}
-        if emb.enabled(s) and not emb.running():
-            # De ingebouwde SABnzbd staat uit, start nog of is nog niet opgehaald: zeggen wat er aan de hand is
+        embedded = emb.enabled(s)
+        if embedded and not emb.listening():
+            # De ingebouwde SABnzbd staat uit, start nog of is nog niet opgehaald: zeggen wat er aan de hand is.
+            # Sinds 10.0b3 zonder hem eerst apart iets te vragen: de wachtrij hieronder is zelf al de vraag.
             return {"ok": False, "client": kind, "error": tr_msg(emb.waiting_text()), "down": True}
         try:
-            return {"ok": True, "client": kind, **svc.downloader().queue()}
+            return {"ok": True, "client": kind, **svc.queue()}
         except Exception as e:  # noqa: BLE001
-            return {"ok": False, "client": kind, "error": tr_msg(e), "down": isinstance(e, dl.NotRunning)}
+            down = isinstance(e, dl.NotRunning)
+            if embedded and (down or not emb.running()):
+                # De ingebouwde luistert al maar antwoordt nog niet (hij start), of stopte net: dezelfde uitleg
+                return {"ok": False, "client": kind, "error": tr_msg(emb.waiting_text()), "down": True}
+            return {"ok": False, "client": kind, "error": tr_msg(e), "down": down}
 
     @app.get("/api/history")
     def history():

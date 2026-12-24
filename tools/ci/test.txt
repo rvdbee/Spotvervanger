@@ -1,0 +1,3 @@
+# Wat de bouwstraat (.github/workflows/release.yml) nodig heeft om de tests te draaien. Niet voor de app zelf: wat
+# gebruikers krijgen staat in requirements.txt en requirements.lock.
+pytest>=9.2

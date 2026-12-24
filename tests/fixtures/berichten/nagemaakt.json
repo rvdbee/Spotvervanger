@@ -1,0 +1,178 @@
+{
+ "format": 1,
+ "made": "2026-12-23",
+ "source": "Nagemaakt: geplaatst met Spotvervanger op een nagemaakte server (tests/test_berichten.py, scenario) en verzameld met tools/eigen_berichten.py. Geen echte berichten.",
+ "spots": [
+  {
+   "why": "zelf geplaatst met Spotvervanger",
+   "hidden": 4,
+   "sig": 1,
+   "head": [
+    "From: Proefzender <vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF.ShjMVmqVxadrEHSS2ZwAaxvpnLYTHcCCbwMK4P7q7ilUqOTBRHUQ-sPK-pD30jCguM@17a09b11c02d07z01.123456.10.1798039604.R8My.sA5.F96KFQQar6IfDBGJNxmE4oFJrjG68ArESXM0u-pOYwc7UjXEnqA6G86e04BRK404i>",
+    "Subject: Proefserie S01E02 2160p | NL",
+    "Newsgroups: free.pt",
+    "Message-ID: <NTxDTP402V5sMRBksLucaqHT@spot.net>",
+    "X-XML: <Spotnet><Posting><Key>7</Key><Created>1798039604</Created><Poster>Proefzender</Poster><Size>123456</Size><Tag>NL</Tag><Title>Proefserie S01E02 2160p</Title><Description>Een verzonnen proefspot.[br]Tweede regel met &lt;tekens&gt; &amp; meer, lang genoeg.</Description><Website>https://example.org/info</Website><Category>01<Sub>01a09</Sub><Sub>01b11</Sub><Sub>01c02</Sub><Sub>01d07</Sub><Sub>01z01</Sub></Category><Image Width=\"40\" Height=\"30\"><Segment>FQhi4QscuNg21MHGARzTV5MCRsaIJtgG@spot.net</Segment></Image><NZB><Segment>JGHGvZFNXhMQYiAV5whiux8FCF2NdY4Z@spot.net</Segment></NZB></Posting></Spotnet>",
+    "X-XML-Signature: BeKwKF-pp7-sH4V3Z52n-pCD2cYDp-p17bbatgPC-pzjjU-sGZAH2sTZzdIeoz3PkfkLOC",
+    "X-User-Key: <RSAKeyValue><Modulus>vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>",
+    "X-User-Signature: ShjMVmqVxadrEHSS2ZwAaxvpnLYTHcCCbwMK4P7q7ilUqOTBRHUQ-sPK-pD30jCguM",
+    "X-Newsreader: Spotvervanger 10.0b2",
+    "X-No-Archive: yes",
+    "Content-Type: text/plain; charset=ISO-8859-1",
+    "Content-Transfer-Encoding: 8bit",
+    "Date: Wed, 23 Dec 2026 15:26:44 GMT"
+   ],
+   "body": [
+    "Een verzonnen proefspot.",
+    "Tweede regel met <tekens> & meer, lang genoeg.",
+    ""
+   ],
+   "dropped": [
+    "path",
+    "x-trace",
+    "nntp-posting-host",
+    "organization",
+    "xref",
+    "x-complaints-to",
+    "x-user-gravatar"
+   ],
+   "overview": "2\tProefserie S01E02 2160p | NL\tProefzender <vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF.ShjMVmqVxadrEHSS2ZwAaxvpnLYTHcCCbwMK4P7q7ilUqOTBRHUQ-sPK-pD30jCguM@17a09b11c02d07z01.123456.10.1798039604.R8My.sA5.F96KFQQar6IfDBGJNxmE4oFJrjG68ArESXM0u-pOYwc7UjXEnqA6G86e04BRK404i>\tWed, 23 Dec 2026 15:26:44 GMT\t<NTxDTP402V5sMRBksLucaqHT@spot.net>\t\t1000\t10",
+   "expect": {
+    "title": "Proefserie S01E02 2160p",
+    "tag": "NL",
+    "poster": "Proefzender",
+    "category": "series",
+    "size": 123456,
+    "header": 1,
+    "message": 1,
+    "description": "Een verzonnen proefspot.\nTweede regel met <tekens> & meer, lang genoeg.",
+    "website": "https://example.org/info",
+    "nzb": 1,
+    "image": true
+   }
+  },
+  {
+   "why": "zelf geplaatst met Spotvervanger",
+   "hidden": 0,
+   "sig": 1,
+   "head": [
+    "From: Proefzender <vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF.m6ngWMUv4IonOlAbWaOQywuMttgcbl4KA3hOKqb74vZi-pbdNpcwoWdPkBm0z2anB@17a09b11c02d07z01.123456.10.1798039604.g9rs.qeO.YWMLFi70hqV4jM89S5kFa55bfe0E7YxU0tORr5o8O2w0DPg-pZE8OoPnFikpZ-sI4p>",
+    "Subject: Proefserie S01E01 2160p | NL",
+    "Newsgroups: free.pt",
+    "Message-ID: <6dB3zDYjwkw4bWrGTOUMasgb@spot.net>",
+    "X-XML: <Spotnet><Posting><Key>7</Key><Created>1798039604</Created><Poster>Proefzender</Poster><Size>123456</Size><Tag>NL</Tag><Title>Proefserie S01E01 2160p</Title><Description>Een verzonnen proefspot.[br]Tweede regel met &lt;tekens&gt; &amp; meer, lang genoeg.</Description><Website>https://example.org/info</Website><Category>01<Sub>01a09</Sub><Sub>01b11</Sub><Sub>01c02</Sub><Sub>01d07</Sub><Sub>01z01</Sub></Category><Image Width=\"40\" Height=\"30\"><Segment>E37QzQlg8dX6eC8NzkU99wHndwdj96pL@spot.net</Segment></Image><NZB><Segment>BVj5aN4yNMdprSYmUdnIVb2L8FPYd2xo@spot.net</Segment></NZB></Posting></Spotnet>",
+    "X-XML-Signature: hBO6KyEz3Qx55bgAWdTThcwlJRkiVgG5pQ6y8gz0yfUXsNNv71t7ygfiUBc2N6-p4",
+    "X-User-Key: <RSAKeyValue><Modulus>vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>",
+    "X-User-Signature: m6ngWMUv4IonOlAbWaOQywuMttgcbl4KA3hOKqb74vZi-pbdNpcwoWdPkBm0z2anB",
+    "X-Newsreader: Spotvervanger 10.0b2",
+    "X-No-Archive: yes",
+    "Content-Type: text/plain; charset=ISO-8859-1",
+    "Content-Transfer-Encoding: 8bit",
+    "Date: Wed, 23 Dec 2026 15:26:44 GMT"
+   ],
+   "body": [
+    "Een verzonnen proefspot.",
+    "Tweede regel met <tekens> & meer, lang genoeg.",
+    ""
+   ],
+   "dropped": [
+    "path",
+    "x-trace",
+    "nntp-posting-host",
+    "organization",
+    "xref",
+    "x-complaints-to",
+    "x-user-gravatar"
+   ],
+   "overview": "1\tProefserie S01E01 2160p | NL\tProefzender <vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF.m6ngWMUv4IonOlAbWaOQywuMttgcbl4KA3hOKqb74vZi-pbdNpcwoWdPkBm0z2anB@17a09b11c02d07z01.123456.10.1798039604.g9rs.qeO.YWMLFi70hqV4jM89S5kFa55bfe0E7YxU0tORr5o8O2w0DPg-pZE8OoPnFikpZ-sI4p>\tWed, 23 Dec 2026 15:26:44 GMT\t<6dB3zDYjwkw4bWrGTOUMasgb@spot.net>\t\t1000\t10",
+   "expect": {
+    "title": "Proefserie S01E01 2160p",
+    "tag": "NL",
+    "poster": "Proefzender",
+    "category": "series",
+    "size": 123456,
+    "header": 1,
+    "message": 1,
+    "description": "Een verzonnen proefspot.\nTweede regel met <tekens> & meer, lang genoeg.",
+    "website": "https://example.org/info",
+    "nzb": 1,
+    "image": true
+   }
+  }
+ ],
+ "comments": [
+  {
+   "spot": "6dB3zDYjwkw4bWrGTOUMasgb@spot.net",
+   "head": [
+    "From: Proef Zender <vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF.GLeVsKK1fnD0vEjbd3m2bxbjthlgIp5F0Ro3qMkX0LNjiuFwO0Od3tl0Ir1xNTSK@spot.net>",
+    "Subject: Re: Proefserie S01E01 2160p",
+    "Newsgroups: free.usenet",
+    "Message-ID: <6dB3zDYjwkw4bWrGTOUMasgb.0.PxDJaQLyDKqoUer1k.avkh@spot.net>",
+    "References: <6dB3zDYjwkw4bWrGTOUMasgb@spot.net>",
+    "X-User-Signature: GLeVsKK1fnD0vEjbd3m2bxbjthlgIp5F0Ro3qMkX0LNjiuFwO0Od3tl0Ir1xNTSK",
+    "X-User-Key: <RSAKeyValue><Modulus>vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>",
+    "X-Newsreader: Spotnet 3.0",
+    "User-Agent: Spotvervanger 10.0b2",
+    "X-No-Archive: Yes",
+    "Content-Type: text/plain; charset=ISO-8859-1",
+    "Content-Transfer-Encoding: 8bit",
+    "Date: Wed, 23 Dec 2026 15:26:44 GMT"
+   ],
+   "body": [
+    "Eigen reactie op de proefspot",
+    ""
+   ],
+   "dropped": [
+    "path",
+    "x-trace",
+    "nntp-posting-host",
+    "organization",
+    "xref",
+    "x-complaints-to",
+    "x-user-gravatar"
+   ],
+   "overview": "1\tRe: Proefserie S01E01 2160p\tProef Zender <vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF.GLeVsKK1fnD0vEjbd3m2bxbjthlgIp5F0Ro3qMkX0LNjiuFwO0Od3tl0Ir1xNTSK@spot.net>\tWed, 23 Dec 2026 15:26:44 GMT\t<6dB3zDYjwkw4bWrGTOUMasgb.0.PxDJaQLyDKqoUer1k.avkh@spot.net>\t<6dB3zDYjwkw4bWrGTOUMasgb@spot.net>\t1000\t10",
+   "expect": {
+    "poster": "Proef Zender",
+    "body": "Eigen reactie op de proefspot",
+    "signed": true,
+    "rating": 0
+   }
+  }
+ ],
+ "withdrawals": [
+  {
+   "head": [
+    "From: Proefzender <vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF.Xd1fMUgsQM8fWO1V6ygQi-sh69cKiWbtj6VCW8zh1QlcJdrbiYyJ5ifU0ZYySn7VA@12a09b11c02d07z01.999.10.1798039605.ayT0.V5F.u3h9qMXUJ-s3Ut9ICQ7P2UZ8WpRTW-p7aS07No4C8XSQ4hY5I1gBBsSF71f7kjTTPX>",
+    "Subject: DISPOSE NTxDTP402V5sMRBksLucaqHT@spot.net - Proefserie S01E02 2160p",
+    "Newsgroups: free.pt",
+    "Message-ID: <cFQG6YFOXCgfus4bYdqsajWB@spot.net>",
+    "X-User-Key: <RSAKeyValue><Modulus>vTDOzU0xMcZCsugPeU5FwgHnfCT1FjM3Vhy0EhH33rdl2xdOorWzDgtFLRD0PYcF</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>",
+    "X-User-Signature: Xd1fMUgsQM8fWO1V6ygQi-sh69cKiWbtj6VCW8zh1QlcJdrbiYyJ5ifU0ZYySn7VA",
+    "X-Newsreader: Spotvervanger 10.0b2",
+    "X-No-Archive: yes",
+    "Content-Type: text/plain; charset=ISO-8859-1",
+    "Content-Transfer-Encoding: 8bit",
+    "Date: Wed, 23 Dec 2026 15:26:45 GMT"
+   ],
+   "body": [
+    "Ingetrokken door de plaatser / withdrawn by the poster",
+    ""
+   ],
+   "dropped": [
+    "path",
+    "x-trace",
+    "nntp-posting-host",
+    "organization",
+    "xref",
+    "x-complaints-to",
+    "x-user-gravatar"
+   ],
+   "expect": {
+    "target": "NTxDTP402V5sMRBksLucaqHT@spot.net",
+    "spotter": "2M5MfQ"
+   }
+  }
+ ],
+ "notes": []
+}
