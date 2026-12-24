@@ -851,6 +851,7 @@ async function openDetail(mid, { toComments = false } = {}) {
     <section id="d-cmts" class="cmts">${commentsHtml(null)}</section>
     <div id="d-post" class="cmt-post">${postFormHtml(mid)}</div>`;
   $("#drawer").scrollTop = 0;
+  markScrolled();
   showLeft($("#d-post"));
   loadCommentName();
   const comments = api("/api/comments/" + encodeURIComponent(mid)).catch((err) => err);
@@ -869,6 +870,12 @@ async function openDetail(mid, { toComments = false } = {}) {
   else { state.detail.cmts = c; $("#d-cmts").innerHTML = commentsHtml(c); }
   if (toComments) $("#d-cmts").scrollIntoView({ behavior: "smooth", block: "start" });
 }
+// Het kruisje van het spotvenster blijft in beeld terwijl je scrolt (sinds 10.0b4, style.css bij drawer-close). Is er
+// gescrold, dan krijgt het een eigen achtergrond: zo blijft het leesbaar boven de tekst die eronderdoor schuift.
+function markScrolled() {
+  $(".drawer-close").classList.toggle("scrolled", $("#drawer").scrollTop > 2);
+}
+$("#drawer").addEventListener("scroll", markScrolled, { passive: true });
 // Telefoon (sinds 9.5): zolang het spotvenster open is, staat de lijst erachter stil. Breed scherm (sinds 10.0): de
 // lijst schuift dan in, naast het venster (style.css, drawer-open). Het venster gaat op meer plekken open en dicht;
 // daarom hier op één plek bijgehouden.
