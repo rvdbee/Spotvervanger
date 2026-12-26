@@ -442,7 +442,8 @@ from the log. Everything about installing, HTTPS, SABnzbd, updating, backups and
 ## Linux and macOS
 
 From 10.0 on, **Releases** also has a package for Linux (x64 and ARM64) and for the Mac (Apple Silicon and Intel),
-with Python included. Unpack and start, there is nothing to install:
+with Python included. 10.0 is a beta at the moment: the package is with the newest version labelled *Pre-release*,
+not yet with *Latest*. Unpack and start, there is nothing to install:
 
 ```sh
 tar xzf Spotvervanger-10.0-linux-x64.tar.gz      # or linux-arm64, macos-arm64, macos-x64

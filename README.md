@@ -442,7 +442,8 @@ Windows staat in [Spotvervanger in Docker](docs/docker.md). In Docker staan alle
 ## Linux en macOS
 
 Vanaf 10.0 staat er onder **Releases** ook een pakket voor Linux (x64 en ARM64) en voor de Mac (Apple Silicon en
-Intel), met Python erin. Uitpakken en starten, er hoeft niets geïnstalleerd te worden:
+Intel), met Python erin. 10.0 is op dit moment een bèta: het pakket staat bij de nieuwste versie met het label
+*Pre-release*, nog niet bij *Latest*. Uitpakken en starten, er hoeft niets geïnstalleerd te worden:
 
 ```sh
 tar xzf Spotvervanger-10.0-linux-x64.tar.gz      # of linux-arm64, macos-arm64, macos-x64

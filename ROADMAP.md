@@ -216,52 +216,61 @@ Geen eigen versie meer. Het logo zit al in 9.6.4; de andere kleine wensen van ge
 **Docker**
 - [x] Een logo voor de container op je NAS-dashboard (al uitgebracht in 9.6.4). CasaOS haalt het uit het compose-bestand (`x-casaos`), Unraid uit een label in het image. Gewone Docker slaat die regels over. Het pictogram staat ook als groter plaatje (256 pixels) in de repository, en de Docker-uitleg zegt hoe je het bij CasaOS en Unraid instelt.
 
-## Versie 10.0 – Native Linux-ondersteuning en een Mac-pakket
-In ontwikkeling. De testversies 10.0b1 (de pakketten voor Linux en de Mac), 10.0b2 (de ingebouwde SABnzbd onder Windows), 10.0b3 (sneller, zuiniger en steviger), 10.0b4 (het kruisje van een geopende spot blijft in beeld) en 10.0b5 (een afbeelding als je een titel aanwijst) zijn gebouwd en worden intern getest; ze zijn nog niet openbaar. De vinkjes hieronder komen erbij zodra een onderdeel in een openbare bèta zit. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS komt er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs. Installeren en starten staat in [Spotvervanger op Linux en macOS](docs/linux-macos.md).
+## Versie 10.0 – Native Linux-ondersteuning en een Mac-pakket (bèta)
+In bèta: [10.0b5](https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0b5), de eerste openbare bèta van 10.0. 10.0b1 tot en met 10.0b4 waren interne testversies. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS is er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs. Installeren en starten staat in [Spotvervanger op Linux en macOS](docs/linux-macos.md). De stabiele 10.0 volgt als de bèta goed bevalt.
 
 **Platforms**
-- [ ] Native Linux AMD64 (x64) en Linux ARM64, waaronder Raspberry Pi met een 64-bits besturingssysteem, naast Windows x64, met één gezamenlijke broncode.
-- [ ] macOS op Macs met Apple Silicon (ARM64) en Intel (x64), als kant-en-klaar pakket op dezelfde manier als onder Linux. Het pakket krijgt geen Apple-ondertekening, want daarvoor is een betaald Apple-ontwikkelaarsaccount nodig. De eerste keer sta je Spotvervanger zelf toe via *Systeeminstellingen > Privacy en beveiliging*, of je installeert met één opdracht in Terminal. Daarna werkt bijwerken vanuit de app zonder extra vragen van macOS. Gericht op recente macOS-versies die nog beveiligingsupdates van Apple krijgen; het pakket vraagt macOS 12 of nieuwer. De Intel-versie verschijnt zolang GitHub Intel-Macs heeft om op te testen (macOS 26 is de laatste macOS voor Intel-Macs; GitHub noemt nog geen einddatum). Daarna komen er geen nieuwe Intel-versies meer: de laatste Intel-versie blijft gewoon werken, maar krijgt geen updates meer.
-- [ ] Een kant-en-klaar pakket per platform, met Python erin (onder Linux en macOS bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
-- [ ] Startscripts `start.sh` en `start-demo.sh` (Linux en macOS).
-- [ ] Te gebruiken op een Linux-desktop, op een Mac en op een server zonder scherm (headless).
-- [ ] Integratie met SABnzbd en NZBGet, en NZB opslaan in een map.
-- [ ] Windows-instellingen alleen zichtbaar onder Windows.
-- [ ] Bestaande Windows-installaties werken zonder herinstallatie bij naar 10.0.
+- [x] Native Linux AMD64 (x64) en Linux ARM64, waaronder Raspberry Pi met een 64-bits besturingssysteem, naast Windows x64, met één gezamenlijke broncode.
+- [x] macOS op Macs met Apple Silicon (ARM64) en Intel (x64), als kant-en-klaar pakket op dezelfde manier als onder Linux. Het pakket krijgt geen Apple-ondertekening, want daarvoor is een betaald Apple-ontwikkelaarsaccount nodig. De eerste keer sta je Spotvervanger zelf toe via *Systeeminstellingen > Privacy en beveiliging*, of je installeert met één opdracht in Terminal. Daarna werkt bijwerken vanuit de app zonder extra vragen van macOS. Gericht op recente macOS-versies die nog beveiligingsupdates van Apple krijgen; het pakket vraagt macOS 12 of nieuwer. De Intel-versie verschijnt zolang GitHub Intel-Macs heeft om op te testen (macOS 26 is de laatste macOS voor Intel-Macs; GitHub noemt nog geen einddatum). Daarna komen er geen nieuwe Intel-versies meer: de laatste Intel-versie blijft gewoon werken, maar krijgt geen updates meer.
+- [x] Een kant-en-klaar pakket per platform, met Python erin (onder Linux en macOS bijvoorbeeld via Python Build Standalone). Geen aparte Python-installatie of rootrechten nodig.
+- [x] Startscripts `start.sh` en `start-demo.sh` (Linux en macOS).
+- [x] Te gebruiken op een Linux-desktop, op een Mac en op een server zonder scherm (headless).
+- [x] Integratie met SABnzbd en NZBGet, en NZB opslaan in een map.
+- [x] Windows-instellingen alleen zichtbaar onder Windows.
+- [x] Bestaande Windows-installaties werken zonder herinstallatie bij naar 10.0.
 
 **Updater voor alle platformen**, met behoud van de huidige beveiliging (Docker blijft bijwerken via een nieuwe image)
-- [ ] Herkent zelf het besturingssysteem en de processor en kiest het juiste pakket.
-- [ ] Ondertekende releasemanifesten, met dezelfde vertrouwde publieke sleutel.
-- [ ] Voordat er nieuwe code draait: controle van platform, processor, bestandsgrootte, SHA-256 en handtekening.
-- [ ] Stabiele en bèta-updates, een selftest vóór het activeren en automatisch terugvallen bij een mislukte update. Database, instellingen en gegevens blijven behouden.
-- [ ] Veilig uitpakken van ZIP en TAR.GZ: bescherming tegen path traversal, onveilige symlinks en te veel uitgepakte data.
-- [ ] Werkt samen met de updater van 9.x, zodat iedereen probleemloos naar 10.0 overstapt.
+- [x] Herkent zelf het besturingssysteem en de processor en kiest het juiste pakket.
+- [x] Ondertekende releasemanifesten, met dezelfde vertrouwde publieke sleutel.
+- [x] Voordat er nieuwe code draait: controle van platform, processor, bestandsgrootte, SHA-256 en handtekening.
+- [x] Stabiele en bèta-updates, een selftest vóór het activeren en automatisch terugvallen bij een mislukte update. Database, instellingen en gegevens blijven behouden.
+- [x] Veilig uitpakken van ZIP en TAR.GZ: bescherming tegen path traversal, onveilige symlinks en te veel uitgepakte data.
+- [x] Werkt samen met de updater van 9.x, zodat iedereen probleemloos naar 10.0 overstapt.
 
 **Bouwen en uitbrengen met GitHub Actions**
-- [ ] Eén buildmatrix voor Windows x64, Linux x64, Linux ARM64, macOS ARM64 en macOS x64 (op de macOS-runners van GitHub; macOS x64 tot GitHub stopt met Intel-Macs).
-- [ ] Per platform automatisch: de Python-runtime ophalen en controleren, de vastgelegde afhankelijkheden installeren, het pakket samenstellen, selftests en beveiligings- en regressietests draaien, installeren, starten, bijwerken en terugvallen testen, en controleren op kwetsbaarheden in Python en de meegeleverde onderdelen.
-- [ ] SHA-256 en releasemanifesten maken, alle manifesten ondertekenen en pas publiceren als alle controles slagen.
-- [ ] Releasebestanden zoals `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz`, `Spotvervanger-10.0-linux-arm64.tar.gz`, `Spotvervanger-10.0-macos-arm64.tar.gz` en `Spotvervanger-10.0-macos-x64.tar.gz`.
-- [ ] De private ondertekeningssleutel is alleen beschikbaar voor de bevoegde releaseworkflow, niet voor gewone tests, pull requests van buitenaf of andere workflows.
+- [x] Eén buildmatrix voor Windows x64, Linux x64, Linux ARM64, macOS ARM64 en macOS x64 (op de macOS-runners van GitHub; macOS x64 tot GitHub stopt met Intel-Macs).
+- [x] Per platform automatisch: de Python-runtime ophalen en controleren, de vastgelegde afhankelijkheden installeren, het pakket samenstellen, selftests en beveiligings- en regressietests draaien, installeren, starten, bijwerken en terugvallen testen, en controleren op kwetsbaarheden in Python en de meegeleverde onderdelen.
+- [x] SHA-256 en releasemanifesten maken, alle manifesten ondertekenen en pas publiceren als alle controles slagen.
+- [x] Releasebestanden zoals `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz`, `Spotvervanger-10.0-linux-arm64.tar.gz`, `Spotvervanger-10.0-macos-arm64.tar.gz` en `Spotvervanger-10.0-macos-x64.tar.gz`.
+- [x] De private ondertekeningssleutel is alleen beschikbaar voor de bevoegde releaseworkflow, niet voor gewone tests, pull requests van buitenaf of andere workflows.
 - Doel: elke nieuwe versie wordt voor alle platformen automatisch gebouwd, getest, ondertekend en gepubliceerd, zonder handwerk.
 
 **Documentatie**
-- [ ] README in het Nederlands en Engels, met installeren en starten onder Linux en macOS (ook het eenmalig toestaan op de Mac), ondersteunde distributies en minimale systeemeisen.
-- [ ] SECURITY.md en een beschrijving van de updater voor alle platformen.
+- [x] README in het Nederlands en Engels, met installeren en starten onder Linux en macOS (ook het eenmalig toestaan op de Mac), ondersteunde distributies en minimale systeemeisen.
+- [x] SECURITY.md en een beschrijving van de updater voor alle platformen.
 
 **Kleine verbeteringen** (wensen van gebruikers, voor alle platformen)
-- [ ] Op een breed scherm schuift de lijst in naast een geopende spot, zodat de kolommen rechts (zoals grootte en datum) zichtbaar blijven. De geopende spot is in de lijst gemarkeerd.
-- [ ] Nieuwe spots vallen beter op, ook in het donkere thema: een gekleurd streepje links en een iets andere achtergrond, naast de vette titel.
-- [ ] Windows: `start.bat` zegt het duidelijk als het uitpakken van de zip niet is afgemaakt (een onderdeel van het programma ontbreekt), in plaats van een kale foutmelding van Python.
-- [ ] Een kruisje in het zoekveld: één klik maakt het veld leeg en toont weer alles. In elke browser hetzelfde, ook op de telefoon.
-- [ ] Een eigen categorie of submap voor elke soort spot, ook voor boeken, muziek, spellen, applicaties en erotiek, bij SABnzbd, NZBGet en *NZB opslaan in een map*. Wat je leeg laat, doet wat het altijd deed.
-- [ ] *Varianten samenvoegen* blijft staan zoals je het zet, ook na het opnieuw laden van de pagina.
-- [ ] Het kruisje om een geopende spot te sluiten blijft in beeld terwijl je scrolt, en is op een telefoon groter.
-- [ ] Een afbeelding als je een titel aanwijst (een instelling, standaard uit): blijf je in de lijst met de muis even op een titel staan, dan verschijnt de afbeelding van die spot, zodat je niet elke spot hoeft te openen. Alleen afbeeldingen van Usenet, en niet met de keuze *Geen afbeeldingen*. Op een telefoon of tablet zonder muis verandert er niets.
+- [x] Op een breed scherm schuift de lijst in naast een geopende spot, zodat de kolommen rechts (zoals grootte en datum) zichtbaar blijven. De geopende spot is in de lijst gemarkeerd.
+- [x] Nieuwe spots vallen beter op, ook in het donkere thema: een gekleurd streepje links en een iets andere achtergrond, naast de vette titel.
+- [x] Windows: `start.bat` zegt het duidelijk als het uitpakken van de zip niet is afgemaakt (een onderdeel van het programma ontbreekt), in plaats van een kale foutmelding van Python.
+- [x] Een kruisje in het zoekveld: één klik maakt het veld leeg en toont weer alles. In elke browser hetzelfde, ook op de telefoon.
+- [x] Een eigen categorie of submap voor elke soort spot, ook voor boeken, muziek, spellen, applicaties en erotiek, bij SABnzbd, NZBGet en *NZB opslaan in een map*. Wat je leeg laat, doet wat het altijd deed.
+- [x] *Varianten samenvoegen* blijft staan zoals je het zet, ook na het opnieuw laden van de pagina.
+- [x] Het kruisje om een geopende spot te sluiten blijft in beeld terwijl je scrolt, en is op een telefoon groter.
+- [x] Een afbeelding als je een titel aanwijst (een instelling, standaard uit): blijf je in de lijst met de muis even op een titel staan, dan verschijnt de afbeelding van die spot, zodat je niet elke spot hoeft te openen. Alleen afbeeldingen van Usenet, en niet met de keuze *Geen afbeeldingen*. Op een telefoon of tablet zonder muis verandert er niets.
+
+**Ook in 10.0: sneller, zuiniger en steviger**
+Na het bouwen van de ingebouwde SABnzbd is de hele code nagelopen op beveiliging, snelheid en geheugen.
+- [x] Sorteren op titel of grootte gaat bij een grote database ongeveer een vijfde sneller (gemeten op 2,5 en 5 miljoen spots), en Series openen na het ophalen van nieuwe spots kijkt alleen nog naar de nieuwe spots.
+- [x] Minder geheugen: elk onderdeel dat de database leest, houdt daar 16 MB voor vast in plaats van 64 MB, en geeft het vrij als het klaar is.
+- [x] Het script en de opmaak blijven in de browser bewaard tot er een nieuwe versie van de app is, en de pagina vraagt op de achtergrond minder op.
+- [x] Een zoekopdracht die te lang duurt, stopt met een melding. Vernieuwen, Opslaan en het automatische ophalen tegelijk starten samen nog maar één ophaalronde. De zoekindex voor omschrijvingen gaat verder na een onverwachte fout.
+- [x] Het ophalen kan beter tegen een Usenet-server die iets onverwachts antwoordt of die bijna stilvalt, en kleine verbeteringen aan de beveiliging.
+- [x] Meer bewaking bij elke bouw: een stijlcontrole, een snelheidstest op een grote database, de browsertests ook in WebKit (de motor van Safari) en een vaste proef met beschadigde invoer. Het gereedschap van de bouwstraat ligt vast met versies en hashes.
 
 **SABnzbd (mogelijke uitbreidingen)**
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
-- [ ] Optioneel een ingebouwde SABnzbd onder Windows (gebouwd in testversie 10.0b2): op verzoek haalt Spotvervanger de officiële SABnzbd voor Windows op bij het SABnzbd-team, stelt hem in met je Usenet-gegevens, en start en stopt hem samen met Spotvervanger. Een nieuwe versie van SABnzbd komt mee met een update van Spotvervanger. Onder Linux en macOS is er geen ingebouwde SABnzbd: het SABnzbd-team maakt daar geen pakket voor dat zonder installeren werkt. Een bestaande SABnzbd blijft op alle platformen gewoon werken.
+- [x] Optioneel een ingebouwde SABnzbd onder Windows: op verzoek haalt Spotvervanger de officiële SABnzbd voor Windows op bij het SABnzbd-team, stelt hem in met je Usenet-gegevens, en start en stopt hem samen met Spotvervanger. Een nieuwe versie van SABnzbd komt mee met een update van Spotvervanger. Onder Linux en macOS is er geen ingebouwde SABnzbd: het SABnzbd-team maakt daar geen pakket voor dat zonder installeren werkt. Een bestaande SABnzbd blijft op alle platformen gewoon werken.
 
 ## Ideeën
 Nog niet ingepland en nog zonder versienummer. Een idee kan later in een nieuwe release terechtkomen.
@@ -294,7 +303,7 @@ Releasevolgorde:
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
 5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Eerst de bèta's 9.6b2 en 9.6b4 (9.6b1 en 9.6b3 waren interne testversies), daarna 9.6 stabiel.
 6. 9.7 komt er niet als eigen versie: het logo voor de container op je NAS-dashboard zit al in 9.6.4, de andere kleine verbeteringen gaan mee in 10.0.
-7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen), met de kleine verbeteringen die voor 9.7 gepland stonden. Eerst interne testversies (10.0b1 en 10.0b2), daarna openbare bèta's en dan 10.0 stabiel.
+7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen), met de kleine verbeteringen die voor 9.7 gepland stonden en onder Windows een ingebouwde SABnzbd. Bèta 10.0b5 is uit (10.0b1 tot en met 10.0b4 waren interne testversies); daarna 10.0 stabiel.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -540,52 +549,61 @@ No longer a version of its own. The logo is already in 9.6.4; the other small wi
 **Docker**
 - [x] A logo for the container on your NAS dashboard (already released in 9.6.4). CasaOS takes it from the compose file (`x-casaos`), Unraid from a label in the image. Plain Docker skips those lines. The icon is also in the repository as a larger picture (256 pixels), and the Docker guide explains how to set it in CasaOS and Unraid.
 
-### Version 10.0 – Native Linux support and a Mac package
-In development. The test versions 10.0b1 (the packages for Linux and the Mac), 10.0b2 (the built-in SABnzbd on Windows), 10.0b3 (faster, lighter and sturdier), 10.0b4 (the cross of an opened spot stays in view) and 10.0b5 (a picture when you point at a title) have been built and are being tested internally; they are not public yet. The check marks below are added once a part is in a public beta. Builds on the platform-independent code from the Docker version (9.4). For macOS there will be a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs. Installing and starting is described in [Spotvervanger on Linux and macOS](docs/linux-macos.en.md).
+### Version 10.0 – Native Linux support and a Mac package (beta)
+In beta: [10.0b5](https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0b5), the first public beta of 10.0. 10.0b1 up to and including 10.0b4 were internal test versions. Builds on the platform-independent code from the Docker version (9.4). For macOS there is a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs. Installing and starting is described in [Spotvervanger on Linux and macOS](docs/linux-macos.en.md). The stable 10.0 follows once the beta holds up.
 
 **Platforms**
-- [ ] Native Linux AMD64 (x64) and Linux ARM64, including Raspberry Pi with a 64-bit operating system, alongside Windows x64, from one shared codebase.
-- [ ] macOS on Macs with Apple Silicon (ARM64) and Intel (x64), as a ready-made package in the same way as on Linux. The package is not signed by Apple, because that needs a paid Apple developer account. The first time, you allow Spotvervanger yourself in *System Settings > Privacy & Security*, or you install it with one command in Terminal. After that, updating from within the app works without further prompts from macOS. Aimed at recent macOS versions that still get security updates from Apple; the package needs macOS 12 or newer. The Intel version comes out as long as GitHub has Intel Macs to test on (macOS 26 is the last macOS for Intel Macs; GitHub has not announced an end date yet). After that there are no new Intel versions: the last Intel version keeps working, but gets no more updates.
-- [ ] A ready-made package per platform with Python included (on Linux and macOS for example via Python Build Standalone). No separate Python installation or root rights needed.
-- [ ] Start scripts `start.sh` and `start-demo.sh` (Linux and macOS).
-- [ ] Usable on a Linux desktop, on a Mac and on a server without a screen (headless).
-- [ ] Integration with SABnzbd and NZBGet, and saving NZBs to a folder.
-- [ ] Windows settings only shown on Windows.
-- [ ] Existing Windows installations update to 10.0 without reinstalling.
+- [x] Native Linux AMD64 (x64) and Linux ARM64, including Raspberry Pi with a 64-bit operating system, alongside Windows x64, from one shared codebase.
+- [x] macOS on Macs with Apple Silicon (ARM64) and Intel (x64), as a ready-made package in the same way as on Linux. The package is not signed by Apple, because that needs a paid Apple developer account. The first time, you allow Spotvervanger yourself in *System Settings > Privacy & Security*, or you install it with one command in Terminal. After that, updating from within the app works without further prompts from macOS. Aimed at recent macOS versions that still get security updates from Apple; the package needs macOS 12 or newer. The Intel version comes out as long as GitHub has Intel Macs to test on (macOS 26 is the last macOS for Intel Macs; GitHub has not announced an end date yet). After that there are no new Intel versions: the last Intel version keeps working, but gets no more updates.
+- [x] A ready-made package per platform with Python included (on Linux and macOS for example via Python Build Standalone). No separate Python installation or root rights needed.
+- [x] Start scripts `start.sh` and `start-demo.sh` (Linux and macOS).
+- [x] Usable on a Linux desktop, on a Mac and on a server without a screen (headless).
+- [x] Integration with SABnzbd and NZBGet, and saving NZBs to a folder.
+- [x] Windows settings only shown on Windows.
+- [x] Existing Windows installations update to 10.0 without reinstalling.
 
 **Updater for all platforms**, keeping the current security (Docker keeps updating through a new image)
-- [ ] Detects the operating system and processor by itself and picks the right package.
-- [ ] Signed release manifests, with the same trusted public key.
-- [ ] Before any new code runs: checks of platform, processor, file size, SHA-256 and signature.
-- [ ] Stable and beta updates, a self-test before activating and automatic fallback when an update fails. Database, settings and data are kept.
-- [ ] Safe unpacking of ZIP and TAR.GZ: protection against path traversal, unsafe symlinks and excessive decompression.
-- [ ] Works with the 9.x updater, so everyone can move to 10.0 without problems.
+- [x] Detects the operating system and processor by itself and picks the right package.
+- [x] Signed release manifests, with the same trusted public key.
+- [x] Before any new code runs: checks of platform, processor, file size, SHA-256 and signature.
+- [x] Stable and beta updates, a self-test before activating and automatic fallback when an update fails. Database, settings and data are kept.
+- [x] Safe unpacking of ZIP and TAR.GZ: protection against path traversal, unsafe symlinks and excessive decompression.
+- [x] Works with the 9.x updater, so everyone can move to 10.0 without problems.
 
 **Building and releasing with GitHub Actions**
-- [ ] One build matrix for Windows x64, Linux x64, Linux ARM64, macOS ARM64 and macOS x64 (on GitHub's macOS runners; macOS x64 until GitHub stops offering Intel Macs).
-- [ ] Per platform, automatically: fetch and verify the Python runtime, install the pinned dependencies, assemble the package, run self-tests and security and regression tests, test installing, starting, updating and fallback, and check Python and the bundled components for vulnerabilities.
-- [ ] Generate SHA-256 hashes and release manifests, sign all manifests, and publish only when all checks pass.
-- [ ] Release files such as `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz`, `Spotvervanger-10.0-linux-arm64.tar.gz`, `Spotvervanger-10.0-macos-arm64.tar.gz` and `Spotvervanger-10.0-macos-x64.tar.gz`.
-- [ ] The private signing key is only available to the authorised release workflow, not to regular tests, pull requests from outside or other workflows.
+- [x] One build matrix for Windows x64, Linux x64, Linux ARM64, macOS ARM64 and macOS x64 (on GitHub's macOS runners; macOS x64 until GitHub stops offering Intel Macs).
+- [x] Per platform, automatically: fetch and verify the Python runtime, install the pinned dependencies, assemble the package, run self-tests and security and regression tests, test installing, starting, updating and fallback, and check Python and the bundled components for vulnerabilities.
+- [x] Generate SHA-256 hashes and release manifests, sign all manifests, and publish only when all checks pass.
+- [x] Release files such as `Spotvervanger-10.0-windows.zip`, `Spotvervanger-10.0-linux-x64.tar.gz`, `Spotvervanger-10.0-linux-arm64.tar.gz`, `Spotvervanger-10.0-macos-arm64.tar.gz` and `Spotvervanger-10.0-macos-x64.tar.gz`.
+- [x] The private signing key is only available to the authorised release workflow, not to regular tests, pull requests from outside or other workflows.
 - Goal: every new version is built, tested, signed and published for all platforms automatically, without manual work.
 
 **Documentation**
-- [ ] README in Dutch and English, with installing and starting on Linux and macOS (including the one-time approval on the Mac), supported distributions and minimum system requirements.
-- [ ] SECURITY.md and a description of the updater for all platforms.
+- [x] README in Dutch and English, with installing and starting on Linux and macOS (including the one-time approval on the Mac), supported distributions and minimum system requirements.
+- [x] SECURITY.md and a description of the updater for all platforms.
 
 **Small improvements** (wishes from users, for all platforms)
-- [ ] On a wide screen the list slides in next to an opened spot, so the columns on the right (such as size and date) stay visible. The opened spot is marked in the list.
-- [ ] New spots stand out better, also in the dark theme: a coloured stripe on the left and a slightly different background, next to the bold title.
-- [ ] Windows: `start.bat` says so clearly when unzipping was not finished (a part of the program is missing), instead of a bare error message from Python.
-- [ ] A cross in the search field: one click empties the field and shows everything again. The same in every browser, also on a phone.
-- [ ] Your own category or subfolder for every kind of spot, also for books, music, games, applications and adult, with SABnzbd, NZBGet and *Save NZB to a folder*. What you leave empty does what it always did.
-- [ ] *Group variants* stays the way you set it, also after reloading the page.
-- [ ] The cross that closes an opened spot stays in view while you scroll, and is larger on a phone.
-- [ ] A picture when you point at a title (a setting, off by default): rest the mouse on a title in the list for a moment and the picture of that spot appears, so you do not have to open every spot. Only pictures from Usenet, and not with the choice *No images*. Nothing changes on a phone or tablet without a mouse.
+- [x] On a wide screen the list slides in next to an opened spot, so the columns on the right (such as size and date) stay visible. The opened spot is marked in the list.
+- [x] New spots stand out better, also in the dark theme: a coloured stripe on the left and a slightly different background, next to the bold title.
+- [x] Windows: `start.bat` says so clearly when unzipping was not finished (a part of the program is missing), instead of a bare error message from Python.
+- [x] A cross in the search field: one click empties the field and shows everything again. The same in every browser, also on a phone.
+- [x] Your own category or subfolder for every kind of spot, also for books, music, games, applications and adult, with SABnzbd, NZBGet and *Save NZB to a folder*. What you leave empty does what it always did.
+- [x] *Group variants* stays the way you set it, also after reloading the page.
+- [x] The cross that closes an opened spot stays in view while you scroll, and is larger on a phone.
+- [x] A picture when you point at a title (a setting, off by default): rest the mouse on a title in the list for a moment and the picture of that spot appears, so you do not have to open every spot. Only pictures from Usenet, and not with the choice *No images*. Nothing changes on a phone or tablet without a mouse.
+
+**Also in 10.0: faster, lighter and sturdier**
+After the built-in SABnzbd was built, the whole code was reviewed for security, speed and memory use.
+- [x] Sorting by title or size is about a fifth faster on a large database (measured on 2.5 and 5 million spots), and opening Series after new spots were fetched now only looks at the new spots.
+- [x] Less memory: every part that reads the database keeps 16 MB for that instead of 64 MB, and releases it when it is done.
+- [x] The script and the styling stay in the browser until there is a new version of the app, and the page asks for less in the background.
+- [x] A search that takes too long stops with a message. Refresh, Save and the automatic fetching at the same moment start just one fetch round together. The search index for descriptions continues after an unexpected error.
+- [x] Fetching copes better with a Usenet server that answers something unexpected or that almost stalls, and small security improvements.
+- [x] More guards with every build: a style check, a speed test on a large database, the browser tests also in WebKit (the engine of Safari) and a fixed trial with damaged input. The tools of the build pipeline are pinned with versions and hashes.
 
 **SABnzbd (possible extensions)**
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
-- [ ] Optional built-in SABnzbd on Windows (built in test version 10.0b2): on request Spotvervanger downloads the official SABnzbd for Windows from the SABnzbd team, sets it up with your Usenet details, and starts and stops it together with Spotvervanger. A new version of SABnzbd comes with an update of Spotvervanger. On Linux and macOS there is no built-in SABnzbd: the SABnzbd team does not make a package for those that works without installing. An existing SABnzbd keeps working on all platforms as it does now.
+- [x] Optional built-in SABnzbd on Windows: on request Spotvervanger downloads the official SABnzbd for Windows from the SABnzbd team, sets it up with your Usenet details, and starts and stops it together with Spotvervanger. A new version of SABnzbd comes with an update of Spotvervanger. On Linux and macOS there is no built-in SABnzbd: the SABnzbd team does not make a package for those that works without installing. An existing SABnzbd keeps working on all platforms as it does now.
 
 ### Ideas
 Not scheduled yet and without a version number. An idea may end up in a new release later.
@@ -618,7 +636,7 @@ Release order:
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
 5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Betas 9.6b2 and 9.6b4 first (9.6b1 and 9.6b3 were internal test versions), then 9.6 stable.
 6. 9.7 will not be a version of its own: the logo for the container on your NAS dashboard is already in 9.6.4, the other small improvements move into 10.0.
-7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it), with the small improvements that were planned for 9.7. Internal test versions (10.0b1 and 10.0b2) first, then public betas and then 10.0 stable.
+7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it), with the small improvements that were planned for 9.7 and a built-in SABnzbd on Windows. Beta 10.0b5 is out (10.0b1 up to and including 10.0b4 were internal test versions); then 10.0 stable.
 
 Further development stays dependent on user feedback and interest.
 

@@ -33,6 +33,9 @@ Prefer Docker (for example on a NAS)? That stays available, see [Spotvervanger i
 Under **Releases** every version has one package per kind of computer. `10.0` is an example here: use the number of
 the version you download.
 
+10.0 is a beta at the moment. That is why the packages are with the newest version labelled *Pre-release* on the
+[Releases](https://github.com/rvdbee/Spotvervanger/releases) page, not yet with *Latest*.
+
 | Computer | File |
 | --- | --- |
 | Linux PC or server (Intel or AMD) | `Spotvervanger-10.0-linux-x64.tar.gz` |
