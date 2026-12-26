@@ -33,6 +33,9 @@ Liever Docker (bijvoorbeeld op een NAS)? Dat blijft gewoon bestaan, zie [Spotver
 Onder **Releases** staat bij elke versie een pakket per soort computer. `10.0` is hier een voorbeeld: neem het
 nummer van de versie die je downloadt.
 
+10.0 is op dit moment een bèta. De pakketten staan daarom bij de nieuwste versie met het label *Pre-release* op de
+pagina [Releases](https://github.com/rvdbee/Spotvervanger/releases), nog niet bij *Latest*.
+
 | Computer | Bestand |
 | --- | --- |
 | Linux-pc of server (Intel of AMD) | `Spotvervanger-10.0-linux-x64.tar.gz` |

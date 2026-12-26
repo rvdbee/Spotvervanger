@@ -9,6 +9,7 @@ Answers to questions users often ask. If your question is not here, have a look 
 - [Which zip should I download?](#which-zip-should-i-download)
 - [I only see a black window](#i-only-see-a-black-window)
 - [Windows says it protected my PC](#windows-says-it-protected-my-pc)
+- [My Mac will not open start.command](#my-mac-will-not-open-startcommand)
 - [Do I need to install Python?](#do-i-need-to-install-python)
 - [How long does it take before all spots are there?](#how-long-does-it-take-before-all-spots-are-there)
 
