@@ -135,6 +135,22 @@ async function api(path, opts = {}) {
   }
   return data;
 }
+// Rondvragen (de status, de wachtrij, en bij Instellingen de voortgang): geen nieuwe zolang het antwoord op de vorige
+// er nog niet is (sinds 10.0). Is de app trager dan het ritme van de rondvraag (een oude of overbelaste computer),
+// dan stapelden ze zich op: een browser stuurt er hooguit zes tegelijk naar één adres, en al het andere (ook Opslaan
+// bij Instellingen) stond dan achteraan in de rij. Blijft een antwoord ROUND_WAIT lang helemaal weg, dan vragen we het
+// toch opnieuw: een aanvraag die nooit eindigt mag de rondvraag niet voor altijd stilzetten. Met anyway vragen we het
+// hoe dan ook (je komt terug naar het tabblad: wat er nog liep van voor je wegging, kan zijn blijven hangen); die
+// nieuwe vraag is dan de lopende. Alleen voor wat vanzelf gaat: wat je zelf aanklikt, vraagt altijd meteen.
+const ROUND_WAIT = 60000;
+const rounds = new Map();  // soort rondvraag -> de lopende: { since }
+function round(kind, ask, anyway = false) {
+  const now = Date.now(), last = rounds.get(kind);
+  if (last && !anyway && Math.abs(now - last.since) < ROUND_WAIT) return;  // (abs: de klok kan zijn teruggezet)
+  const mine = { since: now };
+  rounds.set(kind, mine);
+  new Promise((resolve) => resolve(ask())).finally(() => { if (rounds.get(kind) === mine) rounds.delete(kind); });
+}
 
 function toast(html, kind = "", ms = 4500) {
   const t = document.createElement("div");
@@ -2849,8 +2865,8 @@ async function loadDesc(first = false) {
   let st;
   try { st = await api("/api/desc", { background: !first }); } catch { return; }
   renderDesc(st);
-  loadIdentity();  // het aanvullen van de spotteridentiteit (zelfde ritme)
-  if (first && !descTimer) descTimer = setInterval(() => loadDesc(), 2000);
+  if (first && !descTimer) descTimer = setInterval(() => round("desc", loadDesc), 2000);
+  await loadIdentity();  // het aanvullen van de spotteridentiteit (zelfde ritme; de rondvraag wacht ook hierop)
 }
 function renderDesc(st) {
   const f = $("#settings-form");
@@ -3452,14 +3468,15 @@ function welcome() {
   loadQueue();
   // De status elke 3 seconden en de wachtrij elke 10, maar alleen zolang het tabblad te zien is (sinds 9.6b2):
   // een tabblad op de achtergrond of een telefoon in je zak vraagt niets op. Kom je terug, dan meteen weer.
+  // Sinds 10.0 wacht elke rondvraag op het antwoord op de vorige (zie round).
   const poll = () => loadStatus(null, true)
     .then(() => { if (upd.down) location.reload(); })  // de server was even weg (opnieuw gestart)
     .catch((err) => { if (err instanceof TypeError) upd.down = true; });
-  setInterval(() => { if (!document.hidden) poll(); }, 3000);
+  setInterval(() => { if (!document.hidden) round("status", poll); }, 3000);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
-    poll();
-    loadQueue();
+    round("status", poll, true);
+    round("queue", loadQueue, true);
   });
   api("/api/update", { background: true }).then((i) => {  // net bijgewerkt, of is het mislukt? (één keer per sessie melden)
     const once = (key) => {
@@ -3473,5 +3490,5 @@ function welcome() {
       toast(esc(t("Bijgewerkt naar {v}.", { v: i.version })), "ok", 8000);
     }
   }).catch(() => {});
-  setInterval(() => { if (!document.hidden) loadQueue(); }, 10000);
+  setInterval(() => { if (!document.hidden) round("queue", loadQueue); }, 10000);
 })();

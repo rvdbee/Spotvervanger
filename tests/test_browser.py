@@ -1452,3 +1452,144 @@ def test_box_for_searching_descriptions_is_a_plain_box_before_its_text(demo_url,
             assert queue["left"] - text["right"] >= 8, (s["screen"], text, queue)
         # Aanklikken werkt
         assert s["clicked"] == {"checked": True, "desc": True}, (s["screen"], s["clicked"])
+
+
+# Een trage computer nagemaakt (sinds 10.0): de antwoorden op de rondvragen van de pagina blijven liggen tot de test
+# ze loslaat. De klok van de pagina staat stil en gaat alleen vooruit als de test dat zegt: een minuut wachten duurt
+# hier geen minuut. Wachten op de pagina zelf gaat in de echte tijd, met de klok van node.
+ROUNDS_JS = r"""
+const KINDS = ["status", "queue", "desc", "identity"];
+const zero = () => Object.fromEntries(KINDS.map((k) => [k, 0]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const browser = await launch();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.clock.install();
+  let hold = false, asked = zero(), most = zero(), held = [];
+  const open = zero();
+  for (const kind of KINDS) {
+    await page.route(`**/api/${kind}*`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const nth = ++asked[kind];
+      most[kind] = Math.max(most[kind], ++open[kind]);
+      if (hold) await new Promise((go) => held.push({ nth, go }));
+      try {
+        if (kind === "queue") await route.fulfill({ json: { ok: true, client: "sabnzbd", count: 0 } });
+        else await route.fulfill({ response: await route.fetch() });
+      } catch { /* de pagina kan intussen dicht zijn */ }
+      open[kind]--;
+    });
+  }
+  const until = async (what, fn) => {
+    for (const end = Date.now() + 15000; !(await fn()); await sleep(20)) {
+      if (Date.now() > end) throw new Error("te lang gewacht op: " + what + " " + JSON.stringify({ asked, open }));
+    }
+  };
+  // Rustig: geen aanvraag onderweg en geen rondvraag die nog loopt, twee keer achter elkaar gezien
+  const still = async () => !Object.values(open).some(Boolean) && await page.evaluate(() => rounds.size === 0);
+  const quiet = () => until("rust", async () => (await still()) && (await sleep(40), await still()));
+  const seconds = async (n) => { for (let i = 0; i < n; i++) { await page.clock.runFor(1000); await quiet(); } };
+  const count = () => { const c = { asked, most }; asked = zero(); most = zero(); return c; };
+  const settled = async () => { await sleep(400); return { ...asked }; };  // (wat er te veel zou zijn, is er dan ook)
+  const release = (which = () => true) => {
+    const go = held.filter(which);
+    held = held.filter((h) => !go.includes(h));
+    go.forEach((h) => h.go());
+  };
+
+  await page.goto(url);
+  await page.waitForSelector("#rows tr[data-mid]");
+  await until("de eerste status en wachtrij", () => asked.status >= 1 && asked.queue >= 1);
+  await page.click("#btn-settings");
+  await page.waitForSelector("#settings:not(.hidden)");
+  await until("de eerste voortgang bij Instellingen", () => asked.desc >= 1 && asked.identity >= 1);
+  await quiet();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
+  await quiet();
+  count();
+
+  // 1. Een vlotte server: een halve minuut, seconde voor seconde
+  await seconds(30);
+  const fast = count();
+
+  // 2. Een trage server: er komt geen enkel antwoord. Na een halve minuut, en na 59 seconden
+  hold = true;
+  await page.clock.runFor(30000);
+  await until("de eerste vragen aan de trage server", () => asked.status >= 1 && asked.queue >= 1 && asked.desc >= 1);
+  const slow = await settled();
+  await page.clock.runFor(29000);
+  const almost = await settled();
+  // 3. Een minuut zonder antwoord: de pagina vraagt het één keer opnieuw
+  await page.clock.runFor(11000);
+  await until("de tweede vraag na een minuut", () => asked.status >= 2 && asked.queue >= 2 && asked.desc >= 2);
+  const minute = { asked: await settled(), most: { ...most }, open: { ...open } };
+  // Het eerste antwoord komt alsnog; het tweede is nog onderweg, dus er komt geen derde vraag bij
+  release((h) => h.nth === 1);
+  await until("de identiteit na het eerste antwoord", () => asked.identity >= 1);
+  await page.clock.runFor(10000);
+  const first = await settled();
+
+  // 4. Alle antwoorden komen: daarna het gewone ritme
+  hold = false;
+  release();
+  await quiet();
+  const freed = count().asked;
+  await seconds(30);
+  const after = count();
+
+  // 5. Terug naar het tabblad terwijl de antwoorden op zich laten wachten: dat vraagt de status en de wachtrij meteen,
+  // en die nieuwe vraag is dan de lopende
+  hold = true;
+  await page.clock.runFor(10000);
+  await until("de vragen voor het terugkomen", () => asked.status >= 1 && asked.queue >= 1 && asked.desc >= 1);
+  const away = await settled();
+  const hidden = await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); return document.hidden; });
+  await until("de vragen bij het terugkomen", () => asked.status >= 2 && asked.queue >= 2);
+  const back = await settled();
+  release((h) => h.nth === 1);  // wat er al liep, komt nu binnen: de nieuwe vraag loopt nog
+  await until("de identiteit na het eerste antwoord", () => asked.identity >= 1);
+  await page.clock.runFor(30000);
+  const stay = await settled();
+  hold = false;
+  release();
+  await quiet();
+
+  await browser.close();
+  console.log(JSON.stringify({ fast, slow, almost, minute, first, freed, after, away, hidden, back, stay, errors }));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_page_waits_for_an_answer_before_it_asks_the_same_again(demo_url, tmp_path):
+    """Op een trage computer (melding bij bèta 10.0b5: een Mac die 13 seconden over elk antwoord deed) stapelden de
+    rondvragen van de pagina zich op tot de browser vol zat, en Opslaan bij Instellingen stond achteraan in de rij."""
+    out = _run_js(tmp_path, "rondvraag.js", ROUNDS_JS, demo_url)
+    assert not out["errors"], out["errors"]
+
+    def asked(status, queue, desc, identity):
+        return {"status": status, "queue": queue, "desc": desc, "identity": identity}
+
+    rhythm = {"asked": asked(10, 3, 15, 15), "most": asked(1, 1, 1, 1)}  # elke 3 s, elke 10 s, bij Instellingen elke 2 s
+    # Een vlotte server: het ritme is zoals het was, en er is er nooit meer dan één van een soort onderweg
+    assert out["fast"] == rhythm, out["fast"]
+    # Een trage server: van elke soort gaat er één de deur uit, en daar blijft het bij tot het antwoord er is
+    # (de identiteit volgt pas op het antwoord op desc)
+    assert out["slow"] == asked(1, 1, 1, 0), out["slow"]
+    assert out["almost"] == asked(1, 1, 1, 0), out["almost"]
+    # Blijft het antwoord een minuut weg, dan vraagt de pagina het één keer opnieuw, en wacht dan weer: ook als het
+    # eerste antwoord alsnog komt terwijl het tweede nog onderweg is
+    twice = asked(2, 2, 2, 0)
+    assert out["minute"] == {"asked": twice, "most": twice, "open": twice}, out["minute"]
+    assert out["first"] == asked(2, 2, 2, 1), out["first"]
+    # Komen alle antwoorden, dan volgt op elke desc zijn identiteit en loopt het gewone ritme verder
+    assert out["freed"] == asked(2, 2, 2, 2), out["freed"]
+    assert out["after"] == rhythm, out["after"]
+    # Kom je terug naar het tabblad, dan vraagt de pagina de status en de wachtrij meteen, ook als er nog een antwoord
+    # onderweg is (dat kan zijn blijven hangen toen je wegging); daarna wacht de rondvraag op dat nieuwe antwoord
+    assert out["away"] == asked(1, 1, 1, 0), out["away"]
+    assert out["hidden"] is False
+    assert out["back"] == asked(2, 2, 1, 0), out["back"]
+    assert out["stay"] == asked(2, 2, 1, 1), out["stay"]
