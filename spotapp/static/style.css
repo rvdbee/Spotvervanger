@@ -54,8 +54,11 @@ a { color: var(--link); }  /* geldt ook voor bezochte links */
 .brand { font-weight: 700; font-size: 18px; white-space: nowrap; }
 .brand span { color: var(--accent); }
 .search { flex: 1; max-width: 720px; }
-.search input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.search input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+/* Alleen het zoekveld (.q-wrap), niet elk invoerveld in .search (sinds 10.0): het vakje 'Ook zoeken in
+   omschrijvingen' kreeg deze breedte ook mee. Safari op een Mac maakte het daardoor zo breed als zijn hele tekst,
+   die dan over de wachtrij heen stond, of juist zo smal dat het niet te zien was. */
+.q-wrap input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.q-wrap input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 /* Kruisje om het zoekveld leeg te maken (sinds 10.0b3). Chrome, Edge en Safari zetten zelf een kruisje in een
    zoekveld, Firefox niet; dat van de browser gaat weg, zodat er overal één staat dat hetzelfde werkt. Het staat er
    alleen als er tekst in het veld staat. */

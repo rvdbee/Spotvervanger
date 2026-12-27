@@ -1360,3 +1360,95 @@ def test_picture_when_pointing_comes_from_usenet_once(usenet_app, tmp_path):
     # De server kreeg elk stuk van de afbeelding precies één keer gevraagd
     bodies = sorted(c.split("<")[1].rstrip(">") for c in srv.commands if c.upper().startswith("BODY") and "-img" in c)
     assert bodies == ["w1-img1@spot.net", "w1-img2@spot.net"], srv.commands
+
+
+# Sinds 10.0: het vakje 'Ook zoeken in omschrijvingen' naast het zoekveld is een gewoon vakje. De opmaak van het
+# zoekveld (breedte 100%) gold ook voor dit vakje. Chrome maakte er toch een gewoon vakje van, maar Safari op een Mac
+# maakte het zo breed als zijn hele tekst, die daardoor over de wachtrij van SABnzbd heen stond (macOS 14), of juist
+# zo smal dat het niet te zien was (later). De instelling en het antwoord van SABnzbd worden hier onderweg nagemaakt.
+DESCBOX_JS = r"""
+const screens = [
+  { name: "pc", width: 1280, height: 800 },
+  { name: "smal", width: 950, height: 800 },
+  { name: "telefoon", width: 402, height: 874 },
+];
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.route("**/api/status*", async (route) => {
+      try {
+        const res = await route.fetch();
+        const j = await res.json();
+        j.desc_search = true;
+        await route.fulfill({ response: res, json: j });
+      } catch { /* de pagina kan intussen dicht zijn */ }
+    });
+    await page.route("**/api/queue*", (route) => route.fulfill({ json: { ok: true, client: "sabnzbd", count: 0 } }).catch(() => {}));
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForFunction(() => !document.querySelector("#q-desc-box").classList.contains("hidden")
+      && document.querySelector("#queue").textContent.trim() !== "");
+    await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));  // de welkomstmelding
+    const seen = await page.evaluate(() => {
+      const r = (b) => Object.fromEntries(["left", "top", "right", "bottom", "width", "height"].map((k) => [k, Math.round(b[k] * 10) / 10]));
+      const box = document.querySelector("#q-desc"), label = document.querySelector("#q-desc-box");
+      // De tekst zelf, niet het label eromheen: de tekst kan buiten zijn label staan
+      const words = [...label.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      // Regels uit het stijlblad van de app die het vakje een breedte geven (ook binnen @media)
+      const sized = [];
+      const walk = (rules) => {
+        for (const rule of rules) {
+          if (!rule.selectorText) { if (rule.cssRules) walk(rule.cssRules); continue; }
+          if (!rule.style.width && !rule.style.minWidth) continue;
+          try { if (box.matches(rule.selectorText)) sized.push(rule.selectorText); } catch { /* geen kiezer voor matches() */ }
+        }
+      };
+      walk(document.styleSheets[0].cssRules);
+      const b = box.getBoundingClientRect(), queue = document.querySelector("#queue");
+      return { box: r(b), text: r(range.getBoundingClientRect()), label: r(label.getBoundingClientRect()),
+               search: r(document.querySelector(".search").getBoundingClientRect()),
+               field: r(document.querySelector("#q").getBoundingClientRect()),
+               queue: queue.checkVisibility() ? { ...r(queue.getBoundingClientRect()), text: queue.textContent } : null,
+               onTop: document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === box,
+               words: words.textContent.trim(), sized, inner: innerWidth };
+    });
+    await page.mouse.click(seen.box.left + seen.box.width / 2, seen.box.top + seen.box.height / 2);
+    await page.waitForFunction(() => document.querySelector("#q-desc").checked, null, { timeout: 5000 }).catch(() => {});
+    const clicked = await page.evaluate(() => ({ checked: document.querySelector("#q-desc").checked, desc: state.desc }));
+    out.push({ screen: s.name, ...seen, clicked, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_box_for_searching_descriptions_is_a_plain_box_before_its_text(demo_url, tmp_path):
+    out = _run_js(tmp_path, "vakje.js", DESCBOX_JS, demo_url)
+    assert [s["screen"] for s in out] == ["pc", "smal", "telefoon"]
+    for s in out:
+        box, text, label, search, field, queue = (s[k] for k in ("box", "text", "label", "search", "field", "queue"))
+        assert not s["errors"] and s["words"] == "Ook zoeken in omschrijvingen", s
+        # Een gewoon vakje: klein en vierkant, te zien, en geen regel van de app die het een breedte geeft
+        assert 10 <= box["width"] <= 20 and 10 <= box["height"] <= 20 and s["onTop"], (s["screen"], box)
+        assert s["sized"] == [], (s["screen"], s["sized"])
+        # De tekst staat er vlak achter op dezelfde regel. Samen blijven ze binnen hun eigen plek in de bovenbalk.
+        assert 0 <= text["left"] - box["right"] <= 16, (s["screen"], box, text)
+        assert box["top"] < text["bottom"] and text["top"] < box["bottom"], (s["screen"], box, text)
+        assert label["left"] - 1 <= box["left"] and text["right"] <= label["right"] + 1, (s["screen"], box, text, label)
+        assert label["right"] <= search["right"] + 1, (s["screen"], label, search)
+        if s["screen"] == "telefoon":  # daar staat het onder het zoekveld, en de wachtrij staat in het menu
+            assert queue is None and box["top"] >= field["bottom"] and text["right"] <= s["inner"], s
+        else:                          # naast het zoekveld, en niet tot aan (of over) de wachtrij van SABnzbd
+            assert box["left"] >= field["right"] and queue["text"] == "SAB: wachtrij leeg", s
+            assert queue["left"] - text["right"] >= 8, (s["screen"], text, queue)
+        # Aanklikken werkt
+        assert s["clicked"] == {"checked": True, "desc": True}, (s["screen"], s["clicked"])
