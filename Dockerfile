@@ -10,7 +10,7 @@
 #   hetzelfde image.
 # Eén vaste regel voor de basis, zodat Dependabot hem kan bijwerken (nieuwe digest of nieuwe Python; die moet dan
 # gelijk blijven aan EMBED_PYTHON in .github/workflows/windows-zip.yml, tests/test_docker.py bewaakt dat).
-FROM python:3.14.11-slim-trixie@sha256:4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0 AS base
+FROM python:3.14.11-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0 AS base
 
 FROM base AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
