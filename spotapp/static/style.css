@@ -165,6 +165,10 @@ a.btn { display: inline-block; text-decoration: none; }
 /* Newznab (sinds 9.6): wat je in Sonarr invult */
 .nz-grid { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; align-items: baseline; }
 .nz-grid code { user-select: all; word-break: break-all; background: var(--chip); padding: 1px 6px; border-radius: 4px; }
+/* Het tijdelijke tekstvak waarmee copyText (app.js) kopieert op een adres zonder klembord: niet te zien, en vast
+   linksboven in beeld (--vtop: waar het beeld op een iPhone begint, zie app.js) zodat de pagina niet verschuift als
+   het de cursor krijgt. 16 px: bij kleinere letters zoomt iOS in op een veld. */
+.copy-box { position: fixed; top: var(--vtop); left: 0; width: 2em; height: 2em; padding: 0; border: 0; opacity: 0; font-size: 16px; }
 .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 10px; }
 .chip { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 12px; background: var(--chip);
   border: 1px solid transparent; color: var(--text); }

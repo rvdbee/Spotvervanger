@@ -1708,3 +1708,93 @@ def test_another_list_starts_at_the_top(demo_url, tmp_path):
         assert [m["name"] for m in s["stayed"]] == ["de lijst werkt zichzelf bij", "vernieuwen"]
         for m in s["stayed"]:
             assert m["from"] == m["to"] == 1500 and m["view"] == "list" and m["rows"] >= 50, (s["screen"], m)
+
+
+# Sinds 10.0: de knop "API-key kopiëren" (Instellingen, Newznab) werkt ook op een adres zonder klembord. Gemeld bij
+# bèta 10.0b5: via http op een IP-adres (Docker, een andere computer in huis) kopieerde de knop niets. Een browser
+# geeft een pagina het klembord (navigator.clipboard) alleen op een veilig adres: https, of de pc zelf. De test draait
+# op de pc zelf, dus hier wordt het klembord uit de pagina weggehaald voordat haar script start, zoals het op zo'n
+# adres ontbreekt. De browser meldt zelf wat hij kopieert (de gebeurtenis "copy"): dat wordt hier bijgehouden.
+COPY_JS = r"""
+const cases = [
+  { name: "zonder klembord", clipboard: "none" },      // http op een IP-adres
+  { name: "met klembord", clipboard: "works" },        // https, of de pc zelf
+  { name: "klembord weigert", clipboard: "refuses" },  // de browser staat het daar niet toe
+  { name: "niets lukt", clipboard: "none", command: "refuses" },
+];
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const c of cases) {
+    for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+      const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" });
+      await ctx.addInitScript((c) => {
+        window.__copied = [];
+        window.__written = [];
+        const fake = { writeText: (text) => (c.clipboard === "works"
+          ? (window.__written.push(text), Promise.resolve()) : Promise.reject(new DOMException("mag niet", "NotAllowedError"))) };
+        Object.defineProperty(Navigator.prototype, "clipboard", { configurable: true, get: () => (c.clipboard === "none" ? undefined : fake) });
+        document.addEventListener("copy", () => {
+          const el = document.activeElement, look = el ? getComputedStyle(el) : null;
+          window.__copied.push({ text: el && typeof el.value === "string" ? el.value.slice(el.selectionStart, el.selectionEnd) : String(getSelection()),
+            box: !!el && el.tagName === "TEXTAREA" && el.className === "copy-box" && el.readOnly,
+            look: look ? [look.position, look.opacity, look.fontSize] : null });
+        }, true);
+        if (c.command === "refuses") document.execCommand = () => false;
+      }, c);
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      await page.goto(url);
+      await page.waitForSelector("#rows tr[data-mid]");
+      await page.evaluate(() => window.scrollTo(0, 300));
+      await page.evaluate(() => document.querySelector("#btn-settings").click());
+      await page.waitForSelector("#settings:not(.hidden)");
+      await page.waitForTimeout(400);
+      if (!(await page.isChecked("#nz-on"))) await page.check("#nz-on");
+      await page.waitForSelector("#nz-info:not(.hidden)");
+      const key = await page.textContent("#nz-key");
+      const place = () => page.evaluate(() => [Math.round(scrollY), Math.round(document.querySelector("#settings").scrollTop)]);
+      const texts = () => page.evaluate(() => [...document.querySelectorAll(".toast")].map((t) => t.textContent.trim()));
+      await page.locator("#nz-copy").scrollIntoViewIfNeeded();
+      const before = { place: await place(), toasts: await texts() };
+      await page.click("#nz-copy");
+      await page.waitForTimeout(400);
+      const toasts = (await texts()).filter((t) => !before.toasts.includes(t));
+      out.push({ name: c.name, screen: s.name, keyLength: key.length, toasts, before: before.place, after: await place(),
+        clipboard: await page.evaluate(() => typeof navigator.clipboard),
+        copied: await page.evaluate((key) => window.__copied.map((x) => ({ key: x.text === key, box: x.box, look: x.look })), key),
+        written: await page.evaluate((key) => window.__written.map((x) => x === key), key),
+        left: await page.evaluate(() => document.querySelectorAll(".copy-box").length),
+        focus: await page.evaluate(() => document.activeElement && document.activeElement.id), errors });
+      await ctx.close();
+    }
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_copy_button_for_the_api_key_also_works_without_a_clipboard(demo_url, tmp_path):
+    out = _run_js(tmp_path, "kopieren.js", COPY_JS, demo_url)
+    assert [(c["name"], c["screen"]) for c in out] == [(n, s) for n in ("zonder klembord", "met klembord",
+                                                                        "klembord weigert", "niets lukt")
+                                                       for s in ("pc", "telefoon")]
+    done, failed = ["API-key gekopieerd"], ["Kopiëren lukt hier niet; selecteer de key en kopieer hem zelf."]
+    # De browser kopieerde precies de key, uit het tijdelijke tekstvak: alleen-lezen (geen schermtoetsenbord), niet te
+    # zien, vast in beeld (de pagina verschuift er niet van) en met letters waar iOS niet op inzoomt
+    via_box = [{"key": True, "box": True, "look": ["fixed", "0", "16px"]}]
+    for c in out:
+        where = (c["name"], c["screen"])
+        assert not c["errors"] and c["keyLength"] == 32, c
+        # Hoe het ook afloopt: het tekstvak is weer weg, de knop heeft de cursor terug en er is niets verschoven
+        assert c["left"] == 0 and c["focus"] == "nz-copy" and c["after"] == c["before"], c
+        if c["name"] == "zonder klembord":      # de melding van 10.0b5: nu wel gekopieerd
+            assert c["clipboard"] == "undefined" and c["copied"] == via_box and c["toasts"] == done, c
+        elif c["name"] == "met klembord":       # zoals het was: via het klembord van de browser, zonder tekstvak
+            assert c["written"] == [True] and c["copied"] == [] and c["toasts"] == done, c
+        elif c["name"] == "klembord weigert":   # dan alsnog met het tekstvak
+            assert c["written"] == [] and c["copied"] == via_box and c["toasts"] == done, c
+        else:                                   # en lukt ook dat niet, dan zegt de app dat
+            assert c["copied"] == [] and c["written"] == [] and c["toasts"] == failed, where

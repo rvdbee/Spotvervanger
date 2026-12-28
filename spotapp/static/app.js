@@ -2431,9 +2431,37 @@ $("#nz-new").onclick = async (e) => {
   try { loadNewznab(await api("/api/newznab/key", { method: "POST" })); toast(esc(t("Nieuwe API-key gemaakt")), "ok"); }
   catch (err) { toastError(err); }
 };
+// Tekst naar het klembord; geeft terug of het gelukt is. De gewone weg (navigator.clipboard) bestaat alleen op een
+// veilig adres: https, of de pc zelf. Wie de app via http op een IP-adres opent (Docker, een andere computer in
+// huis) heeft hem niet: de knop hieronder kopieerde daar niets (gemeld bij bèta 10.0b5). Daar gaat het sinds 10.0 op
+// de oude manier: een tijdelijk tekstvak selecteren en de browser dat laten kopiëren. Dat mag alleen meteen in de
+// klik zelf, dus zonder eerst ergens op te wachten.
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* geweigerd: dan de oude manier proberen */ }
+  }
+  const back = document.activeElement, box = document.createElement("textarea");
+  box.value = text;
+  box.readOnly = true;                    // een telefoon schuift er geen schermtoetsenbord voor in beeld
+  box.className = "copy-box";             // niet te zien, zie style.css
+  document.body.append(box);
+  let ok = false;
+  try {
+    box.focus({ preventScroll: true });
+    box.select();
+    box.setSelectionRange(0, text.length);  // iOS selecteert een alleen-lezen vak niet met select()
+    ok = document.execCommand("copy");
+  } catch { /* dan lukt het hier niet */ }
+  box.remove();
+  if (back && back.focus) back.focus({ preventScroll: true });
+  return ok;
+}
 $("#nz-copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(nz.info?.key || ""); toast(esc(t("API-key gekopieerd")), "ok"); }
-  catch { toast(esc(t("Kopiëren lukt hier niet; selecteer de key en kopieer hem zelf.")), "err"); }
+  if (await copyText(nz.info?.key || "")) toast(esc(t("API-key gekopieerd")), "ok");
+  else toast(esc(t("Kopiëren lukt hier niet; selecteer de key en kopieer hem zelf.")), "err");
 };
 
 // ---------- De ingebouwde SABnzbd (sinds 10.0, alleen als de app onder Windows draait; zie sabembed.py) ----------
