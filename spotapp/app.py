@@ -21,14 +21,13 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from . import auth as authmod
 from . import downloader as dl
 from . import i18n, runtime, spotnet, winshortcut, wintray
-from .assets import Assets
+from .assets import Assets, Static
 from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
 from .compress import Compress
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, SearchError, sort_rows
@@ -2183,7 +2182,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise busy(e)
         return out
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", Static(directory=STATIC), name="static")
     # Als buitenste laag: JSON, script en opmaak verkleinen voor apparaten via het netwerk (zie compress.py)
     app.add_middleware(Compress, skip_paths=(newznab.PATH,))
     return app
