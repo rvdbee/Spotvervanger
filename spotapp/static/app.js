@@ -344,9 +344,16 @@ $("#list-head-row").addEventListener("click", (e) => {
   const cyc = SORT_CYCLE[th.dataset.sort], i = cyc.indexOf(state.sort);
   state.sort = i === -1 ? cyc[0] : i === 0 ? cyc[1] : "new";
   renderSortHeads();
-  window.scrollTo({ top: 0 });
+  toTop();
   loadList().catch(toastError);
 });
+// Een andere lijst begint bovenaan. Bij een andere sortering was dat al zo; sinds 10.0 ook na een andere categorie
+// of een ander scherm (Series, Verstuurd, Mijn spots), een filter openen of sluiten en een zoekopdracht. Wie
+// halverwege een lange lijst stond, kreeg de nieuwe lijst anders op dezelfde hoogte te zien. Niet bij Vernieuwen,
+// verder laden of een lijst die zichzelf bijwerkt: daar blijf je staan waar je was.
+function toTop() {
+  window.scrollTo({ top: 0 });
+}
 
 function rowHtml(s, g, isVariant = false) {
   const sel = state.selected.has(s.messageid);
@@ -1530,6 +1537,7 @@ $("#cats").addEventListener("click", (e) => {
   state.category = a.dataset.cat;
   state.selected.clear();
   setView(a.dataset.view);
+  toTop();
   refreshCurrent();
   setMenu(false);
 });
@@ -1655,6 +1663,7 @@ function openFilter(id) {
   state.selected.clear();
   state.open.clear();
   setView("list");
+  toTop();
   loadList().catch(toastError);
   setMenu(false);
   ensureOptions().then(renderFilterBar).catch(() => {});
@@ -1706,6 +1715,7 @@ $("#filter-bar").addEventListener("click", (e) => {
   if (e.target.closest("[data-leave-filter]")) {
     leaveFilter();
     renderCats();
+    toTop();
     loadList().catch(toastError);
   }
 });
@@ -2145,6 +2155,7 @@ function searchNow() {
   clearTimeout(qTimer);
   state.q = $("#q").value.trim();
   if (state.view !== "list") setView("list");
+  toTop();
   loadList().catch(toastError);
 }
 $("#q").addEventListener("input", () => {

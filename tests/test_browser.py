@@ -1593,3 +1593,118 @@ def test_page_waits_for_an_answer_before_it_asks_the_same_again(demo_url, tmp_pa
     assert out["hidden"] is False
     assert out["back"] == asked(2, 2, 1, 0), out["back"]
     assert out["stay"] == asked(2, 2, 1, 1), out["stay"]
+
+
+# Sinds 10.0: een andere lijst begint bovenaan. Gemeld bij bèta 10.0b5: wie ver naar beneden stond in Series en dan
+# Alles koos, zag de nieuwe lijst op dezelfde hoogte. Hier staat de pagina steeds 1500 punten naar beneden (de
+# bovenbalk en het menu blijven dan in beeld) en volgt er een keuze die een andere lijst geeft. Daarna wat de pagina
+# juist niet mag verplaatsen: een lijst die zichzelf bijwerkt en Vernieuwen.
+TOP_JS = r"""
+const screens = [
+  { name: "pc", width: 1280, height: 800 },
+  { name: "telefoon", width: 402, height: 874 },
+];
+const DEEP = 1500;
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    // Een eigen filter dat alles toont, gemaakt zoals de pagina dat zelf doet
+    await page.evaluate(async () => {
+      setFilters(await api("/api/filters", { method: "POST", body: { name: "Alles bij elkaar" } }));
+      renderCats();
+    });
+    const y = () => page.evaluate(() => Math.round(scrollY));
+    const loaded = async () => {
+      await page.waitForTimeout(350);                         // een zoekopdracht wacht even op de volgende toets
+      await page.waitForFunction(() => document.querySelector("#list-count").textContent !== "zoeken…");
+      await page.waitForTimeout(100);
+    };
+    const down = async () => {
+      await page.evaluate((d) => window.scrollTo(0, d), DEEP);
+      await page.waitForTimeout(100);
+      return y();
+    };
+    const pick = async (sel) => {                             // een regel in het menu links (telefoon: eerst openen)
+      if (await page.isVisible("#btn-menu")) {
+        await page.click("#btn-menu");
+        await page.waitForTimeout(400);
+      }
+      await page.click("#cats " + sel);
+      await loaded();
+    };
+    const press = async (sel) => {                            // een knop die uit beeld kan staan: zonder ernaartoe te scrollen
+      await page.evaluate((q) => document.querySelector(q).click(), sel);
+      await loaded();
+    };
+    const seen = () => page.evaluate(() => ({ title: document.querySelector("#list-title").textContent, view: state.view,
+      filter: state.filter, sort: state.sort, rows: document.querySelectorAll("#rows tr[data-mid]").length }));
+    const moved = [], stayed = [];
+    const step = async (list, name, act) => {
+      const from = await down();
+      await act();
+      list.push({ name, from, to: await y(), ...(await seen()) });
+    };
+    await loaded();
+    await step(moved, "categorie", () => pick('a[data-view="list"][data-cat="series"]'));
+    await step(moved, "alles", () => pick('a[data-view="list"][data-cat=""]'));
+    await step(moved, "zoeken", async () => {
+      await page.evaluate(() => {
+        const q = document.querySelector("#q");
+        q.value = "web";
+        q.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await loaded();
+    });
+    await step(moved, "zoekveld leeg", () => press("#q-clear"));
+    await step(moved, "filter", () => pick("a[data-filter]"));
+    await step(moved, "filter sluiten", () => press("[data-leave-filter]"));
+    await step(moved, "sorteren", () => press('#list-head-row th[data-sort="title"]'));
+    await step(moved, "verstuurd", () => pick('a[data-view="history"]'));
+    await pick('a[data-view="list"][data-cat=""]');
+    await step(stayed, "de lijst werkt zichzelf bij", async () => {
+      await page.evaluate(() => loadList());
+      await loaded();
+    });
+    await step(stayed, "vernieuwen", async () => {
+      await press("#btn-sync");
+      await page.waitForTimeout(1500);
+      await loaded();
+    });
+    out.push({ screen: s.name, moved, stayed, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_another_list_starts_at_the_top(demo_url, tmp_path):
+    out = _run_js(tmp_path, "bovenaan.js", TOP_JS, demo_url)
+    assert [s["screen"] for s in out] == ["pc", "telefoon"]
+    for s in out:
+        assert not s["errors"], s
+        moved = {m["name"]: m for m in s["moved"]}
+        assert list(moved) == ["categorie", "alles", "zoeken", "zoekveld leeg", "filter", "filter sluiten", "sorteren",
+                               "verstuurd"], list(moved)
+        for name, m in moved.items():  # steeds van ver naar beneden naar het begin van de nieuwe lijst
+            assert m["from"] == 1500 and m["to"] == 0, (s["screen"], name, m)
+        # En het is ook echt de andere lijst
+        assert moved["categorie"]["title"] == "Series" and moved["alles"]["title"] == "Alles", moved
+        assert moved["zoeken"]["title"] == 'Alles: "web"' and moved["zoekveld leeg"]["title"] == "Alles", moved
+        assert moved["filter"]["filter"] and moved["filter"]["title"] == "Alles bij elkaar", moved["filter"]
+        assert not moved["filter sluiten"]["filter"] and moved["filter sluiten"]["title"] == "Alles", moved
+        assert moved["sorteren"]["sort"] == "title" and moved["verstuurd"]["view"] == "history", moved
+        for name in ("categorie", "alles", "zoeken", "filter", "sorteren"):
+            assert moved[name]["rows"] >= 50, (s["screen"], name, moved[name])
+        # Wat de pagina zelf ververst, laat je staan waar je was
+        assert [m["name"] for m in s["stayed"]] == ["de lijst werkt zichzelf bij", "vernieuwen"]
+        for m in s["stayed"]:
+            assert m["from"] == m["to"] == 1500 and m["view"] == "list" and m["rows"] >= 50, (s["screen"], m)
