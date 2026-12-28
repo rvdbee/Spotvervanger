@@ -1,4 +1,10 @@
 """Start de app:  python -m spotapp  [--port 8765] [--demo]"""
+from . import filenames
+
+# Als allereerste, vóór de imports hieronder: een downloadprogramma kan bestanden van het pakket hernoemd hebben
+# (_ssl.pyd heet dan _ssl.pyd.exe), en dan is bijna niets hieronder te laden. Zie spotapp/filenames.py.
+filenames.check()
+
 import argparse
 import getpass
 import logging

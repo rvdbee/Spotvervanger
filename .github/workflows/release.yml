@@ -278,13 +278,17 @@ jobs:
           echo "python-$VER-embed-amd64.zip SHA-256 $GOT"
           if [ "$GOT" != "$EMBED_SHA256" ]; then echo "::error::SHA-256 van de losse Python klopt niet met EMBED_SHA256"; exit 1; fi
           python -m zipfile -e embed.zip "$V/python"
+          # De bibliotheek van Python heet in het pakket python3xx.dat, niet python3xx.zip: een downloadprogramma als
+          # SABnzbd pakt een zip die in een download zit zelf uit en gooit hem weg (spotapp/filenames.py). Voor Python
+          # maakt de naam niet uit, zolang het zoekpad hieronder hem noemt.
+          mv "$V/python/python$TAG.zip" "$V/python/python$TAG.dat"
           python -m pip install --disable-pip-version-check -q --no-compile --require-hashes --only-binary :all: \
             --target "$V/python/Lib/site-packages" -r "$SRC/requirements.lock"
           rm -rf "$V/python/Lib/site-packages/bin"
           # Precies wat er in requirements.lock staat, niets meer en niets minder
           python "$SRC/tools/check_packages.py" "$SRC/requirements.lock" "$V/python/Lib/site-packages"
           # Zoekpad van de losse Python: eigen bibliotheek, de pakketten en de versiemap erboven (spotapp)
-          printf 'python%s.zip\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$V/python/python$TAG._pth"
+          printf 'python%s.dat\r\n.\r\nLib\\site-packages\r\n..\r\nimport site\r\n' "$TAG" > "$V/python/python$TAG._pth"
           cp -r "$SRC/spotapp" "$SRC/VERSION" "$SRC/requirements.txt" "$V/"
           cp "$SRC/start.bat" "$SRC/start-demo.bat" "$SRC/README.md" "$SRC/README.en.md" "$SRC/LICENSE" "$APP/"
           cp "$SRC/spotapp/static/spotvervanger.ico" "$APP/"  # pictogram voor de snelkoppeling (naast start.bat)
@@ -390,11 +394,21 @@ jobs:
           '@ | Set-Content -Encoding utf8 "$env:RUNNER_TEMP\proef.py"
           & $py "$env:RUNNER_TEMP\proef.py"
           if ($LASTEXITCODE -ne 0) { throw "Apart proces werkt niet" }
+      - name: Lijst van bestanden voor het herstel na een downloadprogramma (sinds 10.0)
+        # Wie het pakket uit een spot haalt, krijgt het via een downloadprogramma. SABnzbd zet daarna een extensie
+        # achter ruim tweehonderd bestanden (python314._pth wordt python314._pth.txt), en dan startte de app niet. De
+        # app zet die namen bij het starten zelf terug, aan de hand van de lijst die hier in het pakket komt. Als
+        # laatste voor het zippen: alles wat in de zip komt staat erin, ook wat de proefstart hierboven maakte.
+        run: python "$SRC/tools/package_files.py" "dist/$OUT"
       - name: Zip maken
         run: |
           cd dist
           python -m zipfile -c "../$OUT-windows.zip" "$OUT"
           ls -la "../$OUT-windows.zip"
+      - name: Herstel testen na de bewerking van een downloadprogramma (start.bat, meegeleverde Python)
+        # Pakt de zip uit, verandert de bestanden zoals SABnzbd dat doet (de nieuwste versie en oudere), start met
+        # start.bat en vergelijkt de map daarna met de zip.
+        run: python "$SRC/tests/package_renamed.py" "$OUT-windows.zip"
       - name: Bijwerken en terugvallen testen (start.bat, meegeleverde Python)
         run: python "$SRC/tests/package_update.py" "dist/$OUT" "$OUT-windows.zip"
       - name: Ingebouwde SABnzbd testen met de echte SABnzbd.exe (sinds 10.0)
