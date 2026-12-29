@@ -117,10 +117,11 @@ def test_unfinished_unzipping_is_explained(tmp_path, missing):
     assert "No module named" not in out and "NEPPROGRAMMA" not in out and "is not recognized" not in out, out
 
 
-def _package_folder(tmp_path: Path) -> tuple[Path, Path]:
+def package_folder(tmp_path: Path) -> tuple[Path, Path]:
     """Een map zoals het Windows-pakket, in het klein en met een echte Python erin: python.exe en zijn dll's uit de
     Python waarmee de tests draaien, en net als in het pakket een python3xx._pth dat zegt waar de bibliotheek en het
-    programma staan. Het programma is een nepprogramma. Geeft de map en het pad van python3xx._pth."""
+    programma staan. Het programma is een nepprogramma. Geeft de map en het pad van python3xx._pth. Ook gebruikt
+    door tests/test_wintray.py."""
     base = Path(sys.base_prefix)
     tag = f"python{sys.version_info[0]}{sys.version_info[1]}"
     parts = [base / "python.exe", base / f"{tag}.dll", *sorted(base.glob("vcruntime*.dll"))]
@@ -146,7 +147,7 @@ def _package_folder(tmp_path: Path) -> tuple[Path, Path]:
 def test_package_starts(tmp_path):
     """Het nagemaakte pakket van de tests hierna start, en alleen dankzij python3xx._pth: zonder vindt de Python het
     programma niet (dat is de fout die gebruikers kregen)."""
-    folder, pth = _package_folder(tmp_path)
+    folder, pth = package_folder(tmp_path)
     system32 = str(Path(os.environ["SystemRoot"]) / "System32")
     out = _run(folder, system32, "--proef")
     assert "NEPPROGRAMMA GESTART ['--proef']" in out and "ontbreekt" not in out, out
@@ -161,7 +162,7 @@ def test_package_starts(tmp_path):
 def test_search_path_renamed_by_a_download_program_is_put_back(tmp_path):
     """SABnzbd zet na het downloaden .txt achter python3xx._pth. start.bat zet de naam terug en start de app daarna
     gewoon."""
-    folder, pth = _package_folder(tmp_path)
+    folder, pth = package_folder(tmp_path)
     other = pth.with_name(pth.name + ".txt")
     pth.rename(other)
     out = _run(folder, str(Path(os.environ["SystemRoot"]) / "System32"), "--proef")

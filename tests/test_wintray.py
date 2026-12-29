@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from spotapp import update, winshortcut, wintray
 from spotapp.app import create_app
+from test_startbat import package_folder
 
 ROOT = Path(__file__).resolve().parent.parent
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="alleen onder Windows")
@@ -370,7 +371,8 @@ def test_own_prompt_stays_on_windows(tmp_path):
         p.kill()
 
 
-FAKE_APP = "import os, sys\nsys.exit(int(os.environ['FAKE_EXIT']))\n"
+# Een nepprogramma: laat een bestand achter (zo is te zien dat het gestart is) en stopt met de gevraagde code
+FAKE_APP = "import os, sys\nopen(os.environ['FAKE_STARTED'], 'w').close()\nsys.exit(int(os.environ['FAKE_EXIT']))\n"
 
 
 @windows_only
@@ -378,21 +380,14 @@ FAKE_APP = "import os, sys\nsys.exit(int(os.environ['FAKE_EXIT']))\n"
 def test_start_bat_pause_on_windows(tmp_path, code, pause):
     """De echte start.bat (zoals in de zip): na 76 (draait in het systeemvak) geen pause meer, ook niet in een
     eigen opdrachtprompt; bij elke andere uitkomst nog wel, zodat een foutmelding te lezen blijft."""
-    root = tmp_path / "Spot vervanger"
-    (root / "app").mkdir(parents=True)
-    (root / "start.bat").write_bytes((ROOT / "start.bat").read_bytes())
-    (root / "app" / "current.txt").write_text("9.9", encoding="utf-8")
-    (root / "app" / "9.9").mkdir()
-    link = root / "app" / "9.9" / "python"  # de echte Python, via een koppeling (junction) op de plek uit de zip
-    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), sys.base_prefix], check=True, capture_output=True)
-    # Het programma: start.bat kijkt (sinds 10.0) of het op de plek uit de zip staat; deze gewone Python (zonder
-    # python3xx._pth) laadt het uit de map waar start.bat staat.
-    for folder in (root / "app" / "9.9" / "spotapp", root / "spotapp"):
-        folder.mkdir()
-        (folder / "__init__.py").write_text("", encoding="utf-8")
-        (folder / "__main__.py").write_text(FAKE_APP, encoding="utf-8")
+    # Een map zoals het pakket: een echte Python op de plek uit de zip, met net als daar een python3xx._pth. Zonder
+    # dat bestand start start.bat de Python niet (sinds 10.0, zie test_startbat.py) en staat er ook een pause, maar
+    # dan na een melding. Daarom hieronder ook nagaan dat het programma echt gestart is.
+    root, _ = package_folder(tmp_path)
+    (root / "app" / "10.0" / "spotapp" / "__main__.py").write_text(FAKE_APP, encoding="utf-8")
+    started = tmp_path / "gestart.txt"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "SPOTAPP_"))}
-    env["FAKE_EXIT"] = str(code)
+    env["FAKE_EXIT"], env["FAKE_STARTED"] = str(code), str(started)
     p = subprocess.Popen(wintray.console_command(root / "start.bat", ["--no-browser"]), env=env,
                          creationflags=wintray.CREATE_NEW_CONSOLE)
     try:
@@ -401,10 +396,13 @@ def test_start_bat_pause_on_windows(tmp_path, code, pause):
                 p.wait(5)  # wacht op een toets
         else:
             assert p.wait(30) == 0
+        end = time.monotonic() + 30
+        while not started.exists() and time.monotonic() < end:
+            time.sleep(0.1)
+        assert started.exists()
     finally:
         if p.poll() is None:
             p.kill()
-        os.rmdir(link)  # alleen de koppeling, niet de Python erachter
 
 
 def _taskbar_works() -> bool:

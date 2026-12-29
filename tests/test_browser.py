@@ -1731,6 +1731,12 @@ const cases = [
       await ctx.addInitScript((c) => {
         window.__copied = [];
         window.__written = [];
+        window.__clicked = null;
+        // Waar de cursor stond toen de klik bij de knop aankwam. Meestal op de knop zelf, maar niet overal: in WebKit
+        // op een Mac krijgt een knop de cursor niet van een muisklik
+        document.addEventListener("click", (e) => {
+          if (e.target.id === "nz-copy") window.__clicked = document.activeElement ? document.activeElement.id : null;
+        }, true);
         const fake = { writeText: (text) => (c.clipboard === "works"
           ? (window.__written.push(text), Promise.resolve()) : Promise.reject(new DOMException("mag niet", "NotAllowedError"))) };
         Object.defineProperty(Navigator.prototype, "clipboard", { configurable: true, get: () => (c.clipboard === "none" ? undefined : fake) });
@@ -1766,6 +1772,7 @@ const cases = [
         copied: await page.evaluate((key) => window.__copied.map((x) => ({ key: x.text === key, box: x.box, look: x.look })), key),
         written: await page.evaluate((key) => window.__written.map((x) => x === key), key),
         left: await page.evaluate(() => document.querySelectorAll(".copy-box").length),
+        clicked: await page.evaluate(() => window.__clicked),
         focus: await page.evaluate(() => document.activeElement && document.activeElement.id), errors });
       await ctx.close();
     }
@@ -1788,8 +1795,10 @@ def test_copy_button_for_the_api_key_also_works_without_a_clipboard(demo_url, tm
     for c in out:
         where = (c["name"], c["screen"])
         assert not c["errors"] and c["keyLength"] == 32, c
-        # Hoe het ook afloopt: het tekstvak is weer weg, de knop heeft de cursor terug en er is niets verschoven
-        assert c["left"] == 0 and c["focus"] == "nz-copy" and c["after"] == c["before"], c
+        # Hoe het ook afloopt: het tekstvak is weer weg, de cursor staat waar hij bij de klik stond en er is niets
+        # verschoven. Meestal is dat op de knop; in WebKit op een Mac krijgt een knop de cursor niet van een klik
+        assert c["clicked"] is not None, c
+        assert c["left"] == 0 and c["focus"] == c["clicked"] and c["after"] == c["before"], c
         if c["name"] == "zonder klembord":      # de melding van 10.0b5: nu wel gekopieerd
             assert c["clipboard"] == "undefined" and c["copied"] == via_box and c["toasts"] == done, c
         elif c["name"] == "met klembord":       # zoals het was: via het klembord van de browser, zonder tekstvak
