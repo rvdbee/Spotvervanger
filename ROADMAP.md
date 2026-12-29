@@ -284,6 +284,11 @@ Nu haalt de app de reacties pas op als je bij een spot op de knop drukt; bij oud
 - [ ] In de lijst een teller met het aantal reacties per spot.
 - [ ] Vooraf meten hoeveel reacties er in de nieuwsgroep staan, om de standaardperiode te bepalen.
 
+**Alle kenmerken van een spot in het detailvak**
+Open je een spot, dan zie je nu de afzender, het genre, de grootte en de datum. Het formaat, de bron en de taal van de spot zie je daar nog niet, terwijl de app die gegevens al heeft. Het idee: ze erbij zetten, zoals Spotweb dat doet.
+- [ ] In het vak van een geopende spot ook het formaat, de bron, de taal (ondertitels en gesproken taal) en alle genres die de afzender heeft gekozen.
+- [ ] Alleen wat de afzender bij het plaatsen heeft aangevinkt. Er wordt niets extra opgehaald.
+
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
 - [ ] Bugfixes en prestatieverbeteringen
@@ -616,6 +621,11 @@ Right now the app only fetches comments when you press the button on a spot; for
 - [ ] In the background only the headers (which comment belongs to which spot). The text only comes in when you open a spot, and then takes tenths of a second.
 - [ ] A counter in the list with the number of comments per spot.
 - [ ] First measure how many comments the newsgroup holds, to decide the default period.
+
+**All details of a spot in the detail panel**
+When you open a spot you now see the poster, the genre, the size and the date. The format, the source and the language of the spot are not shown there yet, although the app already has them. The idea: show them as well, the way Spotweb does.
+- [ ] In the panel of an opened spot also the format, the source, the language (subtitles and spoken language) and all genres the poster chose.
+- [ ] Only what the poster ticked when posting. Nothing extra is fetched.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
