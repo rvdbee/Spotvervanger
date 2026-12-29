@@ -81,6 +81,9 @@ try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
 const engine = process.env.SPOTAPP_TEST_ENGINE || "chromium";
 const exe = process.env.SPOTAPP_TEST_CHROME;
 const launch = () => pw[engine].launch(engine === "chromium" && exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+// Wachten tot de browser echt opnieuw getekend heeft: pas dan komen de meldingen 'er is gescrold' en 'de maat is anders'
+// bij de pagina. Een vaste wachttijd is op een drukke testcomputer soms te kort (gezien bij de bouw van 10.1b1).
+const frame = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 """
 
 
@@ -800,6 +803,7 @@ const screens = [
     });
     const scroll = async (y) => {
       await page.evaluate((y) => { const d = document.querySelector("#drawer"); d.scrollTop = y === null ? d.scrollHeight : y; }, y);
+      await frame(page);
       await page.waitForTimeout(250);
       return look();
     };
@@ -1965,15 +1969,17 @@ COLS_JS = r"""
   {  // Een tablet: rechtop vallen er standaard kolommen weg, die kun je hier juist aanzetten; daarna gedraaid en smal
     const page = await open(1180, 820, JSON.stringify({ own: true, show: ["genre", "size", "age"], drag: true, w: { genre: 400, size: 100 } }), { hasTouch: true });
     const wide = await look(page);
-    await page.setViewportSize({ width: 820, height: 1180 });
-    await page.waitForTimeout(150);
+    const turn = async (width, height) => {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction((w) => innerWidth === w, width);
+      await frame(page);
+    };
+    await turn(820, 1180);
     const upright = await look(page);
-    await page.setViewportSize({ width: 402, height: 874 });
-    await page.waitForTimeout(150);
+    await turn(402, 874);
     const narrow = { ...(await look(page)), hasGenre: await page.evaluate(() => document.querySelector("#rows .c-genre").offsetWidth > 0) };
     const box = await settings(page);
-    await page.setViewportSize({ width: 1180, height: 820 });
-    await page.waitForTimeout(150);
+    await turn(1180, 820);
     await page.done("tablet", { wide, upright, narrow, box, back: await look(page) });
   }
   {  // Voor het eerst kiezen op een tablet rechtop: aangevinkt staat wat je daar ziet
