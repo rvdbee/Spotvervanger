@@ -280,6 +280,19 @@ Na het bouwen van de ingebouwde SABnzbd is de hele code nagelopen op beveiliging
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
 - [x] Optioneel een ingebouwde SABnzbd onder Windows: op verzoek haalt Spotvervanger de officiële SABnzbd voor Windows op bij het SABnzbd-team, stelt hem in met je Usenet-gegevens, en start en stopt hem samen met Spotvervanger. Een nieuwe versie van SABnzbd komt mee met een update van Spotvervanger. Onder Linux en macOS is er geen ingebouwde SABnzbd: het SABnzbd-team maakt daar geen pakket voor dat zonder installeren werkt. Een bestaande SABnzbd blijft op alle platformen gewoon werken.
 
+## Versie 10.1 – Wensen voor de lijst en de geopende spot
+In ontwikkeling. De eerste testversie, 10.1b1, is een interne testversie en nog niet openbaar. De vinkjes hieronder komen erbij zodra een onderdeel in een openbare bèta zit.
+
+**Kolommen in de lijst zelf instellen**
+In de lijst hebben de kolommen Genre, Afzender, Grootte en Leeftijd een vaste breedte; de titel krijgt wat overblijft. Op een tablet of een kleiner scherm wil je dat soms anders.
+- [ ] Bij Instellingen kiezen welke kolommen je in de lijst ziet.
+- [ ] De breedte van een kolom verslepen, ook op een aanraakscherm, met een knop die de standaardbreedtes terugzet.
+- [ ] Beide staan standaard uit: wie niets instelt, houdt de lijst zoals hij was. De keuze geldt per apparaat, zodat je op een tablet iets anders kunt instellen dan op je pc.
+
+**Geopende spot**
+- [ ] Alle kenmerken die de afzender bij het plaatsen heeft aangevinkt: het formaat, de bron, de taal (ondertitels en gesproken taal) en alle genres, en bij muziek, spellen en applicaties wat daarbij hoort. Er wordt niets extra opgehaald.
+- [ ] Links in reacties zijn aan te klikken, net als in de omschrijving. Een los adres in de tekst wordt vanzelf een link.
+
 ## Ideeën
 Nog niet ingepland en nog zonder versienummer. Een idee kan later in een nieuwe release terechtkomen.
 
@@ -291,17 +304,6 @@ Nu haalt de app de reacties pas op als je bij een spot op de knop drukt; bij oud
 - [ ] Op de achtergrond alleen de koppen (welke reactie bij welke spot hoort). De tekst komt pas binnen als je een spot opent, en dat gaat dan in tienden van een seconde.
 - [ ] In de lijst een teller met het aantal reacties per spot.
 - [ ] Vooraf meten hoeveel reacties er in de nieuwsgroep staan, om de standaardperiode te bepalen.
-
-**Alle kenmerken van een spot in het detailvak**
-Open je een spot, dan zie je nu de afzender, het genre, de grootte en de datum. Het formaat, de bron en de taal van de spot zie je daar nog niet, terwijl de app die gegevens al heeft. Het idee: ze erbij zetten, zoals Spotweb dat doet.
-- [ ] In het vak van een geopende spot ook het formaat, de bron, de taal (ondertitels en gesproken taal) en alle genres die de afzender heeft gekozen.
-- [ ] Alleen wat de afzender bij het plaatsen heeft aangevinkt. Er wordt niets extra opgehaald.
-
-**Kolommen in de lijst zelf instellen**
-In de lijst hebben de kolommen Genre, Afzender, Grootte en Leeftijd een vaste breedte; de titel krijgt wat overblijft. Op een tablet of een kleiner scherm wil je dat soms anders. Het idee: zelf kiezen welke kolommen je ziet en hoe breed ze zijn.
-- [ ] Bij Instellingen kiezen welke kolommen je in de lijst ziet.
-- [ ] De breedte van een kolom verslepen, ook op een aanraakscherm, met een knop die de standaardbreedtes terugzet.
-- [ ] Beide staan standaard uit: wie niets instelt, houdt de lijst zoals hij nu is.
 
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
@@ -323,6 +325,7 @@ Releasevolgorde:
 5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Eerst de bèta's 9.6b2 en 9.6b4 (9.6b1 en 9.6b3 waren interne testversies), daarna 9.6 stabiel.
 6. 9.7 komt er niet als eigen versie: het logo voor de container op je NAS-dashboard zit al in 9.6.4, de andere kleine verbeteringen gaan mee in 10.0.
 7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen), met de kleine verbeteringen die voor 9.7 gepland stonden en onder Windows een ingebouwde SABnzbd. Eerst bèta 10.0b5 (10.0b1 tot en met 10.0b4 waren interne testversies), daarna 10.0 stabiel.
+8. 10.1: wensen van gebruikers voor de lijst en de geopende spot. Eerst een of meer bèta's, daarna 10.1 stabiel.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -632,6 +635,19 @@ After the built-in SABnzbd was built, the whole code was reviewed for security, 
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
 - [x] Optional built-in SABnzbd on Windows: on request Spotvervanger downloads the official SABnzbd for Windows from the SABnzbd team, sets it up with your Usenet details, and starts and stops it together with Spotvervanger. A new version of SABnzbd comes with an update of Spotvervanger. On Linux and macOS there is no built-in SABnzbd: the SABnzbd team does not make a package for those that works without installing. An existing SABnzbd keeps working on all platforms as it does now.
 
+### Version 10.1 – Requests for the list and the opened spot
+In development. The first test version, 10.1b1, is an internal test version and not public yet. The check marks below are added once a part is in a public beta.
+
+**Setting up the columns in the list yourself**
+In the list the columns Genre, Poster, Size and Age have a fixed width; the title gets what is left. On a tablet or a smaller screen you may want that differently.
+- [ ] In Settings, choose which columns you see in the list.
+- [ ] Drag the width of a column, also on a touch screen, with a button that puts the default widths back.
+- [ ] Both are off by default: if you set nothing, the list stays as it was. The choice applies per device, so you can set up a tablet differently from your PC.
+
+**Opened spot**
+- [ ] Everything the poster ticked when posting: the format, the source, the language (subtitles and spoken language) and all genres, and for music, games and applications whatever belongs to those. Nothing extra is fetched.
+- [ ] Links in comments can be clicked, just like in the description. A bare address in the text becomes a link by itself.
+
 ### Ideas
 Not scheduled yet and without a version number. An idea may end up in a new release later.
 
@@ -643,17 +659,6 @@ Right now the app only fetches comments when you press the button on a spot; for
 - [ ] In the background only the headers (which comment belongs to which spot). The text only comes in when you open a spot, and then takes tenths of a second.
 - [ ] A counter in the list with the number of comments per spot.
 - [ ] First measure how many comments the newsgroup holds, to decide the default period.
-
-**All details of a spot in the detail panel**
-When you open a spot you now see the poster, the genre, the size and the date. The format, the source and the language of the spot are not shown there yet, although the app already has them. The idea: show them as well, the way Spotweb does.
-- [ ] In the panel of an opened spot also the format, the source, the language (subtitles and spoken language) and all genres the poster chose.
-- [ ] Only what the poster ticked when posting. Nothing extra is fetched.
-
-**Setting up the columns in the list yourself**
-In the list the columns Genre, Poster, Size and Age have a fixed width; the title gets what is left. On a tablet or a smaller screen you may want that differently. The idea: choose yourself which columns you see and how wide they are.
-- [ ] In Settings, choose which columns you see in the list.
-- [ ] Drag the width of a column, also on a touch screen, with a button that puts the default widths back.
-- [ ] Both are off by default: if you set nothing, the list stays as it is now.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
@@ -675,6 +680,7 @@ Release order:
 5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Betas 9.6b2 and 9.6b4 first (9.6b1 and 9.6b3 were internal test versions), then 9.6 stable.
 6. 9.7 will not be a version of its own: the logo for the container on your NAS dashboard is already in 9.6.4, the other small improvements move into 10.0.
 7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it), with the small improvements that were planned for 9.7 and a built-in SABnzbd on Windows. Beta 10.0b5 first (10.0b1 up to and including 10.0b4 were internal test versions), then 10.0 stable.
+8. 10.1: requests from users for the list and the opened spot. First one or more betas, then stable 10.1.
 
 Further development stays dependent on user feedback and interest.
 
