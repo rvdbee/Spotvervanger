@@ -1,8 +1,10 @@
 """Sinds 9.6b2: script en opmaak krijgen een kenmerk van hun inhoud in het adres (spotapp/assets.py), zodat de browser
 na een update niet de bewaarde oude bestanden gebruikt, en antwoorden gaan verkleind naar apparaten via het netwerk
-(spotapp/compress.py)."""
+(spotapp/compress.py). Sinds 10.0 noemt de app bij elk bestand zelf het soort, wat het besturingssysteem er ook van
+zegt."""
 import hashlib
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -13,12 +15,13 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.applications import Starlette
 from starlette.responses import Response, StreamingResponse
-from starlette.routing import Route
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
 from spotapp import app as appmod
 from spotapp import spotnet
 from spotapp.app import STATIC, create_app
-from spotapp.assets import Assets
+from spotapp.assets import TYPES, Assets, Static
 from spotapp.compress import MIN_SIZE, Compress
 from spotapp.spotnet import genre_of
 
@@ -112,9 +115,11 @@ def test_windows_start_where_the_visible_screen_starts():
     # niets anders zit nog met een vast getal aan de bovenrand vast. Het kaartje bij het aanwijzen van een titel
     # (.hoverpic, sinds 10.0b5) zit niet aan een rand: het staat naast de muis, op de plek die app.js uitrekent.
     fixed = [m.group(1).strip() for m in re.finditer(r"(?m)^\s*([^{}\n]+) \{[^}]*position: fixed[^}]*\}", css)]
-    assert sorted(set(fixed)) == [".bulkbar", ".drawer", ".hoverpic", ".imgview", ".modal", ".side", ".toasts", ".vprobe",
-                                  "body.menu-open .menu-backdrop"]
+    assert sorted(set(fixed)) == [".bulkbar", ".copy-box", ".drawer", ".hoverpic", ".imgview", ".modal", ".side",
+                                  ".toasts", ".vprobe", "body.menu-open .menu-backdrop"]
     assert "top:" not in rule(css, ".hoverpic") and "inset" not in rule(css, ".hoverpic")
+    # Het tijdelijke tekstvak bij kopiëren (sinds 10.0) krijgt de cursor: staat het boven het beeld, dan schuift iOS
+    assert "top: var(--vtop);" in rule(css, ".copy-box")
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     fit = js[js.index("function fitView()"):js.index("let fitQueued")]
     assert 'top: "--vtop"' in js and 'kb: "--kb"' in js
@@ -385,6 +390,86 @@ def test_app_js_reloads_on_another_build():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     assert 'meta[name="app-build"]' in js and "if (buildChanged(st.build)) return location.reload();" in js
     assert '<meta name="app-build" content="">' in (STATIC / "index.html").read_text(encoding="utf-8")
+
+
+# ---------- het soort van elk bestand ligt vast in de app (sinds 10.0) ----------
+def static_files() -> list[str]:
+    return sorted(f.relative_to(STATIC).as_posix() for f in STATIC.rglob("*") if f.is_file())
+
+
+def fixed_type(name: str) -> str:
+    suffix = os.path.splitext(name)[1].lower()
+    assert suffix in TYPES, f"{name}: zet {suffix or 'dit soort bestand'} in TYPES (spotapp/assets.py)"
+    return TYPES[suffix]
+
+
+@pytest.fixture
+def system_says_otherwise(monkeypatch):
+    """Een systeem dat van elk bestand in static iets anders zegt: zoals het register van Windows waarin een ander
+    programma bij .js het soort text/plain heeft gezet. Python leest dat register na zijn eigen tabel, dus het wint."""
+    table = mimetypes.MimeTypes()
+    for suffix in TYPES:
+        table.add_type("text/plain", suffix)
+    monkeypatch.setattr(mimetypes, "inited", True)
+    monkeypatch.setattr(mimetypes, "_db", table)
+
+
+def test_every_static_file_has_its_type_in_the_app(app):
+    """Bij elk bestand in static noemt de app het soort uit zijn eigen tabel, ook bij een vraag naar alleen de
+    kopregels of naar een deel van het bestand. Komt er een nieuw soort bestand in static, dan hoort het in de tabel."""
+    names = static_files()
+    assert {"app.js", "login.js", "style.css", "index.html", "lang/en.json", "spotvervanger.ico"} <= set(names)
+    assert TYPES[".js"].startswith("text/javascript") and TYPES[".css"].startswith("text/css")
+    for client in (pc(app), phone(app)):
+        for name in names:
+            want, r = fixed_type(name), client.get("/static/" + name)
+            assert r.status_code == 200 and r.content == (STATIC / name).read_bytes(), name
+            assert r.headers["content-type"] == want, name
+            assert r.headers["x-content-type-options"] == "nosniff", name  # daarom moet het soort kloppen
+            assert client.head("/static/" + name).headers["content-type"] == want, name
+            part = client.get("/static/" + name, headers={"Range": "bytes=0-9"})
+            assert part.status_code == 206 and part.headers["content-type"] == want, name
+            assert part.content == (STATIC / name).read_bytes()[:10], name
+            same = client.get("/static/" + name, headers={"If-None-Match": r.headers["etag"]})
+            assert same.status_code == 304 and not same.content, name
+
+
+def test_type_does_not_follow_the_system(app, system_says_otherwise):
+    """Een pc waar het systeem .js en .css text/plain noemt, kreeg een leeg kader zonder spots: de browser weigert
+    dan het script en de opmaak. De app noemt nu zelf het soort."""
+    names = static_files()
+    # Eerst de toets of deze test iets test: zonder de tabel van de app volgt de server hier het systeem
+    plain = TestClient(Starlette(routes=[Mount("/static", StaticFiles(directory=STATIC))]))
+    for name in names:
+        assert plain.get("/static/" + name).headers["content-type"].startswith("text/plain"), name
+    for client in (pc(app), phone(app)):
+        for name in names:
+            assert client.get("/static/" + name).headers["content-type"] == fixed_type(name), name
+        # Script en opmaak gaan nog steeds verkleind naar een telefoon: dat hangt aan het soort (compress.py)
+        if client.base_url.host != "127.0.0.1":
+            assert client.get("/static/app.js").headers["content-encoding"] == "gzip"
+        html = client.get("/")
+        assert html.headers["content-type"] == "text/html; charset=utf-8" and 'src="/static/app.js?v=' in html.text
+
+
+def test_static_leaves_other_files_to_the_server(tmp_path):
+    """Alleen het soort verandert, en alleen voor wat in de tabel staat. Een hoofdletter in de naam maakt niet uit;
+    een bestand dat de tabel niet kent krijgt wat de server er zelf van maakt, en wat er niet is, is er niet."""
+    (tmp_path / "GROOT.JS").write_text("// script\n", encoding="utf-8")
+    (tmp_path / "plaatje.png").write_bytes(b"\x89PNG\r\n")
+    (tmp_path / "zonder").write_bytes(b"x")
+    ours = TestClient(Starlette(routes=[Mount("/static", Static(directory=tmp_path))]))
+    plain = TestClient(Starlette(routes=[Mount("/static", StaticFiles(directory=tmp_path))]))
+    assert ours.get("/static/GROOT.JS").headers["content-type"] == TYPES[".js"]
+    for name in ("plaatje.png", "zonder"):
+        a, b = ours.get("/static/" + name), plain.get("/static/" + name)
+        assert a.status_code == 200 and a.content == b.content, name
+        assert a.headers["content-type"] == b.headers["content-type"], name
+    for name in ("GROOT.JS", "plaatje.png"):  # verder gelijk aan de server zelf: lengte, datum, kenmerk
+        a, b = ours.get("/static/" + name), plain.get("/static/" + name)
+        assert {k: v for k, v in a.headers.items() if k != "content-type"} == \
+            {k: v for k, v in b.headers.items() if k != "content-type"}, name
+    assert ours.get("/static/weg.js").status_code == 404
 
 
 # ---------- verkleinde antwoorden via het netwerk ----------

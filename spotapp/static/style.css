@@ -54,8 +54,11 @@ a { color: var(--link); }  /* geldt ook voor bezochte links */
 .brand { font-weight: 700; font-size: 18px; white-space: nowrap; }
 .brand span { color: var(--accent); }
 .search { flex: 1; max-width: 720px; }
-.search input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.search input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+/* Alleen het zoekveld (.q-wrap), niet elk invoerveld in .search (sinds 10.0): het vakje 'Ook zoeken in
+   omschrijvingen' kreeg deze breedte ook mee. Safari op een Mac maakte het daardoor zo breed als zijn hele tekst,
+   die dan over de wachtrij heen stond, of juist zo smal dat het niet te zien was. */
+.q-wrap input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.q-wrap input:focus { outline: 2px solid var(--accent); border-color: transparent; }
 /* Kruisje om het zoekveld leeg te maken (sinds 10.0b3). Chrome, Edge en Safari zetten zelf een kruisje in een
    zoekveld, Firefox niet; dat van de browser gaat weg, zodat er overal één staat dat hetzelfde werkt. Het staat er
    alleen als er tekst in het veld staat. */
@@ -162,6 +165,10 @@ a.btn { display: inline-block; text-decoration: none; }
 /* Newznab (sinds 9.6): wat je in Sonarr invult */
 .nz-grid { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; align-items: baseline; }
 .nz-grid code { user-select: all; word-break: break-all; background: var(--chip); padding: 1px 6px; border-radius: 4px; }
+/* Het tijdelijke tekstvak waarmee copyText (app.js) kopieert op een adres zonder klembord: niet te zien, en vast
+   linksboven in beeld (--vtop: waar het beeld op een iPhone begint, zie app.js) zodat de pagina niet verschuift als
+   het de cursor krijgt. 16 px: bij kleinere letters zoomt iOS in op een veld. */
+.copy-box { position: fixed; top: var(--vtop); left: 0; width: 2em; height: 2em; padding: 0; border: 0; opacity: 0; font-size: 16px; }
 .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: -4px 0 10px; }
 .chip { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 12px; background: var(--chip);
   border: 1px solid transparent; color: var(--text); }

@@ -216,8 +216,8 @@ Geen eigen versie meer. Het logo zit al in 9.6.4; de andere kleine wensen van ge
 **Docker**
 - [x] Een logo voor de container op je NAS-dashboard (al uitgebracht in 9.6.4). CasaOS haalt het uit het compose-bestand (`x-casaos`), Unraid uit een label in het image. Gewone Docker slaat die regels over. Het pictogram staat ook als groter plaatje (256 pixels) in de repository, en de Docker-uitleg zegt hoe je het bij CasaOS en Unraid instelt.
 
-## Versie 10.0 – Native Linux-ondersteuning en een Mac-pakket (bèta)
-In bèta: [10.0b5](https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0b5), de eerste openbare bèta van 10.0. 10.0b1 tot en met 10.0b4 waren interne testversies. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS is er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs. Installeren en starten staat in [Spotvervanger op Linux en macOS](docs/linux-macos.md). De stabiele 10.0 volgt als de bèta goed bevalt.
+## Versie 10.0 – Native Linux-ondersteuning en een Mac-pakket
+Uitgebracht: eerst als bèta [10.0b5](https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0b5), daarna als [stabiele 10.0](https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0). 10.0b1 tot en met 10.0b4 waren interne testversies. Bouwt voort op de platformonafhankelijke code uit de Docker-versie (9.4). Voor macOS is er een pakket zonder Apple-ondertekening, voor Macs met Apple Silicon en voorlopig ook voor Intel-Macs. Installeren en starten staat in [Spotvervanger op Linux en macOS](docs/linux-macos.md).
 
 **Platforms**
 - [x] Native Linux AMD64 (x64) en Linux ARM64, waaronder Raspberry Pi met een 64-bits besturingssysteem, naast Windows x64, met één gezamenlijke broncode.
@@ -268,6 +268,14 @@ Na het bouwen van de ingebouwde SABnzbd is de hele code nagelopen op beveiliging
 - [x] Het ophalen kan beter tegen een Usenet-server die iets onverwachts antwoordt of die bijna stilvalt, en kleine verbeteringen aan de beveiliging.
 - [x] Meer bewaking bij elke bouw: een stijlcontrole, een snelheidstest op een grote database, de browsertests ook in WebKit (de motor van Safari) en een vaste proef met beschadigde invoer. Het gereedschap van de bouwstraat ligt vast met versies en hashes.
 
+**Opgelost** (na meldingen van gebruikers van de bèta en van 9.6.4)
+- [x] Windows: een pakket dat via een downloadprogramma als SABnzbd is binnengekomen, start weer. SABnzbd zet met zijn standaardinstellingen een extensie achter elk bestand waarvan het de soort niet kent, en pakt een zip in de download uit. De app startte daarna niet (*No module named spotapp*). Het pakket zet die namen bij het starten nu zelf terug, en de bibliotheek van Python zit er niet meer als zip in.
+- [x] De pagina blijft niet meer leeg op een Windows-pc waar het systeem scripts en opmaak als gewone tekst aanmerkt. De browser weigerde ze dan, en je zag alleen het kader zonder spots. De app zegt nu zelf van elk onderdeel van de pagina wat voor soort bestand het is.
+- [x] De pagina vraagt de stand niet opnieuw op zolang het vorige antwoord nog onderweg is. Op een trage computer stapelden de aanvragen zich op, en dan duurde bijvoorbeeld *Opslaan* bij Instellingen lang, vooral in Safari.
+- [x] Kies je een andere categorie of een ander filter, of zoek je iets, dan begint de lijst weer bovenaan in plaats van op de hoogte waar je stond.
+- [x] De knop *API-key kopiëren* bij de Newznab-API werkt ook als je de app via http op een IP-adres opent.
+- [x] Safari: het vakje *Ook zoeken in omschrijvingen* in de zoekbalk is weer een gewoon vakje.
+
 **SABnzbd (mogelijke uitbreidingen)**
 - [ ] Downloads volgen in Spotvervanger: voortgang per download, pauzeren, hervatten en annuleren, en de geschiedenis van SABnzbd met eventuele fouten.
 - [x] Optioneel een ingebouwde SABnzbd onder Windows: op verzoek haalt Spotvervanger de officiële SABnzbd voor Windows op bij het SABnzbd-team, stelt hem in met je Usenet-gegevens, en start en stopt hem samen met Spotvervanger. Een nieuwe versie van SABnzbd komt mee met een update van Spotvervanger. Onder Linux en macOS is er geen ingebouwde SABnzbd: het SABnzbd-team maakt daar geen pakket voor dat zonder installeren werkt. Een bestaande SABnzbd blijft op alle platformen gewoon werken.
@@ -308,7 +316,7 @@ Releasevolgorde:
 4. 9.5: NZBGet en NZB opslaan in een map. Eerst bèta 9.5b1, daarna 9.5 stabiel.
 5. 9.6: filters in mappen, filters overnemen uit Spotweb en Spotnet, een Newznab-API, bijwerken vanaf je telefoon en een snellere lijst. Eerst de bèta's 9.6b2 en 9.6b4 (9.6b1 en 9.6b3 waren interne testversies), daarna 9.6 stabiel.
 6. 9.7 komt er niet als eigen versie: het logo voor de container op je NAS-dashboard zit al in 9.6.4, de andere kleine verbeteringen gaan mee in 10.0.
-7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen), met de kleine verbeteringen die voor 9.7 gepland stonden en onder Windows een ingebouwde SABnzbd. Bèta 10.0b5 is uit (10.0b1 tot en met 10.0b4 waren interne testversies); daarna 10.0 stabiel.
+7. 10.0: native Linux-ondersteuning en een Mac-pakket (Apple Silicon, en Intel zolang GitHub daarop kan testen), met de kleine verbeteringen die voor 9.7 gepland stonden en onder Windows een ingebouwde SABnzbd. Eerst bèta 10.0b5 (10.0b1 tot en met 10.0b4 waren interne testversies), daarna 10.0 stabiel.
 
 Verdere ontwikkeling blijft afhankelijk van feedback en belangstelling van gebruikers.
 
@@ -554,8 +562,8 @@ No longer a version of its own. The logo is already in 9.6.4; the other small wi
 **Docker**
 - [x] A logo for the container on your NAS dashboard (already released in 9.6.4). CasaOS takes it from the compose file (`x-casaos`), Unraid from a label in the image. Plain Docker skips those lines. The icon is also in the repository as a larger picture (256 pixels), and the Docker guide explains how to set it in CasaOS and Unraid.
 
-### Version 10.0 – Native Linux support and a Mac package (beta)
-In beta: [10.0b5](https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0b5), the first public beta of 10.0. 10.0b1 up to and including 10.0b4 were internal test versions. Builds on the platform-independent code from the Docker version (9.4). For macOS there is a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs. Installing and starting is described in [Spotvervanger on Linux and macOS](docs/linux-macos.en.md). The stable 10.0 follows once the beta holds up.
+### Version 10.0 – Native Linux support and a Mac package
+Released: first as beta [10.0b5](https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0b5), then as [stable 10.0](https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0). 10.0b1 up to and including 10.0b4 were internal test versions. Builds on the platform-independent code from the Docker version (9.4). For macOS there is a package without Apple signing, for Macs with Apple Silicon and for now also for Intel Macs. Installing and starting is described in [Spotvervanger on Linux and macOS](docs/linux-macos.en.md).
 
 **Platforms**
 - [x] Native Linux AMD64 (x64) and Linux ARM64, including Raspberry Pi with a 64-bit operating system, alongside Windows x64, from one shared codebase.
@@ -606,6 +614,14 @@ After the built-in SABnzbd was built, the whole code was reviewed for security, 
 - [x] Fetching copes better with a Usenet server that answers something unexpected or that almost stalls, and small security improvements.
 - [x] More guards with every build: a style check, a speed test on a large database, the browser tests also in WebKit (the engine of Safari) and a fixed trial with damaged input. The tools of the build pipeline are pinned with versions and hashes.
 
+**Fixed** (after reports from users of the beta and of 9.6.4)
+- [x] Windows: a package that came in through a download program such as SABnzbd starts again. With its default settings SABnzbd puts an extension behind every file whose kind it does not know, and unpacks a zip inside the download. After that the app did not start (*No module named spotapp*). The package now puts those names back by itself when it starts, and Python's library is no longer in it as a zip.
+- [x] The page no longer stays empty on a Windows PC where the system marks scripts and styles as plain text. The browser then refused them, and you only saw the frame without spots. The app now states for every part of the page what kind of file it is.
+- [x] The page does not ask for the state again while the previous answer is still on its way. On a slow computer the requests piled up, and then *Save* under Settings, for example, took long, mostly in Safari.
+- [x] When you choose another category or another filter, or search for something, the list starts at the top again instead of at the height where you were.
+- [x] The *Copy API key* button of the Newznab API also works when you open the app over http on an IP address.
+- [x] Safari: the *Also search in descriptions* checkbox in the search bar is a normal checkbox again.
+
 **SABnzbd (possible extensions)**
 - [ ] Follow downloads in Spotvervanger: progress per download, pause, resume and cancel, and the SABnzbd history with any errors.
 - [x] Optional built-in SABnzbd on Windows: on request Spotvervanger downloads the official SABnzbd for Windows from the SABnzbd team, sets it up with your Usenet details, and starts and stops it together with Spotvervanger. A new version of SABnzbd comes with an update of Spotvervanger. On Linux and macOS there is no built-in SABnzbd: the SABnzbd team does not make a package for those that works without installing. An existing SABnzbd keeps working on all platforms as it does now.
@@ -646,7 +662,7 @@ Release order:
 4. 9.5: NZBGet and saving NZBs to a folder. Beta 9.5b1 first, then 9.5 stable.
 5. 9.6: filters in folders, taking over filters from Spotweb and Spotnet, a Newznab API, updating from your phone and a faster list. Betas 9.6b2 and 9.6b4 first (9.6b1 and 9.6b3 were internal test versions), then 9.6 stable.
 6. 9.7 will not be a version of its own: the logo for the container on your NAS dashboard is already in 9.6.4, the other small improvements move into 10.0.
-7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it), with the small improvements that were planned for 9.7 and a built-in SABnzbd on Windows. Beta 10.0b5 is out (10.0b1 up to and including 10.0b4 were internal test versions); then 10.0 stable.
+7. 10.0: native Linux support and a Mac package (Apple Silicon, and Intel as long as GitHub can test on it), with the small improvements that were planned for 9.7 and a built-in SABnzbd on Windows. Beta 10.0b5 first (10.0b1 up to and including 10.0b4 were internal test versions), then 10.0 stable.
 
 Further development stays dependent on user feedback and interest.
 

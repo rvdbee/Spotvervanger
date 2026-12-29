@@ -135,6 +135,22 @@ async function api(path, opts = {}) {
   }
   return data;
 }
+// Rondvragen (de status, de wachtrij, en bij Instellingen de voortgang): geen nieuwe zolang het antwoord op de vorige
+// er nog niet is (sinds 10.0). Is de app trager dan het ritme van de rondvraag (een oude of overbelaste computer),
+// dan stapelden ze zich op: een browser stuurt er hooguit zes tegelijk naar één adres, en al het andere (ook Opslaan
+// bij Instellingen) stond dan achteraan in de rij. Blijft een antwoord ROUND_WAIT lang helemaal weg, dan vragen we het
+// toch opnieuw: een aanvraag die nooit eindigt mag de rondvraag niet voor altijd stilzetten. Met anyway vragen we het
+// hoe dan ook (je komt terug naar het tabblad: wat er nog liep van voor je wegging, kan zijn blijven hangen); die
+// nieuwe vraag is dan de lopende. Alleen voor wat vanzelf gaat: wat je zelf aanklikt, vraagt altijd meteen.
+const ROUND_WAIT = 60000;
+const rounds = new Map();  // soort rondvraag -> de lopende: { since }
+function round(kind, ask, anyway = false) {
+  const now = Date.now(), last = rounds.get(kind);
+  if (last && !anyway && Math.abs(now - last.since) < ROUND_WAIT) return;  // (abs: de klok kan zijn teruggezet)
+  const mine = { since: now };
+  rounds.set(kind, mine);
+  new Promise((resolve) => resolve(ask())).finally(() => { if (rounds.get(kind) === mine) rounds.delete(kind); });
+}
 
 function toast(html, kind = "", ms = 4500) {
   const t = document.createElement("div");
@@ -328,9 +344,16 @@ $("#list-head-row").addEventListener("click", (e) => {
   const cyc = SORT_CYCLE[th.dataset.sort], i = cyc.indexOf(state.sort);
   state.sort = i === -1 ? cyc[0] : i === 0 ? cyc[1] : "new";
   renderSortHeads();
-  window.scrollTo({ top: 0 });
+  toTop();
   loadList().catch(toastError);
 });
+// Een andere lijst begint bovenaan. Bij een andere sortering was dat al zo; sinds 10.0 ook na een andere categorie
+// of een ander scherm (Series, Verstuurd, Mijn spots), een filter openen of sluiten en een zoekopdracht. Wie
+// halverwege een lange lijst stond, kreeg de nieuwe lijst anders op dezelfde hoogte te zien. Niet bij Vernieuwen,
+// verder laden of een lijst die zichzelf bijwerkt: daar blijf je staan waar je was.
+function toTop() {
+  window.scrollTo({ top: 0 });
+}
 
 function rowHtml(s, g, isVariant = false) {
   const sel = state.selected.has(s.messageid);
@@ -1514,6 +1537,7 @@ $("#cats").addEventListener("click", (e) => {
   state.category = a.dataset.cat;
   state.selected.clear();
   setView(a.dataset.view);
+  toTop();
   refreshCurrent();
   setMenu(false);
 });
@@ -1639,6 +1663,7 @@ function openFilter(id) {
   state.selected.clear();
   state.open.clear();
   setView("list");
+  toTop();
   loadList().catch(toastError);
   setMenu(false);
   ensureOptions().then(renderFilterBar).catch(() => {});
@@ -1690,6 +1715,7 @@ $("#filter-bar").addEventListener("click", (e) => {
   if (e.target.closest("[data-leave-filter]")) {
     leaveFilter();
     renderCats();
+    toTop();
     loadList().catch(toastError);
   }
 });
@@ -2129,6 +2155,7 @@ function searchNow() {
   clearTimeout(qTimer);
   state.q = $("#q").value.trim();
   if (state.view !== "list") setView("list");
+  toTop();
   loadList().catch(toastError);
 }
 $("#q").addEventListener("input", () => {
@@ -2404,9 +2431,37 @@ $("#nz-new").onclick = async (e) => {
   try { loadNewznab(await api("/api/newznab/key", { method: "POST" })); toast(esc(t("Nieuwe API-key gemaakt")), "ok"); }
   catch (err) { toastError(err); }
 };
+// Tekst naar het klembord; geeft terug of het gelukt is. De gewone weg (navigator.clipboard) bestaat alleen op een
+// veilig adres: https, of de pc zelf. Wie de app via http op een IP-adres opent (Docker, een andere computer in
+// huis) heeft hem niet: de knop hieronder kopieerde daar niets (gemeld bij bèta 10.0b5). Daar gaat het sinds 10.0 op
+// de oude manier: een tijdelijk tekstvak selecteren en de browser dat laten kopiëren. Dat mag alleen meteen in de
+// klik zelf, dus zonder eerst ergens op te wachten.
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* geweigerd: dan de oude manier proberen */ }
+  }
+  const back = document.activeElement, box = document.createElement("textarea");
+  box.value = text;
+  box.readOnly = true;                    // een telefoon schuift er geen schermtoetsenbord voor in beeld
+  box.className = "copy-box";             // niet te zien, zie style.css
+  document.body.append(box);
+  let ok = false;
+  try {
+    box.focus({ preventScroll: true });
+    box.select();
+    box.setSelectionRange(0, text.length);  // iOS selecteert een alleen-lezen vak niet met select()
+    ok = document.execCommand("copy");
+  } catch { /* dan lukt het hier niet */ }
+  box.remove();
+  if (back && back.focus) back.focus({ preventScroll: true });
+  return ok;
+}
 $("#nz-copy").onclick = async () => {
-  try { await navigator.clipboard.writeText(nz.info?.key || ""); toast(esc(t("API-key gekopieerd")), "ok"); }
-  catch { toast(esc(t("Kopiëren lukt hier niet; selecteer de key en kopieer hem zelf.")), "err"); }
+  if (await copyText(nz.info?.key || "")) toast(esc(t("API-key gekopieerd")), "ok");
+  else toast(esc(t("Kopiëren lukt hier niet; selecteer de key en kopieer hem zelf.")), "err");
 };
 
 // ---------- De ingebouwde SABnzbd (sinds 10.0, alleen als de app onder Windows draait; zie sabembed.py) ----------
@@ -2849,8 +2904,8 @@ async function loadDesc(first = false) {
   let st;
   try { st = await api("/api/desc", { background: !first }); } catch { return; }
   renderDesc(st);
-  loadIdentity();  // het aanvullen van de spotteridentiteit (zelfde ritme)
-  if (first && !descTimer) descTimer = setInterval(() => loadDesc(), 2000);
+  if (first && !descTimer) descTimer = setInterval(() => round("desc", loadDesc), 2000);
+  await loadIdentity();  // het aanvullen van de spotteridentiteit (zelfde ritme; de rondvraag wacht ook hierop)
 }
 function renderDesc(st) {
   const f = $("#settings-form");
@@ -3452,14 +3507,15 @@ function welcome() {
   loadQueue();
   // De status elke 3 seconden en de wachtrij elke 10, maar alleen zolang het tabblad te zien is (sinds 9.6b2):
   // een tabblad op de achtergrond of een telefoon in je zak vraagt niets op. Kom je terug, dan meteen weer.
+  // Sinds 10.0 wacht elke rondvraag op het antwoord op de vorige (zie round).
   const poll = () => loadStatus(null, true)
     .then(() => { if (upd.down) location.reload(); })  // de server was even weg (opnieuw gestart)
     .catch((err) => { if (err instanceof TypeError) upd.down = true; });
-  setInterval(() => { if (!document.hidden) poll(); }, 3000);
+  setInterval(() => { if (!document.hidden) round("status", poll); }, 3000);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
-    poll();
-    loadQueue();
+    round("status", poll, true);
+    round("queue", loadQueue, true);
   });
   api("/api/update", { background: true }).then((i) => {  // net bijgewerkt, of is het mislukt? (één keer per sessie melden)
     const once = (key) => {
@@ -3473,5 +3529,5 @@ function welcome() {
       toast(esc(t("Bijgewerkt naar {v}.", { v: i.version })), "ok", 8000);
     }
   }).catch(() => {});
-  setInterval(() => { if (!document.hidden) loadQueue(); }, 10000);
+  setInterval(() => { if (!document.hidden) round("queue", loadQueue); }, 10000);
 })();

@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spotvervanger – gratis open source alternatief voor Spotnet</title>
-<meta name="description" content="Spotvervanger is een gratis, snelle en open source Spotnet-client voor Windows en Docker. Spots bekijken in je browser en met één klik naar SABnzbd sturen, met herkenning van series en seizoenen. Zonder reclame of tracking.">
-<meta name="keywords" content="Spotnet, Spotnet alternatief, Spotnet vervanger, Spotnet client, Spotweb, SABnzbd, Usenet, NZB, spots, open source">
+<meta name="description" content="Spotvervanger is een gratis, snelle en open source Spotnet-client voor Windows, Linux, macOS en Docker. Spots bekijken in je browser en met één klik naar SABnzbd sturen, met herkenning van series en seizoenen. Zonder reclame of tracking.">
+<meta name="keywords" content="Spotnet, Spotnet alternatief, Spotnet vervanger, Spotnet client, Spotweb, SABnzbd, Usenet, NZB, spots, open source, Windows, Linux, macOS, Docker">
 <link rel="canonical" href="https://rvdbee.github.io/Spotvervanger/">
 <link rel="alternate" hreflang="nl" href="https://rvdbee.github.io/Spotvervanger/">
 <link rel="alternate" hreflang="en" href="https://rvdbee.github.io/Spotvervanger/en/">
@@ -18,7 +18,7 @@
 <meta property="og:locale" content="nl_NL">
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:title" content="Spotvervanger – gratis open source alternatief voor Spotnet">
-<meta property="og:description" content="Snelle Spotnet-client voor Windows en Docker: spots bekijken in je browser en met één klik naar SABnzbd. Series en seizoenen in één keer. Geen reclame, geen tracking.">
+<meta property="og:description" content="Snelle Spotnet-client voor Windows, Linux, macOS en Docker: spots bekijken in je browser en met één klik naar SABnzbd. Series en seizoenen in één keer. Geen reclame, geen tracking.">
 <meta property="og:url" content="https://rvdbee.github.io/Spotvervanger/">
 <meta property="og:image" content="https://rvdbee.github.io/Spotvervanger/assets/og-nl.jpg">
 <meta property="og:image:width" content="1200">
@@ -33,8 +33,8 @@
   "@type": "SoftwareApplication",
   "name": "Spotvervanger",
   "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Windows, Docker (Linux AMD64/ARM64)",
-  "softwareVersion": "9.6.4",
+  "operatingSystem": "Windows, Linux (x64/ARM64), macOS (Apple Silicon/Intel), Docker (Linux AMD64/ARM64)",
+  "softwareVersion": "10.0",
   "description": "Gratis open source alternatief voor de Spotnet-client: spots bekijken in je browser en met één klik naar SABnzbd sturen.",
   "url": "https://rvdbee.github.io/Spotvervanger/",
   "downloadUrl": "https://github.com/rvdbee/Spotvervanger/releases/latest",
@@ -67,11 +67,11 @@
       worden herkend, zodat je een heel seizoen of een complete serie in één keer downloadt. Snel, overzichtelijk en
       zonder reclame.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/rvdbee/Spotvervanger/releases/latest">⬇ Download voor Windows</a>
+      <a class="btn primary" href="https://github.com/rvdbee/Spotvervanger/releases/latest">⬇ Download voor Windows, Linux en Mac</a>
       <a class="btn" href="https://github.com/rvdbee/Spotvervanger">Broncode op GitHub</a>
     </div>
-    <p class="small">Nieuwste versie 9.6.4 · gratis · MIT-licentie · Python zit erin, installeren is niet nodig</p>
-    <p class="small">Nieuw in <a href="https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6">9.6</a>: je filters in mappen en overnemen uit Spotweb of Spotnet, een Newznab-API voor Sonarr, Radarr en Prowlarr, en bijwerken vanaf je telefoon. Er is ook een Docker-image voor een NAS, Raspberry Pi of server
+    <p class="small">Nieuwste versie 10.0 · gratis · MIT-licentie · Python zit erin, installeren is niet nodig</p>
+    <p class="small">Nieuw in <a href="https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0">10.0</a>: een kant-en-klaar pakket voor Linux en de Mac, en onder Windows een ingebouwde SABnzbd voor wie nog geen downloadprogramma heeft. Er is ook een Docker-image voor een NAS, Raspberry Pi of server
       (<a href="https://github.com/rvdbee/Spotvervanger/blob/main/docs/docker.md">uitleg</a>).</p>
     <figure class="shot">
       <img src="assets/lijst-nl.webp" srcset="assets/lijst-nl.webp 1360w, assets/lijst-nl-2x.webp 2720w"
@@ -101,6 +101,12 @@
     <p class="sub">Spotvervanger is een hobbyproject dat oorspronkelijk voor eigen gebruik is gemaakt. Omdat het goed
       beviel, is het nu voor iedereen beschikbaar.</p>
     <div class="grid">
+      <div class="card new"><div class="ico">💻</div><h3>Linux en Mac <span class="tag">nieuw in 10.0</span></h3>
+        <p>Een kant-en-klaar pakket voor Linux (x64 en ARM64, ook een Raspberry Pi) en voor de Mac (Apple Silicon en Intel). Python zit erin: uitpakken en starten. De app werkt zichzelf bij, net als onder Windows.</p></div>
+      <div class="card new"><div class="ico">🧩</div><h3>Ingebouwde SABnzbd <span class="tag">nieuw in 10.0</span></h3>
+        <p>Nog geen downloadprogramma? Onder Windows haalt Spotvervanger de officiële SABnzbd voor je op, stelt hem in met je Usenet-gegevens en start en stopt hem samen met de app.</p></div>
+      <div class="card new"><div class="ico">🖼</div><h3>Afbeelding bij het aanwijzen <span class="tag">nieuw in 10.0</span></h3>
+        <p>Wijs in de lijst een titel aan en je ziet de afbeelding van die spot, zonder hem te openen. Het staat standaard uit en toont alleen afbeeldingen van Usenet.</p></div>
       <div class="card new"><div class="ico">🤖</div><h3>Sonarr, Radarr en Prowlarr <span class="tag">nieuw in 9.6</span></h3>
         <p>Spotvervanger kan werken als Newznab-indexer. Sonarr, Radarr, Lidarr en Prowlarr zoeken dan zelf in je spots en halen de NZB op. Het staat standaard uit en werkt met een eigen API-key.</p></div>
       <div class="card new"><div class="ico">📁</div><h3>Filters in mappen, ook uit Spotweb en Spotnet <span class="tag">nieuw in 9.6</span></h3>
@@ -179,18 +185,24 @@
     </div>
     <div id="installeren">
       <h2>Installeren</h2>
-      <p>Je hebt een Windows-pc of een apparaat met Docker nodig, een Usenet-abonnement (bijvoorbeeld bij Eweka) en
-        <a href="https://sabnzbd.org/">SABnzbd</a>.</p>
+      <p>Je hebt een Windows-pc, een Linux-computer, een Mac of een apparaat met Docker nodig, een Usenet-abonnement
+        (bijvoorbeeld bij Eweka) en een downloadprogramma zoals <a href="https://sabnzbd.org/">SABnzbd</a>. Onder Windows
+        kan Spotvervanger SABnzbd ook zelf voor je ophalen en instellen.</p>
       <ol class="steps">
-        <li>Download de nieuwste <code>Spotvervanger-…-windows.zip</code> onder
-          <a href="https://github.com/rvdbee/Spotvervanger/releases/latest">Releases</a> en pak hem uit.</li>
-        <li>Dubbelklik op <code>start.bat</code>. Python wordt meegeleverd; je hebt geen administratorrechten nodig.</li>
-        <li>Vul bij <b>Instellingen</b> je Usenet-gegevens en SABnzbd in en klik op <b>Vernieuwen</b>.</li>
+        <li>Download onder <a href="https://github.com/rvdbee/Spotvervanger/releases/latest">Releases</a> het pakket
+          voor jouw computer en pak het uit: <code>Spotvervanger-…-windows.zip</code> voor Windows, of het pakket voor
+          Linux of de Mac (<a href="https://github.com/rvdbee/Spotvervanger/blob/main/docs/linux-macos.md#welk-bestand">welk bestand</a>).</li>
+        <li>Windows: dubbelklik op <code>start.bat</code>. Linux en Mac: start <code>start.sh</code>. Python wordt
+          meegeleverd; je hebt geen administratorrechten nodig.</li>
+        <li>Vul bij <b>Instellingen</b> je Usenet-gegevens en je downloadprogramma in en klik op <b>Vernieuwen</b>.</li>
       </ol>
-      <p>Eerst rondkijken zonder iets in te stellen? Start <code>start-demo.bat</code> voor voorbeeldspots.
-        Op een NAS, Raspberry Pi of server gebruik je Docker: zie de
+      <p>Eerst rondkijken zonder iets in te stellen? Start <code>start-demo.bat</code> (Windows) of
+        <code>start-demo.sh</code> (Linux en Mac) voor voorbeeldspots.
+        Op een NAS, Raspberry Pi of server kun je ook Docker gebruiken: zie de
         <a href="https://github.com/rvdbee/Spotvervanger/blob/main/docs/docker.md">Docker-uitleg</a>.
-        Linux en macOS werken ook met de broncode en je eigen Python. Alle details staan in de
+        Alles over Linux en de Mac, ook het eenmalig toestaan op de Mac, staat in
+        <a href="https://github.com/rvdbee/Spotvervanger/blob/main/docs/linux-macos.md">Spotvervanger op Linux en macOS</a>.
+        Alle details staan in de
         <a href="https://github.com/rvdbee/Spotvervanger#readme">handleiding</a>. Lukt iets niet? Kijk bij de
         <a href="https://github.com/rvdbee/Spotvervanger/blob/main/FAQ.md">veelgestelde vragen</a>.</p>
     </div>
@@ -199,7 +211,7 @@
 
 <section class="alt">
   <div class="wrap">
-    <h2>Volgende versies</h2>
+    <h2>Versies en plannen</h2>
     <p class="sub">Spotvervanger wordt actief ontwikkeld. Gebruikers van 9.0 of nieuwer werken rechtstreeks vanuit het
       programma bij.</p>
     <ul class="check">
@@ -208,7 +220,8 @@
         en Docker (AMD64 en ARM64).</li>
       <li><b>9.5</b> (<a href="https://github.com/rvdbee/Spotvervanger/releases/tag/v9.5">uitgebracht</a>): naast SABnzbd ook NZBGet, of de NZB opslaan in een map voor elk ander downloadprogramma.</li>
       <li><b>9.6</b> (<a href="https://github.com/rvdbee/Spotvervanger/releases/tag/v9.6">uitgebracht</a>): filters in mappen, je filters overnemen uit Spotweb of Spotnet, een Newznab-API voor Sonarr, Radarr en Prowlarr, en bijwerken vanaf je telefoon.</li>
-      <li><b>10.0</b>: officiële ondersteuning voor Linux (x64 en ARM64) en een pakket voor de Mac (Apple Silicon en Intel), naast Windows.</li>
+      <li><b>10.0</b> (<a href="https://github.com/rvdbee/Spotvervanger/releases/tag/v10.0">uitgebracht</a>): een pakket voor Linux (x64 en ARM64) en de Mac (Apple Silicon en Intel), onder Windows een ingebouwde SABnzbd, en een reeks wensen van gebruikers.</li>
+      <li><b>Ideeën voor later</b>, nog zonder versienummer: downloads volgen in de app, reacties op de achtergrond ophalen en alle kenmerken van een spot in het detailvak.</li>
     </ul>
     <p>Bekijk de volledige <a href="https://github.com/rvdbee/Spotvervanger/blob/main/ROADMAP.md">roadmap</a>.
       Feedback, tips en ideeën zijn welkom via

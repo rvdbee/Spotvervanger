@@ -193,7 +193,7 @@ file:
 
 - `latest`: the newest stable version (default);
 - `beta`: beta versions too, and the stable version as soon as it is newer;
-- a fixed version, such as `9.6`: stays until you change it yourself.
+- a fixed version, such as `10.0`: stays until you change it yourself.
 
 A new version may convert the database at its first start; with a large database that can take a few minutes (the
 health check allows 5 minutes). The app makes a backup in `data/backup` first. Back to an older version: set that
@@ -282,8 +282,8 @@ everything in it (also attached as a file to every release).
 To check:
 
 ```sh
-gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:9.6 -R rvdbee/Spotvervanger
-cosign verify ghcr.io/rvdbee/spotvervanger:9.6 \
+gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:10.0 -R rvdbee/Spotvervanger
+cosign verify ghcr.io/rvdbee/spotvervanger:10.0 \
   --certificate-identity-regexp '^https://github.com/rvdbee/Spotvervanger/.github/workflows/docker-publish.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

@@ -14,6 +14,13 @@ REM Staat het programma er helemaal? Bij een afgebroken uitpakken ontbreekt de P
 REM kwam er een onduidelijke fout (No module named spotapp). Sinds 10.0 een melding wat je moet doen.
 if not exist "app\%SPOTAPP_V%\python\python.exe" goto niet_af
 if not exist "app\%SPOTAPP_V%\spotapp\__main__.py" goto niet_af
+REM Een downloadprogramma kan het pakket na het downloaden veranderd hebben. SABnzbd zet met zijn
+REM standaardinstellingen een extensie achter elk bestand waarvan hij de extensie niet kent: python314._pth heet
+REM dan python314._pth.txt, en zonder dat bestand vindt de meegeleverde Python de app niet (No module named
+REM spotapp). Hier alleen die ene naam terugzetten; de app zet daarna bij het starten zelf de rest terug
+REM (spotapp\filenames.py). Lukt dat niet, dan een melding wat je moet doen. Sinds 10.0.
+if not exist "app\%SPOTAPP_V%\python\python3*._pth" for %%F in (app\%SPOTAPP_V%\python\python3*._pth.*) do ren "%%F" "%%~nF"
+if not exist "app\%SPOTAPP_V%\python\python3*._pth" goto veranderd
 "app\%SPOTAPP_V%\python\python.exe" -m spotapp %*
 if errorlevel 76 if not errorlevel 77 goto systeemvak
 if errorlevel 75 if not errorlevel 76 goto opnieuw
@@ -32,6 +39,25 @@ echo did not finish, or a virus scanner held files back.
 echo Unzip the zip again into an empty folder (right-click the zip, Extract All), wait until it has
 echo finished completely and then double-click start.bat. Your data is in the data folder: you can
 echo put that back afterwards.
+echo.
+goto einde
+
+:veranderd
+echo.
+echo De map app\%SPOTAPP_V%\python is niet meer zoals in het pakket: het bestand python3xx._pth ontbreekt.
+echo Waarschijnlijk heeft je downloadprogramma (zoals SABnzbd) het pakket na het downloaden veranderd, of
+echo heeft een virusscanner bestanden tegengehouden. Download Spotvervanger-...-windows.zip van
+echo.
+echo     https://github.com/rvdbee/Spotvervanger/releases
+echo.
+echo pak die uit met Windows (rechtsklik op de zip, Alles uitpakken) en dubbelklik daar op start.bat.
+echo Je gegevens staan in de map data: die kun je daarna overzetten.
+echo.
+echo Folder app\%SPOTAPP_V%\python is no longer as it was in the package: the file python3xx._pth is missing.
+echo Your download program (such as SABnzbd) probably changed the package after downloading, or a virus
+echo scanner held files back. Download Spotvervanger-...-windows.zip from the address above, unzip it with
+echo Windows (right-click the zip, Extract All) and double-click start.bat there. Your data is in the data
+echo folder: you can move that over afterwards.
 echo.
 goto einde
 

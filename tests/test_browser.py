@@ -1360,3 +1360,450 @@ def test_picture_when_pointing_comes_from_usenet_once(usenet_app, tmp_path):
     # De server kreeg elk stuk van de afbeelding precies één keer gevraagd
     bodies = sorted(c.split("<")[1].rstrip(">") for c in srv.commands if c.upper().startswith("BODY") and "-img" in c)
     assert bodies == ["w1-img1@spot.net", "w1-img2@spot.net"], srv.commands
+
+
+# Sinds 10.0: het vakje 'Ook zoeken in omschrijvingen' naast het zoekveld is een gewoon vakje. De opmaak van het
+# zoekveld (breedte 100%) gold ook voor dit vakje. Chrome maakte er toch een gewoon vakje van, maar Safari op een Mac
+# maakte het zo breed als zijn hele tekst, die daardoor over de wachtrij van SABnzbd heen stond (macOS 14), of juist
+# zo smal dat het niet te zien was (later). De instelling en het antwoord van SABnzbd worden hier onderweg nagemaakt.
+DESCBOX_JS = r"""
+const screens = [
+  { name: "pc", width: 1280, height: 800 },
+  { name: "smal", width: 950, height: 800 },
+  { name: "telefoon", width: 402, height: 874 },
+];
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.route("**/api/status*", async (route) => {
+      try {
+        const res = await route.fetch();
+        const j = await res.json();
+        j.desc_search = true;
+        await route.fulfill({ response: res, json: j });
+      } catch { /* de pagina kan intussen dicht zijn */ }
+    });
+    await page.route("**/api/queue*", (route) => route.fulfill({ json: { ok: true, client: "sabnzbd", count: 0 } }).catch(() => {}));
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForFunction(() => !document.querySelector("#q-desc-box").classList.contains("hidden")
+      && document.querySelector("#queue").textContent.trim() !== "");
+    await page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));  // de welkomstmelding
+    const seen = await page.evaluate(() => {
+      const r = (b) => Object.fromEntries(["left", "top", "right", "bottom", "width", "height"].map((k) => [k, Math.round(b[k] * 10) / 10]));
+      const box = document.querySelector("#q-desc"), label = document.querySelector("#q-desc-box");
+      // De tekst zelf, niet het label eromheen: de tekst kan buiten zijn label staan
+      const words = [...label.childNodes].find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      // Regels uit het stijlblad van de app die het vakje een breedte geven (ook binnen @media)
+      const sized = [];
+      const walk = (rules) => {
+        for (const rule of rules) {
+          if (!rule.selectorText) { if (rule.cssRules) walk(rule.cssRules); continue; }
+          if (!rule.style.width && !rule.style.minWidth) continue;
+          try { if (box.matches(rule.selectorText)) sized.push(rule.selectorText); } catch { /* geen kiezer voor matches() */ }
+        }
+      };
+      walk(document.styleSheets[0].cssRules);
+      const b = box.getBoundingClientRect(), queue = document.querySelector("#queue");
+      return { box: r(b), text: r(range.getBoundingClientRect()), label: r(label.getBoundingClientRect()),
+               search: r(document.querySelector(".search").getBoundingClientRect()),
+               field: r(document.querySelector("#q").getBoundingClientRect()),
+               queue: queue.checkVisibility() ? { ...r(queue.getBoundingClientRect()), text: queue.textContent } : null,
+               onTop: document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === box,
+               words: words.textContent.trim(), sized, inner: innerWidth };
+    });
+    await page.mouse.click(seen.box.left + seen.box.width / 2, seen.box.top + seen.box.height / 2);
+    await page.waitForFunction(() => document.querySelector("#q-desc").checked, null, { timeout: 5000 }).catch(() => {});
+    const clicked = await page.evaluate(() => ({ checked: document.querySelector("#q-desc").checked, desc: state.desc }));
+    out.push({ screen: s.name, ...seen, clicked, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_box_for_searching_descriptions_is_a_plain_box_before_its_text(demo_url, tmp_path):
+    out = _run_js(tmp_path, "vakje.js", DESCBOX_JS, demo_url)
+    assert [s["screen"] for s in out] == ["pc", "smal", "telefoon"]
+    for s in out:
+        box, text, label, search, field, queue = (s[k] for k in ("box", "text", "label", "search", "field", "queue"))
+        assert not s["errors"] and s["words"] == "Ook zoeken in omschrijvingen", s
+        # Een gewoon vakje: klein en vierkant, te zien, en geen regel van de app die het een breedte geeft
+        assert 10 <= box["width"] <= 20 and 10 <= box["height"] <= 20 and s["onTop"], (s["screen"], box)
+        assert s["sized"] == [], (s["screen"], s["sized"])
+        # De tekst staat er vlak achter op dezelfde regel. Samen blijven ze binnen hun eigen plek in de bovenbalk.
+        assert 0 <= text["left"] - box["right"] <= 16, (s["screen"], box, text)
+        assert box["top"] < text["bottom"] and text["top"] < box["bottom"], (s["screen"], box, text)
+        assert label["left"] - 1 <= box["left"] and text["right"] <= label["right"] + 1, (s["screen"], box, text, label)
+        assert label["right"] <= search["right"] + 1, (s["screen"], label, search)
+        if s["screen"] == "telefoon":  # daar staat het onder het zoekveld, en de wachtrij staat in het menu
+            assert queue is None and box["top"] >= field["bottom"] and text["right"] <= s["inner"], s
+        else:                          # naast het zoekveld, en niet tot aan (of over) de wachtrij van SABnzbd
+            assert box["left"] >= field["right"] and queue["text"] == "SAB: wachtrij leeg", s
+            assert queue["left"] - text["right"] >= 8, (s["screen"], text, queue)
+        # Aanklikken werkt
+        assert s["clicked"] == {"checked": True, "desc": True}, (s["screen"], s["clicked"])
+
+
+# Een trage computer nagemaakt (sinds 10.0): de antwoorden op de rondvragen van de pagina blijven liggen tot de test
+# ze loslaat. De klok van de pagina staat stil en gaat alleen vooruit als de test dat zegt: een minuut wachten duurt
+# hier geen minuut. Wachten op de pagina zelf gaat in de echte tijd, met de klok van node.
+ROUNDS_JS = r"""
+const KINDS = ["status", "queue", "desc", "identity"];
+const zero = () => Object.fromEntries(KINDS.map((k) => [k, 0]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+(async () => {
+  const browser = await launch();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.clock.install();
+  let hold = false, asked = zero(), most = zero(), held = [];
+  const open = zero();
+  for (const kind of KINDS) {
+    await page.route(`**/api/${kind}*`, async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const nth = ++asked[kind];
+      most[kind] = Math.max(most[kind], ++open[kind]);
+      if (hold) await new Promise((go) => held.push({ nth, go }));
+      try {
+        if (kind === "queue") await route.fulfill({ json: { ok: true, client: "sabnzbd", count: 0 } });
+        else await route.fulfill({ response: await route.fetch() });
+      } catch { /* de pagina kan intussen dicht zijn */ }
+      open[kind]--;
+    });
+  }
+  const until = async (what, fn) => {
+    for (const end = Date.now() + 15000; !(await fn()); await sleep(20)) {
+      if (Date.now() > end) throw new Error("te lang gewacht op: " + what + " " + JSON.stringify({ asked, open }));
+    }
+  };
+  // Rustig: geen aanvraag onderweg en geen rondvraag die nog loopt, twee keer achter elkaar gezien
+  const still = async () => !Object.values(open).some(Boolean) && await page.evaluate(() => rounds.size === 0);
+  const quiet = () => until("rust", async () => (await still()) && (await sleep(40), await still()));
+  const seconds = async (n) => { for (let i = 0; i < n; i++) { await page.clock.runFor(1000); await quiet(); } };
+  const count = () => { const c = { asked, most }; asked = zero(); most = zero(); return c; };
+  const settled = async () => { await sleep(400); return { ...asked }; };  // (wat er te veel zou zijn, is er dan ook)
+  const release = (which = () => true) => {
+    const go = held.filter(which);
+    held = held.filter((h) => !go.includes(h));
+    go.forEach((h) => h.go());
+  };
+
+  await page.goto(url);
+  await page.waitForSelector("#rows tr[data-mid]");
+  await until("de eerste status en wachtrij", () => asked.status >= 1 && asked.queue >= 1);
+  await page.click("#btn-settings");
+  await page.waitForSelector("#settings:not(.hidden)");
+  await until("de eerste voortgang bij Instellingen", () => asked.desc >= 1 && asked.identity >= 1);
+  await quiet();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 1000);
+  await quiet();
+  count();
+
+  // 1. Een vlotte server: een halve minuut, seconde voor seconde
+  await seconds(30);
+  const fast = count();
+
+  // 2. Een trage server: er komt geen enkel antwoord. Na een halve minuut, en na 59 seconden
+  hold = true;
+  await page.clock.runFor(30000);
+  await until("de eerste vragen aan de trage server", () => asked.status >= 1 && asked.queue >= 1 && asked.desc >= 1);
+  const slow = await settled();
+  await page.clock.runFor(29000);
+  const almost = await settled();
+  // 3. Een minuut zonder antwoord: de pagina vraagt het één keer opnieuw
+  await page.clock.runFor(11000);
+  await until("de tweede vraag na een minuut", () => asked.status >= 2 && asked.queue >= 2 && asked.desc >= 2);
+  const minute = { asked: await settled(), most: { ...most }, open: { ...open } };
+  // Het eerste antwoord komt alsnog; het tweede is nog onderweg, dus er komt geen derde vraag bij
+  release((h) => h.nth === 1);
+  await until("de identiteit na het eerste antwoord", () => asked.identity >= 1);
+  await page.clock.runFor(10000);
+  const first = await settled();
+
+  // 4. Alle antwoorden komen: daarna het gewone ritme
+  hold = false;
+  release();
+  await quiet();
+  const freed = count().asked;
+  await seconds(30);
+  const after = count();
+
+  // 5. Terug naar het tabblad terwijl de antwoorden op zich laten wachten: dat vraagt de status en de wachtrij meteen,
+  // en die nieuwe vraag is dan de lopende
+  hold = true;
+  await page.clock.runFor(10000);
+  await until("de vragen voor het terugkomen", () => asked.status >= 1 && asked.queue >= 1 && asked.desc >= 1);
+  const away = await settled();
+  const hidden = await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); return document.hidden; });
+  await until("de vragen bij het terugkomen", () => asked.status >= 2 && asked.queue >= 2);
+  const back = await settled();
+  release((h) => h.nth === 1);  // wat er al liep, komt nu binnen: de nieuwe vraag loopt nog
+  await until("de identiteit na het eerste antwoord", () => asked.identity >= 1);
+  await page.clock.runFor(30000);
+  const stay = await settled();
+  hold = false;
+  release();
+  await quiet();
+
+  await browser.close();
+  console.log(JSON.stringify({ fast, slow, almost, minute, first, freed, after, away, hidden, back, stay, errors }));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_page_waits_for_an_answer_before_it_asks_the_same_again(demo_url, tmp_path):
+    """Op een trage computer (melding bij bèta 10.0b5: een Mac die 13 seconden over elk antwoord deed) stapelden de
+    rondvragen van de pagina zich op tot de browser vol zat, en Opslaan bij Instellingen stond achteraan in de rij."""
+    out = _run_js(tmp_path, "rondvraag.js", ROUNDS_JS, demo_url)
+    assert not out["errors"], out["errors"]
+
+    def asked(status, queue, desc, identity):
+        return {"status": status, "queue": queue, "desc": desc, "identity": identity}
+
+    rhythm = {"asked": asked(10, 3, 15, 15), "most": asked(1, 1, 1, 1)}  # elke 3 s, elke 10 s, bij Instellingen elke 2 s
+    # Een vlotte server: het ritme is zoals het was, en er is er nooit meer dan één van een soort onderweg
+    assert out["fast"] == rhythm, out["fast"]
+    # Een trage server: van elke soort gaat er één de deur uit, en daar blijft het bij tot het antwoord er is
+    # (de identiteit volgt pas op het antwoord op desc)
+    assert out["slow"] == asked(1, 1, 1, 0), out["slow"]
+    assert out["almost"] == asked(1, 1, 1, 0), out["almost"]
+    # Blijft het antwoord een minuut weg, dan vraagt de pagina het één keer opnieuw, en wacht dan weer: ook als het
+    # eerste antwoord alsnog komt terwijl het tweede nog onderweg is
+    twice = asked(2, 2, 2, 0)
+    assert out["minute"] == {"asked": twice, "most": twice, "open": twice}, out["minute"]
+    assert out["first"] == asked(2, 2, 2, 1), out["first"]
+    # Komen alle antwoorden, dan volgt op elke desc zijn identiteit en loopt het gewone ritme verder
+    assert out["freed"] == asked(2, 2, 2, 2), out["freed"]
+    assert out["after"] == rhythm, out["after"]
+    # Kom je terug naar het tabblad, dan vraagt de pagina de status en de wachtrij meteen, ook als er nog een antwoord
+    # onderweg is (dat kan zijn blijven hangen toen je wegging); daarna wacht de rondvraag op dat nieuwe antwoord
+    assert out["away"] == asked(1, 1, 1, 0), out["away"]
+    assert out["hidden"] is False
+    assert out["back"] == asked(2, 2, 1, 0), out["back"]
+    assert out["stay"] == asked(2, 2, 1, 1), out["stay"]
+
+
+# Sinds 10.0: een andere lijst begint bovenaan. Gemeld bij bèta 10.0b5: wie ver naar beneden stond in Series en dan
+# Alles koos, zag de nieuwe lijst op dezelfde hoogte. Hier staat de pagina steeds 1500 punten naar beneden (de
+# bovenbalk en het menu blijven dan in beeld) en volgt er een keuze die een andere lijst geeft. Daarna wat de pagina
+# juist niet mag verplaatsen: een lijst die zichzelf bijwerkt en Vernieuwen.
+TOP_JS = r"""
+const screens = [
+  { name: "pc", width: 1280, height: 800 },
+  { name: "telefoon", width: 402, height: 874 },
+];
+const DEEP = 1500;
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const s of screens) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    // Een eigen filter dat alles toont, gemaakt zoals de pagina dat zelf doet
+    await page.evaluate(async () => {
+      setFilters(await api("/api/filters", { method: "POST", body: { name: "Alles bij elkaar" } }));
+      renderCats();
+    });
+    const y = () => page.evaluate(() => Math.round(scrollY));
+    const loaded = async () => {
+      await page.waitForTimeout(350);                         // een zoekopdracht wacht even op de volgende toets
+      await page.waitForFunction(() => document.querySelector("#list-count").textContent !== "zoeken…");
+      await page.waitForTimeout(100);
+    };
+    const down = async () => {
+      await page.evaluate((d) => window.scrollTo(0, d), DEEP);
+      await page.waitForTimeout(100);
+      return y();
+    };
+    const pick = async (sel) => {                             // een regel in het menu links (telefoon: eerst openen)
+      if (await page.isVisible("#btn-menu")) {
+        await page.click("#btn-menu");
+        await page.waitForTimeout(400);
+      }
+      await page.click("#cats " + sel);
+      await loaded();
+    };
+    const press = async (sel) => {                            // een knop die uit beeld kan staan: zonder ernaartoe te scrollen
+      await page.evaluate((q) => document.querySelector(q).click(), sel);
+      await loaded();
+    };
+    const seen = () => page.evaluate(() => ({ title: document.querySelector("#list-title").textContent, view: state.view,
+      filter: state.filter, sort: state.sort, rows: document.querySelectorAll("#rows tr[data-mid]").length }));
+    const moved = [], stayed = [];
+    const step = async (list, name, act) => {
+      const from = await down();
+      await act();
+      list.push({ name, from, to: await y(), ...(await seen()) });
+    };
+    await loaded();
+    await step(moved, "categorie", () => pick('a[data-view="list"][data-cat="series"]'));
+    await step(moved, "alles", () => pick('a[data-view="list"][data-cat=""]'));
+    await step(moved, "zoeken", async () => {
+      await page.evaluate(() => {
+        const q = document.querySelector("#q");
+        q.value = "web";
+        q.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await loaded();
+    });
+    await step(moved, "zoekveld leeg", () => press("#q-clear"));
+    await step(moved, "filter", () => pick("a[data-filter]"));
+    await step(moved, "filter sluiten", () => press("[data-leave-filter]"));
+    await step(moved, "sorteren", () => press('#list-head-row th[data-sort="title"]'));
+    await step(moved, "verstuurd", () => pick('a[data-view="history"]'));
+    await pick('a[data-view="list"][data-cat=""]');
+    await step(stayed, "de lijst werkt zichzelf bij", async () => {
+      await page.evaluate(() => loadList());
+      await loaded();
+    });
+    await step(stayed, "vernieuwen", async () => {
+      await press("#btn-sync");
+      await page.waitForTimeout(1500);
+      await loaded();
+    });
+    out.push({ screen: s.name, moved, stayed, errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_another_list_starts_at_the_top(demo_url, tmp_path):
+    out = _run_js(tmp_path, "bovenaan.js", TOP_JS, demo_url)
+    assert [s["screen"] for s in out] == ["pc", "telefoon"]
+    for s in out:
+        assert not s["errors"], s
+        moved = {m["name"]: m for m in s["moved"]}
+        assert list(moved) == ["categorie", "alles", "zoeken", "zoekveld leeg", "filter", "filter sluiten", "sorteren",
+                               "verstuurd"], list(moved)
+        for name, m in moved.items():  # steeds van ver naar beneden naar het begin van de nieuwe lijst
+            assert m["from"] == 1500 and m["to"] == 0, (s["screen"], name, m)
+        # En het is ook echt de andere lijst
+        assert moved["categorie"]["title"] == "Series" and moved["alles"]["title"] == "Alles", moved
+        assert moved["zoeken"]["title"] == 'Alles: "web"' and moved["zoekveld leeg"]["title"] == "Alles", moved
+        assert moved["filter"]["filter"] and moved["filter"]["title"] == "Alles bij elkaar", moved["filter"]
+        assert not moved["filter sluiten"]["filter"] and moved["filter sluiten"]["title"] == "Alles", moved
+        assert moved["sorteren"]["sort"] == "title" and moved["verstuurd"]["view"] == "history", moved
+        for name in ("categorie", "alles", "zoeken", "filter", "sorteren"):
+            assert moved[name]["rows"] >= 50, (s["screen"], name, moved[name])
+        # Wat de pagina zelf ververst, laat je staan waar je was
+        assert [m["name"] for m in s["stayed"]] == ["de lijst werkt zichzelf bij", "vernieuwen"]
+        for m in s["stayed"]:
+            assert m["from"] == m["to"] == 1500 and m["view"] == "list" and m["rows"] >= 50, (s["screen"], m)
+
+
+# Sinds 10.0: de knop "API-key kopiëren" (Instellingen, Newznab) werkt ook op een adres zonder klembord. Gemeld bij
+# bèta 10.0b5: via http op een IP-adres (Docker, een andere computer in huis) kopieerde de knop niets. Een browser
+# geeft een pagina het klembord (navigator.clipboard) alleen op een veilig adres: https, of de pc zelf. De test draait
+# op de pc zelf, dus hier wordt het klembord uit de pagina weggehaald voordat haar script start, zoals het op zo'n
+# adres ontbreekt. De browser meldt zelf wat hij kopieert (de gebeurtenis "copy"): dat wordt hier bijgehouden.
+COPY_JS = r"""
+const cases = [
+  { name: "zonder klembord", clipboard: "none" },      // http op een IP-adres
+  { name: "met klembord", clipboard: "works" },        // https, of de pc zelf
+  { name: "klembord weigert", clipboard: "refuses" },  // de browser staat het daar niet toe
+  { name: "niets lukt", clipboard: "none", command: "refuses" },
+];
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const c of cases) {
+    for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+      const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" });
+      await ctx.addInitScript((c) => {
+        window.__copied = [];
+        window.__written = [];
+        window.__clicked = null;
+        // Waar de cursor stond toen de klik bij de knop aankwam. Meestal op de knop zelf, maar niet overal: in WebKit
+        // op een Mac krijgt een knop de cursor niet van een muisklik
+        document.addEventListener("click", (e) => {
+          if (e.target.id === "nz-copy") window.__clicked = document.activeElement ? document.activeElement.id : null;
+        }, true);
+        const fake = { writeText: (text) => (c.clipboard === "works"
+          ? (window.__written.push(text), Promise.resolve()) : Promise.reject(new DOMException("mag niet", "NotAllowedError"))) };
+        Object.defineProperty(Navigator.prototype, "clipboard", { configurable: true, get: () => (c.clipboard === "none" ? undefined : fake) });
+        document.addEventListener("copy", () => {
+          const el = document.activeElement, look = el ? getComputedStyle(el) : null;
+          window.__copied.push({ text: el && typeof el.value === "string" ? el.value.slice(el.selectionStart, el.selectionEnd) : String(getSelection()),
+            box: !!el && el.tagName === "TEXTAREA" && el.className === "copy-box" && el.readOnly,
+            look: look ? [look.position, look.opacity, look.fontSize] : null });
+        }, true);
+        if (c.command === "refuses") document.execCommand = () => false;
+      }, c);
+      const page = await ctx.newPage();
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      await page.goto(url);
+      await page.waitForSelector("#rows tr[data-mid]");
+      await page.evaluate(() => window.scrollTo(0, 300));
+      await page.evaluate(() => document.querySelector("#btn-settings").click());
+      await page.waitForSelector("#settings:not(.hidden)");
+      await page.waitForTimeout(400);
+      if (!(await page.isChecked("#nz-on"))) await page.check("#nz-on");
+      await page.waitForSelector("#nz-info:not(.hidden)");
+      const key = await page.textContent("#nz-key");
+      const place = () => page.evaluate(() => [Math.round(scrollY), Math.round(document.querySelector("#settings").scrollTop)]);
+      const texts = () => page.evaluate(() => [...document.querySelectorAll(".toast")].map((t) => t.textContent.trim()));
+      await page.locator("#nz-copy").scrollIntoViewIfNeeded();
+      const before = { place: await place(), toasts: await texts() };
+      await page.click("#nz-copy");
+      await page.waitForTimeout(400);
+      const toasts = (await texts()).filter((t) => !before.toasts.includes(t));
+      out.push({ name: c.name, screen: s.name, keyLength: key.length, toasts, before: before.place, after: await place(),
+        clipboard: await page.evaluate(() => typeof navigator.clipboard),
+        copied: await page.evaluate((key) => window.__copied.map((x) => ({ key: x.text === key, box: x.box, look: x.look })), key),
+        written: await page.evaluate((key) => window.__written.map((x) => x === key), key),
+        left: await page.evaluate(() => document.querySelectorAll(".copy-box").length),
+        clicked: await page.evaluate(() => window.__clicked),
+        focus: await page.evaluate(() => document.activeElement && document.activeElement.id), errors });
+      await ctx.close();
+    }
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_copy_button_for_the_api_key_also_works_without_a_clipboard(demo_url, tmp_path):
+    out = _run_js(tmp_path, "kopieren.js", COPY_JS, demo_url)
+    assert [(c["name"], c["screen"]) for c in out] == [(n, s) for n in ("zonder klembord", "met klembord",
+                                                                        "klembord weigert", "niets lukt")
+                                                       for s in ("pc", "telefoon")]
+    done, failed = ["API-key gekopieerd"], ["Kopiëren lukt hier niet; selecteer de key en kopieer hem zelf."]
+    # De browser kopieerde precies de key, uit het tijdelijke tekstvak: alleen-lezen (geen schermtoetsenbord), niet te
+    # zien, vast in beeld (de pagina verschuift er niet van) en met letters waar iOS niet op inzoomt
+    via_box = [{"key": True, "box": True, "look": ["fixed", "0", "16px"]}]
+    for c in out:
+        where = (c["name"], c["screen"])
+        assert not c["errors"] and c["keyLength"] == 32, c
+        # Hoe het ook afloopt: het tekstvak is weer weg, de cursor staat waar hij bij de klik stond en er is niets
+        # verschoven. Meestal is dat op de knop; in WebKit op een Mac krijgt een knop de cursor niet van een klik
+        assert c["clicked"] is not None, c
+        assert c["left"] == 0 and c["focus"] == c["clicked"] and c["after"] == c["before"], c
+        if c["name"] == "zonder klembord":      # de melding van 10.0b5: nu wel gekopieerd
+            assert c["clipboard"] == "undefined" and c["copied"] == via_box and c["toasts"] == done, c
+        elif c["name"] == "met klembord":       # zoals het was: via het klembord van de browser, zonder tekstvak
+            assert c["written"] == [True] and c["copied"] == [] and c["toasts"] == done, c
+        elif c["name"] == "klembord weigert":   # dan alsnog met het tekstvak
+            assert c["written"] == [] and c["copied"] == via_box and c["toasts"] == done, c
+        else:                                   # en lukt ook dat niet, dan zegt de app dat
+            assert c["copied"] == [] and c["written"] == [] and c["toasts"] == failed, where
