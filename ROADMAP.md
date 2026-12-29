@@ -282,7 +282,9 @@ Nu haalt de app de reacties pas op als je bij een spot op de knop drukt; bij oud
 - [ ] Ophalen met één eigen verbinding en lage voorrang. Het wacht zolang er spots worden opgehaald of SABnzbd downloadt.
 - [ ] Op de achtergrond alleen de koppen (welke reactie bij welke spot hoort). De tekst komt pas binnen als je een spot opent, en dat gaat dan in tienden van een seconde.
 - [ ] In de lijst een teller met het aantal reacties per spot.
+- [ ] Sorteren en filteren op het aantal reacties, bijvoorbeeld om de spots met de meeste reacties bovenaan te zetten.
 - [ ] Vooraf meten hoeveel reacties er in de nieuwsgroep staan, om de standaardperiode te bepalen.
+- [ ] Vooraf meten wat het doet met de snelheid van de app: het ophalen van spots, de lijst, het zoeken en het sorteren. Pas daarna beslissen of het in een versie komt.
 
 **Alle kenmerken van een spot in het detailvak**
 Open je een spot, dan zie je nu de afzender, het genre, de grootte en de datum. Het formaat, de bron en de taal van de spot zie je daar nog niet, terwijl de app die gegevens al heeft. Het idee: ze erbij zetten, zoals Spotweb dat doet.
@@ -620,7 +622,9 @@ Right now the app only fetches comments when you press the button on a spot; for
 - [ ] Fetching over one connection of its own with low priority. It waits while spots are being fetched or SABnzbd is downloading.
 - [ ] In the background only the headers (which comment belongs to which spot). The text only comes in when you open a spot, and then takes tenths of a second.
 - [ ] A counter in the list with the number of comments per spot.
+- [ ] Sorting and filtering on the number of comments, for example to put the spots with the most comments at the top.
 - [ ] First measure how many comments the newsgroup holds, to decide the default period.
+- [ ] First measure what it does to the speed of the app: fetching spots, the list, search and sorting. Only then decide whether it goes into a version.
 
 **All details of a spot in the detail panel**
 When you open a spot you now see the poster, the genre, the size and the date. The format, the source and the language of the spot are not shown there yet, although the app already has them. The idea: show them as well, the way Spotweb does.
