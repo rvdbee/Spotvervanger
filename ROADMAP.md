@@ -297,6 +297,12 @@ Open je een spot, dan zie je nu de afzender, het genre, de grootte en de datum. 
 - [ ] In het vak van een geopende spot ook het formaat, de bron, de taal (ondertitels en gesproken taal) en alle genres die de afzender heeft gekozen.
 - [ ] Alleen wat de afzender bij het plaatsen heeft aangevinkt. Er wordt niets extra opgehaald.
 
+**Kolommen in de lijst zelf instellen**
+In de lijst hebben de kolommen Genre, Afzender, Grootte en Leeftijd een vaste breedte; de titel krijgt wat overblijft. Op een tablet of een kleiner scherm wil je dat soms anders. Het idee: zelf kiezen welke kolommen je ziet en hoe breed ze zijn.
+- [ ] Bij Instellingen kiezen welke kolommen je in de lijst ziet.
+- [ ] De breedte van een kolom verslepen, ook op een aanraakscherm, met een knop die de standaardbreedtes terugzet.
+- [ ] Beide staan standaard uit: wie niets instelt, houdt de lijst zoals hij nu is.
+
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
 - [ ] Bugfixes en prestatieverbeteringen
@@ -642,6 +648,12 @@ Right now the app only fetches comments when you press the button on a spot; for
 When you open a spot you now see the poster, the genre, the size and the date. The format, the source and the language of the spot are not shown there yet, although the app already has them. The idea: show them as well, the way Spotweb does.
 - [ ] In the panel of an opened spot also the format, the source, the language (subtitles and spoken language) and all genres the poster chose.
 - [ ] Only what the poster ticked when posting. Nothing extra is fetched.
+
+**Setting up the columns in the list yourself**
+In the list the columns Genre, Poster, Size and Age have a fixed width; the title gets what is left. On a tablet or a smaller screen you may want that differently. The idea: choose yourself which columns you see and how wide they are.
+- [ ] In Settings, choose which columns you see in the list.
+- [ ] Drag the width of a column, also on a touch screen, with a button that puts the default widths back.
+- [ ] Both are off by default: if you set nothing, the list stays as it is now.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
