@@ -1344,6 +1344,11 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise HTTPException(404, tr("Spot niet gevonden"))
         out = slim(s, svc.prefs())
         out.update(db.spot_identity(s))  # spotter-ID en of de handtekening klopt (sinds 9.3b5)
+        # Alle kenmerken die de afzender aanvinkte (sinds 10.1), vertaald voor deze aanvraag. Uit de database: er wordt
+        # niets extra voor opgehaald, en ze staan er dus ook als de server het bericht zelf niet (meer) heeft.
+        if isinstance(s.get("subcats"), dict):
+            out["details"] = [[tr(label), [tr(n) for n in names]]
+                              for label, names in spotnet.details_of(s.get("hcat") or 0, s["subcats"])]
         try:
             full = svc.spot_full(messageid)
             if out.get("fingerprint"):  # sinds 9.6b3: ook het bericht zelf nagekeken (spotnet.check_message)

@@ -21,9 +21,7 @@ import re
 from . import spotnet
 from .i18n import N_, tr
 
-# Welke soort spot (spotnet.POST_KINDS) bij een categorie hoort: daarvan komen de subcategorieën
-CATEGORY_KIND = {"films": "film", "series": "serie", "boeken": "boek", "erotiek": "erotiek", "muziek": "muziek",
-                 "spellen": "spel", "applicaties": "applicatie"}
+CATEGORY_KIND = spotnet.CATEGORY_KIND
 # Ingebouwde pictogrammen: alleen deze (geen vrije tekst, geen afbeeldingen van buiten)
 ICONS = ["", "⭐", "❤️", "🔥", "🎬", "📺", "🍿", "🕵️", "👻", "🚀", "🤣", "🌍", "🐾", "⚽", "👶", "📚", "🎵", "🎸",
          "🎧", "🎮", "💻", "📷", "🎄", "🇳🇱", "🔞", "📌"]

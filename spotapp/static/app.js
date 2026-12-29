@@ -355,6 +355,173 @@ function toTop() {
   window.scrollTo({ top: 0 });
 }
 
+// ---------- Kolommen in de lijst zelf instellen (sinds 10.1) ----------
+// Twee keuzes bij Instellingen, allebei standaard uit: zelf kiezen welke kolommen je ziet, en de breedte van een kolom
+// verslepen. Ze gelden per apparaat (localStorage, net als Varianten samenvoegen): op een tablet wil je iets anders zien
+// dan op een breed scherm. De titel, het vinkje en de knop om te versturen staan er altijd. Op een telefoon (tot 600 px)
+// heeft de lijst een eigen indeling zonder kolommen en doet dit niets. Staat een keuze uit, dan is de lijst precies zoals
+// hij zonder deze functie was; wat je had ingesteld blijft bewaard voor als je hem weer aanzet.
+const COLS_KEY = "spotapp-cols";
+const COLS = { genre: { width: 120, min: 50 }, poster: { width: 120, min: 50 }, size: { width: 80, min: 56 },
+  age: { width: 135, min: 56 } };       // width: de standaardbreedte, dezelfde als in style.css
+const COL_NAMES = Object.keys(COLS), COL_MAX = 600;
+const TITLE_MIN = 100;                  // zoveel blijft er minstens over voor de titel
+const cols = { own: false, show: null, drag: false, w: {} };  // show: null = nog nooit zelf gekozen
+try {  // wat er bewaard is: alleen overnemen wat klopt
+  const saved = JSON.parse(localStorage.getItem(COLS_KEY)) || {};
+  cols.own = saved.own === true;
+  cols.drag = saved.drag === true;
+  if (Array.isArray(saved.show)) cols.show = COL_NAMES.filter((c) => saved.show.includes(c));
+  for (const c of COL_NAMES) {
+    const w = saved.w?.[c];
+    if (Number.isFinite(w)) cols.w[c] = Math.round(Math.min(COL_MAX, Math.max(COLS[c].min, w)));
+  }
+} catch { /* leeg */ }
+function saveCols() {
+  try { localStorage.setItem(COLS_KEY, JSON.stringify(cols)); } catch { /* dan alleen voor nu */ }
+}
+const listTable = $("#view-list table.spots");
+const colHead = (c) => $(`#list-head-row th.c-${c}`);
+const colsShown = () => COL_NAMES.filter((c) => colHead(c).offsetWidth > 0);
+const colWant = (c) => cols.w[c] || COLS[c].width;
+
+// De breedtes in de lijst: wat je hebt ingesteld, zolang er genoeg voor de titel overblijft. Is het scherm daar te smal
+// voor (gedraaide tablet, kleiner venster), dan worden de kolommen naar verhouding smaller. Je eigen breedtes blijven
+// bewaard en zijn terug zodra er weer plek is.
+function layoutCols() {
+  if (!cols.drag || !listTable.offsetWidth) return;     // uit, of de lijst is nu niet in beeld
+  const shown = colsShown();
+  const fixed = $("#list-head-row th.c-chk").offsetWidth + $("#list-head-row th.c-act").offsetWidth;
+  const room = listTable.clientWidth - fixed - TITLE_MIN;
+  const total = shown.reduce((n, c) => n + colWant(c), 0), least = shown.reduce((n, c) => n + COLS[c].min, 0);
+  const part = total <= room ? 1 : Math.max(0, (room - least) / (total - least));
+  for (const c of shown) setCol(c, Math.floor(COLS[c].min + (colWant(c) - COLS[c].min) * part));
+}
+function setCol(c, w) {
+  listTable.style.setProperty(`--w-${c}`, w + "px");
+  $(".col-grip", colHead(c))?.setAttribute("aria-valuenow", w);
+}
+const colsWatch = window.ResizeObserver ? new ResizeObserver(layoutCols) : null;
+
+// Alles volgens de twee keuzes neerzetten: bij het openen van de pagina, na Opslaan en na terugzetten.
+function applyCols() {
+  listTable.classList.toggle("own-cols", cols.own);
+  listTable.classList.toggle("drag-cols", cols.drag);
+  for (const c of COL_NAMES) {
+    listTable.classList.toggle("hide-" + c, cols.own && !!cols.show && !cols.show.includes(c));
+    listTable.style.removeProperty(`--w-${c}`);
+    const head = colHead(c), grip = $(".col-grip", head);
+    if (grip) head.removeChild(grip);
+    if (cols.drag) head.append(colGrip(c));
+  }
+  colsWatch?.disconnect();
+  if (cols.drag) colsWatch?.observe(listTable);
+  layoutCols();
+}
+
+// Het streepje links van een kolomkop, te verslepen met de muis, een vinger of een pen (en met de pijltjestoetsen). De
+// kolom rechts ervan wordt breder of smaller; de titel geeft of krijgt de ruimte, en wat verder naar rechts staat, blijft
+// staan. Tijdens het slepen schuift een lijn mee en verandert de lijst zelf pas als je loslaat: een lange lijst opnieuw
+// indelen kost te veel tijd om het bij elke beweging te doen (gemeten: 40 ms bij 500 rijen, 400 ms bij 5.000). Een tik
+// zonder slepen is een gewone klik op de kop en sorteert dus.
+function colGrip(c) {
+  const g = document.createElement("span");
+  g.className = "col-grip";
+  g.tabIndex = 0;
+  g.title = t("Versleep om de kolom breder of smaller te maken");
+  g.setAttribute("role", "separator");
+  g.setAttribute("aria-orientation", "vertical");
+  g.setAttribute("aria-label", t("Breedte van de kolom {name}", { name: colHead(c).firstChild.textContent.trim() }));
+  g.setAttribute("aria-valuemin", COLS[c].min);
+  g.setAttribute("aria-valuemax", COL_MAX);
+  let from = null, moved = false;
+  const line = document.createElement("div");
+  line.className = "col-line";
+  const now = () => {  // hoe breed de kolom is, en hooguit kan worden (dan is de titel op zijn smalst)
+    const width = colHead(c).offsetWidth, title = $('#list-head-row th[data-sort="title"]').offsetWidth;
+    return { width, max: Math.max(width, Math.min(COL_MAX, width + title - TITLE_MIN)) };
+  };
+  const settle = () => {  // waren de kolommen naar verhouding smaller gemaakt, dan gaat het verder met wat je ziet
+    for (const x of colsShown()) if (colHead(x).offsetWidth !== colWant(x)) cols.w[x] = colHead(x).offsetWidth;
+  };
+  const resize = (w, max) => { cols.w[c] = Math.round(Math.min(max, Math.max(COLS[c].min, w))); };
+  g.addEventListener("pointerdown", (e) => {
+    if (e.button || from) return;
+    moved = false;
+    from = { id: e.pointerId, x: e.clientX, left: colHead(c).getBoundingClientRect().left, ...now() };
+    try { g.setPointerCapture(e.pointerId); } catch { /* dan volgt het streepje zolang je erop blijft */ }
+  });
+  g.addEventListener("pointermove", (e) => {
+    if (!from || e.pointerId !== from.id) return;
+    const by = from.x - e.clientX;
+    if (!moved) {
+      if (Math.abs(by) < 4) return;                      // een tik beweegt altijd een beetje
+      moved = true;
+      settle();
+      document.body.classList.add("col-drag");
+      line.style.top = listTable.getBoundingClientRect().top + scrollY + "px";
+      line.style.height = listTable.offsetHeight + "px";
+      document.body.append(line);
+    }
+    resize(from.width + by, from.max);
+    line.style.left = from.left + scrollX - (cols.w[c] - from.width) + "px";
+  });
+  const end = (e) => {
+    if (!from || e.pointerId !== from.id) return;
+    from = null;
+    document.body.classList.remove("col-drag");
+    if (!moved) return;
+    document.body.removeChild(line);
+    setCol(c, cols.w[c]);
+    saveCols();
+  };
+  g.addEventListener("pointerup", end);
+  g.addEventListener("pointercancel", end);
+  // Na het slepen geeft de browser ook nog een klik: die mag niet sorteren
+  g.addEventListener("click", (e) => { if (moved) e.stopPropagation(); moved = false; });
+  g.addEventListener("keydown", (e) => {
+    const step = { ArrowLeft: 10, ArrowRight: -10 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const { width, max } = now();
+    settle();
+    resize(width + step, max);
+    setCol(c, cols.w[c]);
+    saveCols();
+  });
+  return g;
+}
+
+// De keuzes in het venster Instellingen. Ze gaan in bij Opslaan; alleen terugzetten werkt meteen.
+function syncColBoxes() {
+  $("#cols-pick").classList.toggle("hidden", !$("#cols-own").checked);
+  $("#cols-drag-more").classList.toggle("hidden", !$("#cols-drag").checked);
+}
+function loadColBoxes() {
+  // Nog nooit zelf gekozen: aangevinkt staat wat dit scherm nu laat zien (tot 900 px breed alleen de leeftijd)
+  const show = cols.show || (matchMedia("(max-width: 900px)").matches ? ["age"] : COL_NAMES);
+  $("#cols-own").checked = cols.own;
+  $("#cols-drag").checked = cols.drag;
+  for (const el of $$("#cols-pick [data-col]")) el.checked = show.includes(el.dataset.col);
+  $("#cols-reset-res").textContent = "";
+  syncColBoxes();
+}
+function readColBoxes() {
+  cols.own = $("#cols-own").checked;
+  cols.drag = $("#cols-drag").checked;
+  if (cols.own) cols.show = $$("#cols-pick [data-col]").filter((el) => el.checked).map((el) => el.dataset.col);
+  saveCols();
+  applyCols();
+}
+$("#cols-own").addEventListener("change", syncColBoxes);
+$("#cols-drag").addEventListener("change", syncColBoxes);
+$("#cols-reset").addEventListener("click", () => {
+  cols.w = {};
+  saveCols();
+  applyCols();
+  $("#cols-reset-res").textContent = t("De kolommen hebben weer hun standaardbreedte.");
+});
+
 function rowHtml(s, g, isVariant = false) {
   const sel = state.selected.has(s.messageid);
   const newOthers = isVariant ? 0 : g.variants.slice(1).filter(isNew).length;
@@ -787,6 +954,14 @@ function spotterRow(s) {
   return `<div>${esc(t("Spotter-ID"))}</div><div>${txt}</div>`;
 }
 
+// Alle kenmerken die de afzender bij het plaatsen aanvinkte (sinds 10.1): formaat, bron, taal, alle genres en wat er
+// verder bij de soort spot hoort. De server stuurt ze mee als de spot opengaat (details, al vertaald); tot die er zijn,
+// staat hier het genre uit de lijst, met hooguit twee namen.
+function featureRows(s) {
+  const row = (label, value) => `<div>${esc(label)}</div><div>${esc(value) || "-"}</div>`;
+  return s.details?.length ? s.details.map(([label, names]) => row(label, names.join(", "))).join("") : row(t("Genre"), tGenre(s.genre));
+}
+
 // external: een plaatje op een andere website dat niet vanzelf geladen wordt (instelling 'Alleen afbeeldingen
 // van Usenet'). Alleen een link: wie erop klikt, kiest er zelf voor die website te bezoeken.
 function detailHead(s, image, external = "") {
@@ -796,7 +971,7 @@ function detailHead(s, image, external = "") {
       <a href="${esc(external)}" target="_blank" rel="noopener noreferrer">${esc(t("Toch bekijken"))}</a></p>` : "";
   return `<h3>${esc(s.title)}</h3><div>${badges(s)}</div>
     <div class="d-top ${image ? "" : "noimg"}">${img}<div>
-      <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div>${spotterRow(s)}<div>${esc(t("Genre"))}</div><div>${esc(tGenre(s.genre)) || "-"}</div>
+      <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div>${spotterRow(s)}${featureRows(s)}
       <div>${esc(t("Grootte"))}</div><div>${fmtSize(s.size) || "-"}</div><div>${esc(t("Geplaatst"))}</div><div>${fmtFull(s.stamp)}</div>
       ${s.tag ? `<div>${esc(t("Tag"))}</div><div>${esc(s.tag)}</div>` : ""}</div>
       <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ ${esc(dlTo())}</button>
@@ -829,15 +1004,32 @@ function bbcode(html) {
 // en uitlijning vallen weg; de tekst ertussen blijft staan. Werkt net als bbcode() op al ontsnapte tekst.
 // Sinds 10.0b3 komt een link er als laatste in: eerst staat er een merkteken op zijn plek (twee tekens die in de
 // tekst zelf niet voorkomen: ze worden er vooraf uit gehaald), zodat de overige opmaak nooit binnen het adres werkt.
+// Sinds 10.1 ook voor de tekst van een reactie, en een los adres in de tekst (http://... of https://..., zonder codes)
+// wordt vanzelf een link. Zo'n los adres loopt tot een spatie, een haak of een aanhalingsteken; leestekens aan het
+// eind horen bij de zin en niet bij het adres, net als een sluithaakje waar in het adres geen openingshaakje bij hoort.
 const DESC_URL = /\[url(?:=(?:&quot;)?([^\]]*?)(?:&quot;)?)?\]([\s\S]*?)\[\/url\]/gi;
 const DESC_DROP = /\[\/?(?:color|size|font|center|left|right|align)(?:=[^\]]*)?\]/gi;
+const BARE_URL = /https?:\/\/(?:(?!&(?:quot|lt|gt|#39);)[^\s[\]\uE000\uE001])+/gi;
+function bareEnd(url) {  // waar het adres ophoudt (&amp; op het eind is een echt teken, geen leesteken)
+  let n = url.length, loose = url.split(")").length - url.split("(").length;  // zoveel sluithaakjes te veel
+  while (/[.,:!?]/.test(url[n - 1]) || (url[n - 1] === ")" && loose-- > 0)
+         || (url[n - 1] === ";" && !/&\w+;$/.test(url.slice(Math.max(0, n - 8), n)))) n--;
+  return n;
+}
 function descHtml(text) {
   const links = [];
+  const keep = (url, shown) => {
+    links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${shown}</a>`);
+    return `\uE000${links.length - 1}\uE001`;
+  };
   const html = esc(String(text ?? "").replace(/[\uE000\uE001]/g, "")).replace(DESC_DROP, "").replace(DESC_URL, (m, addr, label) => {
     const url = (addr || label).trim(), shown = label.trim();
     if (!/^https?:\/\/\S+$/i.test(url)) return shown || url;
-    links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${addr && shown ? bbcode(smileys(shown)) : url}</a>`);
-    return `\uE000${links.length - 1}\uE001`;
+    return keep(url, addr && shown ? bbcode(smileys(shown)) : url);
+  }).replace(BARE_URL, (m, at, all) => {
+    const url = m.slice(0, bareEnd(m));
+    if (!/^https?:\/\/[^/]/i.test(url) || /\w/.test(all[at - 1] || "")) return m;
+    return keep(url, url) + m.slice(url.length);
   });
   return bbcode(smileys(html)).replace(/\uE000(\d+)\uE001/g, (m, i) => links[i]);
 }
@@ -852,7 +1044,7 @@ function commentsHtml(info, { busy = false, error = "" } = {}) {
       <div class="cmt-h"><b>${esc(c.poster || t("Onbekend"))}</b> <span class="muted">${fmtAge(c.stamp)}</span>
         ${c.rating ? `<span class="rate" title="${esc(t("Waardering {n} van 10", { n: c.rating }))}">★ ${c.rating}</span>` : ""}
         <span class="cmt-act"><button type="button" class="icon-btn" data-reply="${i}">↩ ${esc(t("Beantwoorden"))}</button><button type="button" class="icon-btn" data-quote="${i}">❝ ${esc(t("Citeren"))}</button></span></div>
-      ${c.body ? `<div class="cmt-b">${bbcode(smileys(esc(c.body)))}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
+      ${c.body ? `<div class="cmt-b">${descHtml(c.body)}</div>` : `<div class="cmt-b muted">${esc(t("(lege reactie)"))}</div>`}
     </div>`).join("");
   const muted = (text) => `<p class="muted">${esc(text)}</p>`;
   if (busy) body = muted(t("Reacties zoeken op de server…")) + body;
@@ -2396,6 +2588,7 @@ async function openSettings() {
   loadDesc(true);
   loadXferState();
   loadNewznab();
+  loadColBoxes();
   $("#settings").classList.remove("hidden");
 }
 
@@ -2814,6 +3007,7 @@ $("#settings-form").addEventListener("submit", async (e) => {
       return;
     }
     saved = await saveSettings();
+    readColBoxes();  // de kolommen (sinds 10.1): alleen voor dit apparaat, dus niet naar de server
   } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = t("Opslaan"); }
   if (await secretForgotten(saved)) return;
   const f = $("#settings-form");
@@ -3493,11 +3687,13 @@ function welcome() {
 }
 (async function init() {
   renderSortHeads();
+  applyCols();
   focusSearch();  // in het Nederlands staat de pagina er al (de server laat i18n-wait dan weg)
   const status = api("/api/status");  // taal, status en lijst tegelijk ophalen
   status.catch(() => {});  // een fout komt via loadStatus
   booted = loadLanguage().then(() => {
     document.body.classList.remove("i18n-wait");
+    if (cols.drag) applyCols();  // de streepjes nog eens, nu met vertaalde tekst
     focusSearch();
     return loadStatus(status);
   }).catch(toastError);
