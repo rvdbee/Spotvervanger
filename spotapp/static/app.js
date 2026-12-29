@@ -1684,6 +1684,7 @@ function refreshCurrent() {
 const hiddenCat = (k) => k === "erotiek" && !!state.status?.hide_erotiek_all;
 const notInAll = (k) => k === "erotiek" && !!(state.status?.hide_erotiek || state.status?.hide_erotiek_all);
 
+let catsHtml = "";
 function renderCats() {
   const st = state.status;
   if (!st) return;
@@ -1705,13 +1706,17 @@ function renderCats() {
       <span class="lbl"><span class="fo-arrow">${open ? "▾" : "▸"}</span><span class="f-ico">${esc(d.icon || "📁")}</span>${esc(d.name)}</span><span class="n">${open ? "" : nnHtml(nn, 1000)}<span class="f-edit" data-edit-folder="${d.id}" title="${esc(t("Map bewerken"))}">✎</span></span></a>`
       + (open ? `<div class="fo-kids">${fs.map(fitem).join("") || `<span class="f-empty muted">${esc(t("Lege map"))}</span>`}</div>` : "");
   };
-  $("#cats").innerHTML = item("", t("Alles"), sum(st.counts), sum(nc))
+  const html = item("", t("Alles"), sum(st.counts), sum(nc))
     + Object.entries(st.labels).filter(([k]) => !hiddenCat(k)).map(([k, l]) => item(k, t(l), st.counts[k], nc[k])).join("")
     + `<div class="cats-head"><span>${esc(t("Mijn filters"))}</span><span><button type="button" class="icon-btn fo-new" data-new-folder title="${esc(t("Nieuwe map"))}">📁</button><button type="button" class="icon-btn" data-new-filter title="${esc(t("Nieuw filter"))}">+</button></span></div>`
     + (state.filters.length || state.folders.length ? state.folders.map(folderItem).join("") + inFolder(0).map(fitem).join("")
       : `<a href="#" class="f-empty muted" data-new-filter>${esc(t("Nog geen filters. Maak er een met +"))}</a>`)
     + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history")
     + item("", t("Mijn spots"), "", 0, "own");
+  // Alleen opnieuw als er iets veranderd is (sinds 10.1, zoals renderFilterBar al deed). De status komt elke 3 seconden:
+  // viel dat precies tussen het indrukken en loslaten van de muis, dan was de regel onder de muis vervangen en deed de
+  // klik niets.
+  if (html !== catsHtml) $("#cats").innerHTML = catsHtml = html;
 }
 $("#cats").addEventListener("click", (e) => {
   if (e.target.closest("[data-new-filter]")) { e.preventDefault(); return openFilterDialog(0); }

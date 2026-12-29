@@ -1723,6 +1723,52 @@ def test_another_list_starts_at_the_top(demo_url, tmp_path):
             assert m["from"] == m["to"] == 1500 and m["view"] == "list" and m["rows"] >= 50, (s["screen"], m)
 
 
+# Sinds 10.1: de pagina vraagt elke 3 seconden de status op en tekende daarbij het menu links opnieuw. Viel dat tussen het
+# indrukken en loslaten van de muis, dan ging de klik verloren (gezien in de bouw van 10.1b1: na een klik op Alles stond
+# Verstuurd er nog). Hier komt de status precies op dat moment binnen. Verandert er wel iets, dan is dat ook te zien.
+CLICK_JS = r"""
+(async () => {
+  const browser = await launch();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" })).newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  let more = 0;
+  await page.route("**/api/status*", async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    j.counts = { ...j.counts, films: (j.counts.films || 0) + more };
+    await route.fulfill({ response: res, json: j });
+  });
+  await page.goto(url);
+  await page.waitForSelector("#rows tr[data-mid]");
+  const views = [];
+  for (const sel of ['[data-view="history"]', '[data-view="list"][data-cat=""]', '[data-view="own"]', '[data-view="list"][data-cat="films"]']) {
+    const box = await page.locator("#cats a" + sel).boundingBox();
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.evaluate(() => loadStatus(null, true));
+    await page.mouse.up();
+    views.push(await page.evaluate(() => [state.view, state.category, document.querySelector("#cats a.on .lbl").textContent]));
+  }
+  const films = () => page.evaluate(() => parseInt(document.querySelector('#cats a[data-cat="films"] .n').lastChild.textContent, 10));
+  const before = await films();
+  more = 7;
+  await page.evaluate(() => loadStatus(null, true));
+  const after = await films();
+  await page.unrouteAll({ behavior: "ignoreErrors" });   // er kan nog een rondvraag onderweg zijn
+  await browser.close();
+  console.log(JSON.stringify({ views, before, after, errors }));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_click_in_the_menu_survives_the_status_poll(demo_url, tmp_path):
+    out = _run_js(tmp_path, "menuklik.js", CLICK_JS, demo_url)
+    assert not out["errors"], out["errors"]
+    assert out["views"] == [["history", "", "Verstuurd"], ["list", "", "Alles"], ["own", "", "Mijn spots"],
+                            ["list", "films", "Films"]], out["views"]
+    assert out["after"] == out["before"] + 7, out
+
+
 # Sinds 10.0: de knop "API-key kopiëren" (Instellingen, Newznab) werkt ook op een adres zonder klembord. Gemeld bij
 # bèta 10.0b5: via http op een IP-adres (Docker, een andere computer in huis) kopieerde de knop niets. Een browser
 # geeft een pagina het klembord (navigator.clipboard) alleen op een veilig adres: https, of de pc zelf. De test draait
