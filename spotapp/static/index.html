@@ -228,6 +228,21 @@
         <label class="chk"><input name="hover_image" type="checkbox"> Afbeelding tonen als je een titel aanwijst</label>
         <p class="hint">Blijf je in de lijst met de muis even op een titel staan, dan verschijnt de afbeelding van de spot. Spotvervanger haalt die op bij je Usenet-server, net als bij het openen van een spot: daarom staat dit standaard uit. Het werkt alleen voor afbeeldingen die op Usenet staan, en niet met de keuze Geen afbeeldingen. Op een telefoon of tablet zonder muis verandert er niets.</p>
       </fieldset>
+      <fieldset id="cols-box"><legend>Kolommen in de lijst</legend>
+        <label class="chk"><input id="cols-own" type="checkbox"> Zelf kiezen welke kolommen je ziet</label>
+        <div id="cols-pick" class="cols-pick hidden">
+          <label class="chk"><input type="checkbox" data-col="genre"> Genre</label>
+          <label class="chk"><input type="checkbox" data-col="poster"> Afzender</label>
+          <label class="chk"><input type="checkbox" data-col="size"> Grootte</label>
+          <label class="chk"><input type="checkbox" data-col="age"> Leeftijd</label>
+        </div>
+        <label class="chk"><input id="cols-drag" type="checkbox"> Kolommen breder of smaller maken door te slepen</label>
+        <div id="cols-drag-more" class="hidden">
+          <p class="hint">In de lijst staat dan links van elke kolomkop een streepje. Versleep dat met de muis of met je vinger; de titel krijgt of geeft de ruimte.</p>
+          <p><button type="button" class="btn small" id="cols-reset">Standaardbreedtes terugzetten</button> <span id="cols-reset-res" class="muted small"></span></p>
+        </div>
+        <p class="hint">Dit geldt alleen voor dit apparaat, zodat je op een tablet iets anders kunt kiezen dan op je pc. Op een telefoon heeft de lijst een eigen indeling zonder kolommen.</p>
+      </fieldset>
       <fieldset id="desc-box"><legend>Zoeken in omschrijvingen</legend>
         <label class="chk"><input name="desc_search" type="checkbox"> Zoeken in omschrijvingen inschakelen</label>
         <p class="hint">Spotvervanger haalt dan op de achtergrond de omschrijvingen van spots op en zet ze in een aparte zoekdatabase. Daarna staat in de zoekbalk het vinkje Ook zoeken in omschrijvingen. Het gewone ophalen van spots en je downloads in SABnzbd of NZBGet gaan altijd voor.</p>

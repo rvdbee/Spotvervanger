@@ -81,6 +81,9 @@ try { pw = require("playwright"); } catch { pw = require("playwright-core"); }
 const engine = process.env.SPOTAPP_TEST_ENGINE || "chromium";
 const exe = process.env.SPOTAPP_TEST_CHROME;
 const launch = () => pw[engine].launch(engine === "chromium" && exe ? { executablePath: exe, args: ["--no-sandbox"] } : {});
+// Wachten tot de browser echt opnieuw getekend heeft: pas dan komen de meldingen 'er is gescrold' en 'de maat is anders'
+// bij de pagina. Een vaste wachttijd is op een drukke testcomputer soms te kort (gezien bij de bouw van 10.1b1).
+const frame = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 """
 
 
@@ -254,6 +257,9 @@ DETAIL_JS = r"""
 const TEXT = 'Mooi [b]vet[/b] en [url=https://example.org/a?b=1&c=2]een link[/url][br]regel twee '
   + '[url]javascript:alert(1)[/url] [url="http://example.org/q"]aanhaling[/url] [COLOR=red]rood[/COLOR] '
   + '<img src=x onerror="window.hacked=1"> [url=https://example.org/"onmouseover="window.hacked=2]x[/url]';
+// Sinds 10.1: ook links in een reactie, en een los adres in de tekst wordt vanzelf een link
+const COMMENT = 'Kwam toch binnen, zie [url=https://example.org/uitleg]de uitleg[/url] [size=4]of[/size] https://example.org/a_(b)?x=1&y=2. '
+  + '(http://example.org/los) "http://example.org/q", [b]http://example.org/vet[/b] nohttp://example.org/ javascript:alert(1) http://';
 (async () => {
   const browser = await launch();
   // De meldingen worden in het Nederlands nagekeken, dus de taal van de browser staat vast
@@ -268,7 +274,7 @@ const TEXT = 'Mooi [b]vet[/b] en [url=https://example.org/a?b=1&c=2]een link[/ur
   const stored = (at, list) => ({ comments: list, pending: 0, fetched_at: at, complete: true });
   await page.route("**/api/comments/**", async (route) => {
     if (route.request().method() === "POST") { posts++; return route.abort("connectionreset"); }
-    if (mode === "found") return route.fulfill({ json: stored(Math.floor(Date.now() / 1000), [{ poster: "Piet", stamp: 1700000000, rating: 0, body: "Kwam toch binnen" }]) });
+    if (mode === "found") return route.fulfill({ json: stored(Math.floor(Date.now() / 1000), [{ poster: "Piet", stamp: 1700000000, rating: 0, body: COMMENT }]) });
     if (mode === "broken") return route.fulfill({ status: 502, json: { detail: "Reacties konden niet worden opgehaald" } });
     return route.fulfill({ json: stored(0, []) });
   });
@@ -285,6 +291,8 @@ const TEXT = 'Mooi [b]vet[/b] en [url=https://example.org/a?b=1&c=2]een link[/ur
   });
   const cmts = async () => page.evaluate(() => ({ text: document.querySelector("#d-cmts").textContent,
     err: document.querySelector("#d-cmts .err-text")?.textContent || "",
+    links: [...document.querySelectorAll("#d-cmts .cmt-b a")].map((a) => [a.getAttribute("href"), a.textContent, a.rel, a.target]),
+    bold: [...document.querySelectorAll("#d-cmts .cmt-b b")].map((b) => b.textContent),
     busy: !!document.querySelector("#d-cmts [data-fetch-cmts]").disabled }));
   mode = "found";
   await page.click("#d-cmts [data-fetch-cmts]");
@@ -318,6 +326,14 @@ def test_description_shows_markup_and_lost_connection_finds_the_comments(demo_ur
     # De verbinding valt weg: eerst blijft de knop op bezig staan, daarna staan de reacties er, zonder foutmelding
     assert out["waiting"]["busy"] and not out["waiting"]["err"], out["waiting"]
     assert "Kwam toch binnen" in out["found"]["text"] and not out["found"]["err"], out["found"]
+    # Sinds 10.1 ook links in een reactie, met of zonder code eromheen. Leestekens en haakjes van de zin horen er niet
+    # bij, haakjes in het adres zelf wel; iets anders dan http of https blijft tekst.
+    rest = ["noopener noreferrer", "_blank"]
+    assert out["found"]["links"] == [["https://example.org/uitleg", "de uitleg", *rest]] + [
+        [u, u, *rest] for u in ("https://example.org/a_(b)?x=1&y=2", "http://example.org/los", "http://example.org/q",
+                                "http://example.org/vet")], out["found"]
+    assert out["found"]["bold"] == ["http://example.org/vet"] and "[" not in out["found"]["text"], out["found"]
+    assert "nohttp://example.org/ javascript:alert(1) http://" in out["found"]["text"], out["found"]
     # Komen ze niet, dan een Nederlandse melding in plaats van de tekst van de browser
     assert "verbinding met Spotvervanger viel weg" in out["broken"]["err"], out["broken"]
     assert "fetch" not in out["broken"]["err"].lower() and out["posts"] == 2, out
@@ -512,7 +528,7 @@ def test_list_slides_in_next_to_an_open_spot_and_new_spots_stand_out(demo_url, t
     assert wide["opened"]["openColor"] not in ("", "rgba(0, 0, 0, 0)")
 
 
-# Sinds 10.0b3: de opmaak van omschrijvingen en reacties (descHtml en bbcode in app.js) met tienduizenden willekeurige
+# Sinds 10.0b3: de opmaak van omschrijvingen en reacties (descHtml in app.js, met bbcode erin) met tienduizenden willekeurige
 # teksten, in de echte pagina. Er mag alleen uitkomen wat de app zelf maakt: vet, schuin, onderstreept, een citaat,
 # een smiley en een link naar http of https, elk met alleen de eigenschappen die daarbij horen. De teksten zijn elke
 # keer dezelfde (een vast begingetal), dus een fout komt bij een tweede keer draaien precies zo terug. Twee soorten:
@@ -542,7 +558,7 @@ const N = parseInt(process.argv[3], 10);
       const tpl = document.createElement("template");
       for (let n = 0; n < N; n++) {
         const text = make(rnd, pick);
-        for (const [kind, html] of [["omschrijving", descHtml(text)], ["reactie", bbcode(smileys(esc(text)))]]) {
+        for (const [kind, html] of [["omschrijving", descHtml(text)], ["opmaak", bbcode(smileys(esc(text)))]]) {
           tpl.innerHTML = html;
           for (const el of tpl.content.querySelectorAll("*")) {
             tags[el.tagName] = (tags[el.tagName] || 0) + 1;
@@ -787,6 +803,7 @@ const screens = [
     });
     const scroll = async (y) => {
       await page.evaluate((y) => { const d = document.querySelector("#drawer"); d.scrollTop = y === null ? d.scrollHeight : y; }, y);
+      await frame(page);
       await page.waitForTimeout(250);
       return look();
     };
@@ -1710,6 +1727,52 @@ def test_another_list_starts_at_the_top(demo_url, tmp_path):
             assert m["from"] == m["to"] == 1500 and m["view"] == "list" and m["rows"] >= 50, (s["screen"], m)
 
 
+# Sinds 10.1: de pagina vraagt elke 3 seconden de status op en tekende daarbij het menu links opnieuw. Viel dat tussen het
+# indrukken en loslaten van de muis, dan ging de klik verloren (gezien in de bouw van 10.1b1: na een klik op Alles stond
+# Verstuurd er nog). Hier komt de status precies op dat moment binnen. Verandert er wel iets, dan is dat ook te zien.
+CLICK_JS = r"""
+(async () => {
+  const browser = await launch();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" })).newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  let more = 0;
+  await page.route("**/api/status*", async (route) => {
+    const res = await route.fetch(), j = await res.json();
+    j.counts = { ...j.counts, films: (j.counts.films || 0) + more };
+    await route.fulfill({ response: res, json: j });
+  });
+  await page.goto(url);
+  await page.waitForSelector("#rows tr[data-mid]");
+  const views = [];
+  for (const sel of ['[data-view="history"]', '[data-view="list"][data-cat=""]', '[data-view="own"]', '[data-view="list"][data-cat="films"]']) {
+    const box = await page.locator("#cats a" + sel).boundingBox();
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.evaluate(() => loadStatus(null, true));
+    await page.mouse.up();
+    views.push(await page.evaluate(() => [state.view, state.category, document.querySelector("#cats a.on .lbl").textContent]));
+  }
+  const films = () => page.evaluate(() => parseInt(document.querySelector('#cats a[data-cat="films"] .n').lastChild.textContent, 10));
+  const before = await films();
+  more = 7;
+  await page.evaluate(() => loadStatus(null, true));
+  const after = await films();
+  await page.unrouteAll({ behavior: "ignoreErrors" });   // er kan nog een rondvraag onderweg zijn
+  await browser.close();
+  console.log(JSON.stringify({ views, before, after, errors }));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_click_in_the_menu_survives_the_status_poll(demo_url, tmp_path):
+    out = _run_js(tmp_path, "menuklik.js", CLICK_JS, demo_url)
+    assert not out["errors"], out["errors"]
+    assert out["views"] == [["history", "", "Verstuurd"], ["list", "", "Alles"], ["own", "", "Mijn spots"],
+                            ["list", "films", "Films"]], out["views"]
+    assert out["after"] == out["before"] + 7, out
+
+
 # Sinds 10.0: de knop "API-key kopiëren" (Instellingen, Newznab) werkt ook op een adres zonder klembord. Gemeld bij
 # bèta 10.0b5: via http op een IP-adres (Docker, een andere computer in huis) kopieerde de knop niets. Een browser
 # geeft een pagina het klembord (navigator.clipboard) alleen op een veilig adres: https, of de pc zelf. De test draait
@@ -1807,3 +1870,205 @@ def test_copy_button_for_the_api_key_also_works_without_a_clipboard(demo_url, tm
             assert c["written"] == [] and c["copied"] == via_box and c["toasts"] == done, c
         else:                                   # en lukt ook dat niet, dan zegt de app dat
             assert c["copied"] == [] and c["written"] == [] and c["toasts"] == failed, where
+
+
+# Sinds 10.1: alle kenmerken die de afzender aanvinkte in een geopende spot, en de kolommen van de lijst zelf instellen
+# (kiezen welke je ziet, en de breedte verslepen; allebei standaard uit, en per apparaat bewaard in de browser).
+COLS_JS = r"""
+(async () => {
+  const browser = await launch();
+  const out = {};
+  const KEY = "spotapp-cols";
+  const open = async (width, height, saved, more = {}) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, locale: "nl-NL", ...more });
+    if (saved) await ctx.addInitScript(([k, v]) => { if (localStorage.getItem(k) === null) localStorage.setItem(k, v); }, [KEY, saved]);
+    const page = await ctx.newPage();
+    page.errors = [];
+    page.on("pageerror", (e) => page.errors.push(String(e)));
+    page.done = async (name, result) => { out[name] = { ...result, errors: page.errors }; await ctx.close(); };
+    await page.goto(url);
+    await ready(page);
+    return page;
+  };
+  const ready = async (page) => {
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForFunction(() => state.status);
+    await page.waitForTimeout(200);
+    await toasts(page);
+  };
+  const toasts = (page) => page.evaluate(() => document.querySelectorAll(".toasts > *").forEach((n) => n.remove()));
+  // De breedte van elke kolom, in de kop en in de eerste rij (0 = niet te zien)
+  const look = (page) => page.evaluate(() => {
+    const names = ["title", "genre", "poster", "size", "age", "act"];
+    const w = (el) => (el ? Math.round(el.getBoundingClientRect().width) : 0);
+    const row = document.querySelector("#rows tr[data-mid]"), head = document.querySelector("#list-head-row");
+    const table = document.querySelector("#view-list table.spots");
+    return { head: Object.fromEntries(names.map((n) => [n, w(head.querySelector(n === "title" ? '[data-sort="title"]' : ".c-" + n))])),
+             row: Object.fromEntries(names.map((n) => [n, w(row.querySelector(n === "title" ? ".t-title" : ".c-" + n))])),
+             right: Math.round(head.querySelector(".c-act").getBoundingClientRect().right), table: Math.round(table.getBoundingClientRect().right),
+             grips: [...head.querySelectorAll(".col-grip")].filter((g) => g.offsetWidth).length, sort: state.sort,
+             line: document.querySelectorAll(".col-line").length, saved: JSON.parse(localStorage.getItem("spotapp-cols")) };
+  });
+  const settings = async (page, change) => {
+    await toasts(page);
+    await page.click("#btn-settings");
+    await page.waitForSelector("#settings:not(.hidden)");
+    const boxes = await page.evaluate(() => ({ shown: document.querySelector("#cols-box").offsetHeight > 0,
+      own: document.querySelector("#cols-own").checked, drag: document.querySelector("#cols-drag").checked,
+      pick: document.querySelector("#cols-pick").offsetHeight > 0, more: document.querySelector("#cols-drag-more").offsetHeight > 0,
+      ticks: [...document.querySelectorAll("#cols-pick [data-col]")].filter((e) => e.checked).map((e) => e.dataset.col) }));
+    const extra = change ? await change() : null;
+    await page.click("#settings-form .modal-actions button");
+    await page.waitForSelector("#settings", { state: "hidden" });
+    await toasts(page);
+    return { boxes, extra };
+  };
+  const pull = async (page, col, dx) => {
+    const b = await page.locator(`th.c-${col} .col-grip`).boundingBox();
+    const x = b.x + 3, y = b.y + b.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 4; i++) await page.mouse.move(x + (dx * i) / 4, y);
+    const during = await page.evaluate(() => ({ line: Math.round(document.querySelector(".col-line")?.getBoundingClientRect().left ?? -1),
+      body: document.body.classList.contains("col-drag") }));
+    await page.mouse.up();
+    await page.waitForTimeout(60);
+    return { ...during, x: Math.round(b.x + dx) };
+  };
+
+  {  // Een pc: van standaard naar eigen kolommen en breedtes, opnieuw laden, terugzetten en weer uitzetten
+    const page = await open(1280, 800);
+    const plain = await look(page);
+    const first = await settings(page, async () => { await page.check("#cols-own"); await page.check("#cols-drag"); });
+    const same = await look(page);
+    const second = await settings(page, async () => { await page.uncheck('#cols-pick [data-col="genre"]'); });
+    const hidden = await look(page);
+    const guide = await pull(page, "poster", 40);
+    const dragged = await look(page);
+    await pull(page, "age", 500);                       // veel te ver: niet smaller dan het kan
+    const least = await look(page);
+    await pull(page, "poster", -3000);                  // de andere kant op: de titel houdt genoeg over
+    const most = await look(page);
+    await page.reload();
+    await ready(page);
+    const kept = await look(page);
+    await page.locator("th.c-size .col-grip").click({ position: { x: 3, y: 12 } });   // een tik zonder slepen sorteert
+    await page.waitForFunction(() => state.sort === "size");
+    await page.locator("th.c-size .col-grip").focus();
+    await page.keyboard.press("ArrowRight");
+    const key = await look(page);
+    const reset = await settings(page, async () => {
+      await page.click("#cols-reset");
+      return { text: await page.textContent("#cols-reset-res"), now: await look(page) };
+    });
+    const off = await settings(page, async () => { await page.uncheck("#cols-own"); await page.uncheck("#cols-drag"); });
+    const end = await look(page);
+    const again = await settings(page);
+    await page.done("pc", { plain, first, same, second, hidden, guide, dragged, least, most, kept, key, reset, off, end, again });
+  }
+  {  // Een tablet: rechtop vallen er standaard kolommen weg, die kun je hier juist aanzetten; daarna gedraaid en smal
+    const page = await open(1180, 820, JSON.stringify({ own: true, show: ["genre", "size", "age"], drag: true, w: { genre: 400, size: 100 } }), { hasTouch: true });
+    const wide = await look(page);
+    const turn = async (width, height) => {
+      await page.setViewportSize({ width, height });
+      await page.waitForFunction((w) => innerWidth === w, width);
+      await frame(page);
+    };
+    await turn(820, 1180);
+    const upright = await look(page);
+    await turn(402, 874);
+    const narrow = { ...(await look(page)), hasGenre: await page.evaluate(() => document.querySelector("#rows .c-genre").offsetWidth > 0) };
+    const box = await settings(page);
+    await turn(1180, 820);
+    await page.done("tablet", { wide, upright, narrow, box, back: await look(page) });
+  }
+  {  // Voor het eerst kiezen op een tablet rechtop: aangevinkt staat wat je daar ziet
+    const page = await open(820, 1180);
+    await page.done("first", { plain: await look(page), box: await settings(page) });
+  }
+  {  // Onzin in de opslag van de browser: dan gewoon de standaard
+    const page = await open(1280, 800, '{"own":1,"show":"x","drag":true,"w":{"genre":"9","poster":1e9,"size":-5,"x":3}}');
+    await page.done("odd", { look: await look(page), cols: await page.evaluate(() => cols) });
+  }
+  {  // De kenmerken in een geopende spot, met de talen Nederlands en Engels
+    const page = await open(1280, 800);
+    const rows = async () => {
+      await page.waitForSelector("#d-desc .d-text, #d-desc p");
+      return page.evaluate(() => { const c = [...document.querySelectorAll("#d-head .kv > div")].map((d) => d.textContent.trim());
+        return Object.fromEntries(c.filter((_, i) => i % 2 === 0).map((k, i) => [k, c[2 * i + 1]])); });
+    };
+    await page.route("**/api/spot/**", async (route) => {
+      const res = await route.fetch(), j = await res.json();
+      if (page.names) j.details = page.names;
+      await route.fulfill({ response: res, json: j });
+    });
+    await page.click("#rows tr[data-mid] .t-title");
+    await page.waitForFunction(() => document.querySelector("#d-head .kv").textContent.includes("Formaat"));
+    const real = await rows();
+    await page.keyboard.press("Escape");
+    page.names = [["Formaat", ["x264"]], ["Taal", ["Engels gesproken", '<img src=x onerror="window.hacked=1">']]];
+    await page.click("#rows tr[data-mid]:nth-child(2) .t-title");
+    await page.waitForFunction(() => document.querySelector("#d-head .kv").textContent.includes("Taal"));
+    await page.done("details", { real, odd: await rows(), hacked: await page.evaluate(() => window.hacked ?? null) });
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_columns_of_the_list_and_details_of_a_spot(demo_url, tmp_path):
+    out = _run_js(tmp_path, "kolommen.js", COLS_JS, demo_url)
+    for name, part in out.items():
+        assert not part["errors"], (name, part["errors"])
+    pc = out["pc"]
+    default = {"genre": 120, "poster": 120, "size": 80, "age": 135, "act": 170}
+    widths = lambda s: {k: v for k, v in s["head"].items() if k != "title"}
+    for name in ("plain", "same", "hidden", "dragged", "least", "most", "kept", "key", "end"):  # kop en rijen gelijk, niets buiten de tabel
+        assert pc[name]["head"] == pc[name]["row"] and abs(pc[name]["right"] - pc[name]["table"]) <= 1, (name, pc[name])
+        assert pc[name]["line"] == 0, name
+    # Standaard uit: niets te slepen, alles zoals het was. Aanzetten verandert nog niets aan wat je ziet.
+    assert widths(pc["plain"]) == default and pc["plain"]["grips"] == 0 and pc["plain"]["saved"] is None, pc["plain"]
+    assert pc["first"]["boxes"] == {"shown": True, "own": False, "drag": False, "pick": False, "more": False,
+                                    "ticks": ["genre", "poster", "size", "age"]}, pc["first"]
+    assert pc["same"]["head"] == pc["plain"]["head"] and pc["same"]["grips"] == 4, pc["same"]
+    assert pc["second"]["boxes"]["own"] and pc["second"]["boxes"]["drag"] and pc["second"]["boxes"]["pick"], pc["second"]
+    # Genre weg: de titel krijgt de ruimte, de rest blijft staan
+    title = pc["plain"]["head"]["title"]
+    assert widths(pc["hidden"]) == {**default, "genre": 0} and pc["hidden"]["head"]["title"] == title + 120, pc["hidden"]
+    assert pc["hidden"]["grips"] == 3, pc["hidden"]
+    # Slepen: een lijn schuift mee, daarna is de kolom smaller en de titel breder. Het sorteert niet.
+    assert pc["guide"]["body"] and abs(pc["guide"]["line"] - pc["guide"]["x"]) <= 1, pc["guide"]
+    assert widths(pc["dragged"]) == {**default, "genre": 0, "poster": 80} and pc["dragged"]["sort"] == "new", pc["dragged"]
+    assert pc["dragged"]["head"]["title"] == title + 160 and pc["dragged"]["saved"]["w"] == {"poster": 80}, pc["dragged"]
+    assert pc["least"]["head"]["age"] == 56 and pc["most"]["head"]["title"] >= 100, (pc["least"], pc["most"])
+    assert pc["most"]["head"]["poster"] > 300 and pc["most"]["sort"] == "new", pc["most"]
+    assert pc["kept"]["head"] == pc["most"]["head"], (pc["most"], pc["kept"])   # ook na opnieuw laden
+    assert pc["key"]["sort"] == "size" and pc["key"]["head"]["size"] == 70, pc["key"]   # tik sorteert, pijltje maakt smaller
+    # Terugzetten werkt meteen en laat de keuze van de kolommen staan; daarna alles uit: weer precies zoals het was
+    assert widths(pc["reset"]["extra"]["now"]) == {**default, "genre": 0} and pc["reset"]["extra"]["now"]["saved"]["w"] == {}, pc["reset"]
+    assert "standaardbreedte" in pc["reset"]["extra"]["text"], pc["reset"]
+    assert pc["end"]["head"] == pc["plain"]["head"] and pc["end"]["grips"] == 0, pc["end"]
+    assert pc["again"]["boxes"]["ticks"] == ["poster", "size", "age"] and not pc["again"]["boxes"]["own"], pc["again"]
+    tablet = out["tablet"]
+    assert tablet["wide"]["head"]["poster"] == 0 and tablet["wide"]["head"]["genre"] > 200, tablet["wide"]
+    assert tablet["wide"]["head"]["title"] >= 100 and tablet["upright"]["head"]["title"] >= 100, tablet
+    up = tablet["upright"]["head"]   # rechtop: te weinig plek, dus naar verhouding smaller, maar alles staat er
+    assert 50 < up["genre"] < 400 and 56 <= up["size"] <= 100 and up["poster"] == 0 and up["age"] >= 56, up
+    assert tablet["upright"]["head"] == tablet["upright"]["row"], tablet["upright"]
+    assert tablet["upright"]["saved"]["w"] == {"genre": 400, "size": 100}, tablet["upright"]   # je eigen breedte blijft bewaard
+    assert tablet["back"]["head"] == tablet["wide"]["head"], tablet
+    # Telefoon: de eigen indeling, zonder kolommen, streepjes of de keuze bij Instellingen
+    assert tablet["narrow"]["grips"] == 0 and not tablet["narrow"]["hasGenre"] and tablet["narrow"]["row"]["poster"] > 0, tablet["narrow"]
+    assert not tablet["box"]["boxes"]["shown"], tablet["box"]
+    first = out["first"]
+    assert widths(first["plain"]) == {**default, "genre": 0, "poster": 0, "size": 0}, first
+    assert first["box"]["boxes"]["ticks"] == ["age"], first
+    odd = out["odd"]  # alleen wat klopt is overgenomen, binnen de grenzen, en de titel houdt genoeg over
+    assert odd["cols"] == {"own": False, "show": None, "drag": True, "w": {"poster": 600, "size": 56}}, odd
+    assert odd["look"]["head"]["title"] >= 100 and min(widths(odd["look"]).values()) >= 50, odd
+    details = out["details"]
+    assert details["real"]["Formaat"] == "x264" and details["real"]["Genre"] and "Grootte" in details["real"], details
+    assert list(details["real"]).index("Formaat") < list(details["real"]).index("Genre"), details
+    assert details["odd"]["Taal"] == 'Engels gesproken, <img src=x onerror="window.hacked=1">' and details["hacked"] is None, details
+    assert "Genre" not in details["odd"], details

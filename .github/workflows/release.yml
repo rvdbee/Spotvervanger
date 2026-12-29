@@ -83,7 +83,9 @@ env:
   # "false" publiek, als eerste openbare bèta van 10.0, op dezelfde manier als 9.6b2 en 9.6b4: Actions > Release >
   # Run workflow (op main). Daarna geldt weer: samenvoegen is publiceren. Een volgende interne testversie zet hem
   # eerst terug op "true".
-  RELEASE_AS_DRAFT: "false"
+  # 10.1b1 (kolommen instellen, alle kenmerken in een geopende spot en links in reacties) is eerst een concept, om op
+  # de pc, de iPad en de telefoon te testen: weer "true".
+  RELEASE_AS_DRAFT: "true"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}

@@ -215,9 +215,32 @@ table.spots { width: 100%; border-collapse: collapse; background: var(--panel); 
 .spots tr.done .t-title { color: var(--muted); }
 .spots tr.variant td { background: var(--bg); font-size: 13px; }
 .spots tr.variant .t-title { padding-left: 18px; }
-.c-chk { width: 36px; text-overflow: clip !important; } .c-genre { width: 120px; } .c-poster { width: 120px; } .c-size { width: 80px; text-align: right; }
-.c-age { width: 135px; } .c-act { width: 170px; text-align: right; overflow: visible !important; }
+/* --w-genre enz.: je eigen breedte (sinds 10.1, zie hieronder en app.js); zonder die geldt de standaard */
+.c-chk { width: 36px; text-overflow: clip !important; } .c-genre { width: var(--w-genre, 120px); } .c-poster { width: var(--w-poster, 120px); }
+.c-size { width: var(--w-size, 80px); text-align: right; } .c-age { width: var(--w-age, 135px); }
+.c-act { width: 170px; text-align: right; overflow: visible !important; }
 .c-ep { width: 70px; }
+/* Kolommen in de lijst zelf instellen (sinds 10.1; Instellingen > Kolommen in de lijst, standaard uit). hide-genre enz.:
+   die kolom wil je niet zien. drag-cols: de breedte is te verslepen aan het streepje links van een kolomkop (.col-grip).
+   Alles alleen boven de 600 px: op een telefoon heeft de lijst een eigen indeling. */
+.col-grip { display: none; }
+.cols-pick { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 0 0 4px 24px; }
+@media (min-width: 601px) {
+  .hide-genre .c-genre, .hide-poster .c-poster, .hide-size .c-size, .hide-age .c-age { display: none; }
+  .drag-cols th[data-sort] { position: relative; overflow: hidden; text-overflow: ellipsis; }
+  .drag-cols .col-grip { display: block; position: absolute; left: 0; top: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; }
+  .col-grip::before { content: ""; position: absolute; left: 1px; top: 7px; bottom: 7px; width: 2px; border-radius: 1px; background: var(--muted); opacity: .55; }
+  .col-grip:hover::before, .col-grip:focus-visible::before { background: var(--accent); opacity: 1; }
+  .col-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .col-line { position: absolute; width: 2px; background: var(--accent); z-index: 15; pointer-events: none; }  /* zo hoog als de lijst */
+  body.col-drag { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+}
+/* Met een vinger: een breder stuk om vast te pakken. Een tik erop zonder slepen sorteert nog steeds. */
+@media (min-width: 601px) and (pointer: coarse) { .drag-cols .col-grip { width: 26px; } }
+/* Tot 900 px breed vallen genre, afzender en grootte anders weg: wie ze zelf aanvinkt, ziet ze ook daar */
+@media (min-width: 601px) and (max-width: 900px) {
+  .own-cols:not(.hide-genre) .c-genre, .own-cols:not(.hide-poster) .c-poster, .own-cols:not(.hide-size) .c-size { display: table-cell; }
+}
 td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--muted); }
 .t-title { cursor: pointer; }
 .t-name { font-weight: 400; }
@@ -506,6 +529,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .modal { padding: 0; }
   .modal:not(.center) .modal-card { border-radius: 0; min-height: 100%; padding: 16px 14px calc(24px + var(--vb)); }
   .row2, .post-subs { grid-template-columns: 1fr; gap: 0; }
+  #cols-box { display: none; }  /* de lijst heeft hier geen kolommen */
   /* De balk bij aangevinkte spots en de meldingen zitten op de telefoon bovenaan: de balk tegen de bovenrand (over de
      knoppen van de kop, zolang er iets aangevinkt is), de meldingen eronder. Onderaan vielen ze bij een app op het
      beginscherm van de iPhone buiten beeld (zie --vgap bovenaan). De bovenrand is daar de rand van wat je ziet

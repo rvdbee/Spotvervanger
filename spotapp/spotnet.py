@@ -85,6 +85,9 @@ CATEGORY_LABELS = {
     "films": "Films", "series": "Series", "boeken": "Boeken", "muziek": "Muziek",
     "spellen": "Spellen", "applicaties": "Applicaties", "erotiek": "Erotiek",
 }
+# Welke soort spot (POST_KINDS) bij een categorie hoort: daarvan komen de subcategorieën
+CATEGORY_KIND = {"films": "film", "series": "serie", "boeken": "boek", "erotiek": "erotiek", "muziek": "muziek",
+                 "spellen": "spel", "applicaties": "applicatie"}
 
 
 MAX_HEADER = 8192       # een onderwerp of afzender is hooguit een paar honderd tekens; langer is nooit een spot
@@ -927,6 +930,38 @@ FILTER_ALSO = {
 FILTER_IF_NONE = {"muziek": {"z": 0}}
 # Bij het plaatsen: het nummer dat Spotnet zelf gebruikt (en waar zijn filters op zoeken), in plaats van onze keuze
 _POST_AS = {"boek": {"c": {11: 2, 10: 4}}}
+
+# Alle kenmerken van een geopende spot (sinds 10.1). Naast de keuzes van nu ook de nummers die bij een nieuwe spot
+# niet meer te kiezen zijn, maar bij oudere spots wel voorkomen: soort -> letter -> {nummer: naam}. Voor het genre
+# gelden de volledige lijsten hierboven (GENRE_D en de andere).
+_SHOW_VIDEO = {"a": {4: "HD overig", 5: "ePub", 7: "HD-DVD", 8: "WMV-HD", 11: "PDF", 12: "Bitmap", 13: "Vector"},
+               "b": {1: "(S)VCD", 2: "Promo", 6: "Satelliet", 8: "Telecine", 10: "Scan"}}
+SHOW_EXTRA = {
+    "film": _SHOW_VIDEO, "serie": _SHOW_VIDEO, "erotiek": _SHOW_VIDEO,
+    "muziek": {"b": {2: "Compilatie", 4: "Overig"}},
+    "spel": {"b": {0: "ISO"}},
+}
+
+
+def details_of(hcat: int, subcats: dict[str, list[int]]) -> list[tuple[str, list[str]]]:
+    """[(kenmerk, namen)] van een spot, in de volgorde waarin ze getoond worden: wat de afzender bij het plaatsen
+    aanvinkte (formaat, bron, taal, genre en dergelijke), in het Nederlands. Een nummer dat we niet kennen, blijft
+    weg; een kenmerk zonder bekende naam ook. Anders dan in de lijst (genre_of) staan hier alle genres."""
+    kind = CATEGORY_KIND[categorize(hcat, subcats)]
+    also = FILTER_ALSO.get(kind, {})
+    genre_letter, genres = _GENRE_FROM.get(hcat, ("", {}))
+    out = []
+    for letter, label, options, _, _ in sorted(POST_KINDS[kind][3], key=lambda f: f[1] == "Genre"):
+        names = {**options, **SHOW_EXTRA.get(kind, {}).get(letter, {})}
+        same = {}
+        if letter == genre_letter:
+            names = genres
+        else:  # een ander nummer voor dezelfde keuze (bij boeken: Spotnet plaatst Nederlands als c2, Engels als c4)
+            same = {old: choice for choice, olds in also.get(letter, {}).items() for old in olds}
+        found = [names[v] for v in (same.get(x, x) for x in subcats.get(letter, [])) if v in names]
+        if found:
+            out.append((label, list(dict.fromkeys(found))))
+    return out
 
 
 def subcat_code(kind: str, chosen: dict) -> tuple[int, str]:

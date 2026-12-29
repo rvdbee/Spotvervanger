@@ -288,3 +288,49 @@ def test_paging_through_the_api(tmp_path):
     assert r2["next"] == {"offset": 20} and r2["groups"][0]["variants"][0]["messageid"] == "m14@x"
     # offset bij nieuwste eerst en before bij een andere volgorde tellen niet
     assert c.get("/api/spots", params={"limit": 10, "offset": 10}).json()["groups"][0]["variants"][0]["messageid"] == "m24@x"
+
+
+# ---------- alle kenmerken van een geopende spot (sinds 10.1) ----------
+def test_details_of_a_spot():
+    """Wat de afzender aanvinkte, per soort spot, met alle genres (de lijst toont er hooguit twee)."""
+    d = lambda hcat, sub: dict(spotnet.details_of(hcat, sub))
+    film = {"a": [9, 15], "b": [11], "c": [1, 3, 10], "d": [0, 17, THRILLER], "z": [0]}
+    assert spotnet.details_of(0, film) == [
+        ("Formaat", ["x264", "UHD"]), ("Bron", ["WEB-DL"]),
+        ("Taal", ["Nederlandse ondertitels (los)", "Engelse ondertitels (los)", "Engels gesproken"]),
+        ("Genre", ["Actie", "Science Fiction", "Thriller"])]
+    assert len(spotnet.genre_of(0, film).split(", ")) == 2
+    assert list(d(0, {**film, "z": [1]})) == list(d(0, film))                                    # serie: dezelfde kenmerken
+    # Boeken: Spotnet plaatst Nederlands als c2 en Engels als c4, wij noemen dezelfde keuze (zie FILTER_ALSO)
+    assert d(0, {"a": [5], "c": [2], "d": [43, 48], "z": [2]}) == {"Formaat": ["ePub"], "Taal": ["Nederlandstalig"],
+                                                                  "Genre": ["Krant", "Roman"]}
+    assert d(0, {"a": [5], "c": [2, 11], "z": [2]})["Taal"] == ["Nederlandstalig"]                # niet dubbel
+    assert d(1, {"a": [8], "b": [4], "c": [8], "d": [13], "z": [0]}) == {
+        "Soort": ["Album"], "Formaat": ["FLAC"], "Bron": ["Overig"], "Bitrate": ["Lossless"], "Genre": ["Pop"]}
+    assert d(2, {"a": [0], "b": [0], "c": [2]}) == {"Platform": ["Windows"], "Formaat": ["ISO"], "Genre": ["Strategie"]}
+    assert d(3, {"a": [0], "b": [2, 9]}) == {"Platform": ["Windows"], "Genre": ["Grafisch", "Foto"]}
+    # Oudere nummers hebben ook een naam; een onbekend nummer, een onbekende letter of niets aangevinkt: weglaten
+    assert d(0, {"a": [7, 99], "b": [1, 5], "q": [1], "z": [0]}) == {"Formaat": ["HD-DVD"], "Bron": ["(S)VCD"]}
+    assert d(0, {}) == {} and d(0, {"a": [99]}) == {} and isinstance(d(9, {"a": [0]}), dict)
+
+
+def test_every_known_number_has_a_name_in_the_details():
+    """Elke keuze uit een filter of bij het plaatsen komt met dezelfde naam terug in de geopende spot."""
+    head = {"films": (0, 0), "series": (0, 1), "boeken": (0, 2), "erotiek": (0, 3), "muziek": (1, 0), "spellen": (2, 0),
+            "applicaties": (3, 0)}
+    for category, kind in spotnet.CATEGORY_KIND.items():
+        hcat, z = head[category]
+        for letter, label, options, _, _ in spotnet.POST_KINDS[kind][3]:
+            for number, name in options.items():
+                sub = {"z": [z], letter: [number]}
+                assert name in dict(spotnet.details_of(hcat, sub)).get(label, []), (category, letter, number, name)
+
+
+def test_details_come_with_the_opened_spot(app):
+    c = TestClient(app)
+    app.state.db.add_spots([spot("k1@x", "Kenmerken.2026", d=[ACTIE, DRAMA, HORROR], c=[10], artnum=99)], genre_of)
+    get = lambda mid, lang: c.get(f"/api/spot/{mid}", headers={"Accept-Language": lang}).json()
+    assert get("k1@x", "nl")["details"] == [["Formaat", ["x264"]], ["Taal", ["Engels gesproken"]],
+                                            ["Genre", ["Actie", "Drama", "Horror"]]]
+    assert get("k1@x", "en")["details"] == [["Format", ["x264"]], ["Language", ["English spoken"]],
+                                            ["Genre", ["Action", "Drama", "Horror"]]]

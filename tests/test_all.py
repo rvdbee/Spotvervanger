@@ -1595,6 +1595,9 @@ def _needed_keys() -> set[str]:
     for extra in spotnet.FILTER_EXTRA.values():  # keuzes die er alleen voor een filter bij zijn (9.6.4)
         for options in extra.values():
             keys.update(options.values())
+    for extra in spotnet.SHOW_EXTRA.values():  # oude nummers die alleen in een geopende spot te zien zijn (10.1)
+        for names in extra.values():
+            keys.update(names.values())
     keys.add("Compleet")  # serie zonder seizoen (series.ep_label)
     for _, _, label, fields in spotnet.POST_KINDS.values():  # spot plaatsen (app.post_kinds)
         keys.add(label)
