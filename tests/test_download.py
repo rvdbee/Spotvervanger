@@ -840,11 +840,13 @@ def test_docker_says_which_user_it_runs_as(dutch):
 
 
 @needs_uid
-def test_docker_start_puts_the_user_in_the_log(tmp_path, monkeypatch, capsys):
+def test_docker_start_puts_the_user_in_the_log(tmp_path, monkeypatch, capsys, dutch):
+    # (dutch zet na afloop de taal terug: main() kiest die van de computer, en dat gold anders ook voor de tests erna)
     monkeypatch.setenv(runtime.ENV, "docker")
     monkeypatch.setenv("PUID", str(os.getuid() + 5))
     monkeypatch.setattr(main, "data_problem", lambda data: "kan niet schrijven")
-    monkeypatch.setattr(main.sys, "argv", ["spotapp", "--data", str(tmp_path / "data")])
+    monkeypatch.setenv("SPOTAPP_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(main.sys, "argv", ["spotapp"])
     with pytest.raises(SystemExit) as stop:
         main.main()
     out, err = capsys.readouterr()
