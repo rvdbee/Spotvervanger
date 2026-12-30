@@ -305,6 +305,11 @@ Nu haalt de app de reacties pas op als je bij een spot op de knop drukt; bij oud
 - [ ] In de lijst een teller met het aantal reacties per spot.
 - [ ] Vooraf meten hoeveel reacties er in de nieuwsgroep staan, om de standaardperiode te bepalen.
 
+**Een icoontje of kleur per categorie in de lijst**
+In *Alles* staan films, series, boeken, muziek, spellen en applicaties door elkaar. Wat voor spot het is zie je nu alleen aan het genre en de labels. Het idee: bij elke spot een klein gekleurd icoontje van de categorie.
+- [ ] In *Alles* bij elke spot een klein gekleurd icoontje van de categorie.
+- [ ] Aan te zetten bij Instellingen. Het staat standaard uit: wie niets instelt, houdt de lijst zoals hij nu is.
+
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
 - [ ] Bugfixes en prestatieverbeteringen
@@ -659,6 +664,11 @@ Right now the app only fetches comments when you press the button on a spot; for
 - [ ] In the background only the headers (which comment belongs to which spot). The text only comes in when you open a spot, and then takes tenths of a second.
 - [ ] A counter in the list with the number of comments per spot.
 - [ ] First measure how many comments the newsgroup holds, to decide the default period.
+
+**An icon or colour per category in the list**
+In *All*, movies, series, books, music, games and applications are mixed. What kind of spot it is you can now only tell from the genre and the labels. The idea: a small coloured icon of the category with every spot.
+- [ ] In *All*, a small coloured icon of the category with every spot.
+- [ ] Switched on in Settings. It is off by default: if you set nothing, the list stays as it is now.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
