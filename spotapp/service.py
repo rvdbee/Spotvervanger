@@ -317,6 +317,20 @@ class SpotService:
             self._queue_seen = (target, time.monotonic(), out)
         return out
 
+    def downloads(self) -> dict:
+        """De downloads in SABnzbd voor de pagina Downloads (sinds 10.1), zie Sab.downloads."""
+        return self.sab().downloads()
+
+    def steer(self, what: str, job: str = "") -> None:
+        """Een download in SABnzbd pauzeren, hervatten of annuleren; zonder nummer (alleen pauzeren en hervatten) de
+        hele wachtrij. Wat we van de wachtrij wisten, klopt daarna niet meer."""
+        sab = self.sab()
+        try:
+            {"pause": sab.pause, "resume": sab.resume, "cancel": sab.cancel}[what](job)
+        finally:
+            with self._queue_lock:
+                self._queue_seen = None
+
     def prefs(self) -> Prefs:
         s = self.db.settings()
         return Prefs(resolution=int(s["pref_resolution"]), max_resolution=int(s["pref_max_resolution"]),

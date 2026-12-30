@@ -463,6 +463,8 @@ def test_image_files():
     for item in ("ghcr.io/rvdbee/spotvervanger", "/data", "stop_grace_period: 30s", "read_only: true",
                  "no-new-privileges", "cap_drop"):
         assert item in compose, item
+    # Het voorbeeld van user: staat op de hoogte van image:, niet onder environment: (daar doet het niets)
+    assert '\n    # user: "1026:100"\n' in compose.split("    # environment:")[0].split("container_name:")[1]
     # Het logo voor een NAS-dashboard: CasaOS leest het compose-bestand, Unraid het label, en het plaatje bestaat
     icon = "https://raw.githubusercontent.com/rvdbee/Spotvervanger/main/docs/assets/icon-256.png"
     assert f"  icon: {icon}\n" in compose.split("\nx-casaos:\n")[1] and "  main: spotvervanger\n" in compose

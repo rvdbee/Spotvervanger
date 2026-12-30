@@ -92,6 +92,9 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     data = Path(os.environ.get("SPOTAPP_DATA") or Path.cwd() / "data")
     if runtime.docker():
+        if not (args.set_password or args.reset_password):
+            for line in user_lines(dict(os.environ)):
+                print(line, flush=True)
         problem = data_problem(data)
         if problem:
             print(problem, file=sys.stderr)
@@ -307,6 +310,40 @@ def _password_file(authz: auth.Auth):
             log.info(tr("Wachtwoord ingesteld uit SPOTAPP_PASSWORD_FILE; iedereen moet opnieuw inloggen."))
     except auth.AuthError as e:
         log.error(tr("Het wachtwoord uit SPOTAPP_PASSWORD_FILE is niet gebruikt: {err}", err=tr(str(e))))
+
+
+# Zo heten bij andere images de variabelen voor het nummer van de gebruiker en van de groep (PUID en PGID bij die van
+# LinuxServer). USER erbij: een regel user: die in het compose-bestand per ongeluk onder environment: staat, wordt
+# zonder foutmelding een variabele met die naam.
+USER_VARS, GROUP_VARS = ("PUID", "UID", "USER"), ("PGID", "GID")
+
+
+def user_lines(env: dict) -> list[str]:
+    """Docker (sinds 10.1): als welke gebruiker de container draait, voor in het log. Staat er in de omgeving een
+    ander nummer (zie USER_VARS), dan ook dat het niets doet en hoe het wel moet: de container start nooit als root,
+    en zonder root kan hij niet zelf van gebruiker wisselen."""
+    if not hasattr(os, "getuid"):
+        return []
+    uid, gid = os.getuid(), os.getgid()
+    lines = [tr("De container draait als gebruiker {uid}:{gid}.", uid=uid, gid=gid)]
+    used, want = [], {"user": uid, "group": gid}
+    for name, value in sorted(env.items()):
+        kind = "user" if name.upper() in USER_VARS else "group" if name.upper() in GROUP_VARS else ""
+        first, _, second = str(value).strip().partition(":")
+        if not kind or not first.isdecimal() or (second and not second.isdecimal()):
+            continue   # iets anders, of een naam zoals USER=richard: die zet een computer zelf
+        asked = {kind: int(first)}
+        if kind == "user" and second:
+            asked["group"] = int(second)
+        if any(n and n != (uid if k == "user" else gid) for k, n in asked.items()):  # 0 (root) raden we nooit aan
+            used.append(name)
+            want.update({k: n for k, n in asked.items() if n})
+    if used:
+        lines.append(tr("Let op: {names} als omgevingsvariabele verandert de gebruiker niet. Zet in je compose-bestand "
+                        "user: \"{want}\" op dezelfde hoogte als image: (dus niet onder environment:), of geef "
+                        "--user {want} mee aan docker run. Maak de container daarna opnieuw aan (docker compose up -d).",
+                        names=", ".join(used), want="{user}:{group}".format(**want)))
+    return lines
 
 
 def data_problem(data: Path) -> str | None:

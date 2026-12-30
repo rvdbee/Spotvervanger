@@ -256,6 +256,38 @@ Lukt dat niet, dan stopt de container meteen met een melding in het log zoals *S
 - Of laat de app draaien als de eigenaar van de map: zet in het compose-bestand `user: "1026:100"` (met de nummers
   die `ls -ln` bij de map laat zien). Op een Synology is dat vaak `1026:100`, op Unraid `99:100`.
 
+**PUID en PGID werken niet.** Images van LinuxServer en anderen starten als root en stappen daarna over naar de
+gebruiker uit `PUID` en `PGID`. Dit image start nooit als root en kan dus niet zelf wisselen. Een andere gebruiker stel
+je alleen in met `user:` in het compose-bestand (of met `--user` bij `docker run`). Blijft de container daarna toch op
+1000 staan, dan is het meestal een van deze twee:
+
+- `user:` staat op de verkeerde plek. Hij hoort op dezelfde hoogte als `image:`. Onder `environment:` wordt het zonder
+  foutmelding een gewone variabele, en die doet niets:
+
+  ```yaml
+  services:
+    spotvervanger:
+      image: ghcr.io/rvdbee/spotvervanger:latest
+      user: "1026:100"          # goed: op de hoogte van image:
+      environment:
+        TZ: Europe/Amsterdam    # hier dus geen user:
+  ```
+
+- De container is nog de oude. Een wijziging in het compose-bestand werkt pas als de container opnieuw is aangemaakt:
+  `docker compose up -d`, of in *Container Manager* het project opnieuw bouwen. Alleen herstarten is niet genoeg.
+
+Controleren: `docker inspect spotvervanger --format '{{.Config.User}}'` laat zien wat er is ingesteld, en
+`docker exec spotvervanger id` als wie de app draait. Vanaf 10.1 staat het ook bij het starten in het log, met een
+waarschuwing als er een `PUID`, `PGID` of verkeerd geplaatste `user` is.
+
+Op een Synology, stap voor stap:
+
+1. Zoek het nummer van je eigen gebruiker op: `id jouwnaam` via SSH, bijvoorbeeld `uid=1026` en `gid=100`.
+2. Zet in het compose-bestand van het project `user: "1026:100"` op de hoogte van `image:`.
+3. Heeft de container al als 1000 gedraaid, maak dan alles in de map van jezelf:
+   `sudo chown -R 1026:100 /volume1/docker/spotvervanger/data`.
+4. Bouw het project opnieuw in *Container Manager*.
+
 Vanaf 9.5 kijkt de app bij het starten ook naar wat er al in `data` staat. Heeft de container eerst als een andere
 gebruiker gedraaid (bijvoorbeeld eerst als 1000 en daarna met `user: "568:568"`), dan is de database nog van de
 vorige gebruiker. De container stopt dan met een melding zoals *In /data staan bestanden waar Spotvervanger niet bij

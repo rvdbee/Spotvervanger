@@ -253,6 +253,38 @@ schrijven in /data*. Two solutions:
 - Or run the app as the owner of the folder: put `user: "1026:100"` in the compose file (with the numbers that
   `ls -ln` shows for the folder). On a Synology that is often `1026:100`, on Unraid `99:100`.
 
+**PUID and PGID do not work.** Images from LinuxServer and others start as root and then switch to the user in `PUID`
+and `PGID`. This image never starts as root, so it cannot switch by itself. The only way to set another user is `user:`
+in the compose file (or `--user` with `docker run`). If the container still runs as 1000 after that, it is usually one
+of these two:
+
+- `user:` is in the wrong place. It belongs at the same level as `image:`. Under `environment:` it becomes an ordinary
+  variable, without any error, and that does nothing:
+
+  ```yaml
+  services:
+    spotvervanger:
+      image: ghcr.io/rvdbee/spotvervanger:latest
+      user: "1026:100"          # right: at the level of image:
+      environment:
+        TZ: Europe/Amsterdam    # so no user: here
+  ```
+
+- The container is still the old one. A change in the compose file only takes effect once the container has been
+  recreated: `docker compose up -d`, or build the project again in *Container Manager*. Restarting is not enough.
+
+To check: `docker inspect spotvervanger --format '{{.Config.User}}'` shows what has been set, and
+`docker exec spotvervanger id` which user the app runs as. From 10.1 the log shows it at startup too, with a warning if
+there is a `PUID`, `PGID` or misplaced `user`.
+
+On a Synology, step by step:
+
+1. Look up the number of your own user: `id yourname` over SSH, for example `uid=1026` and `gid=100`.
+2. In the compose file of the project, put `user: "1026:100"` at the level of `image:`.
+3. If the container has already run as 1000, make everything in the folder yours:
+   `sudo chown -R 1026:100 /volume1/docker/spotvervanger/data`.
+4. Build the project again in *Container Manager*.
+
 From 9.5 the app also looks at what is already in `data` when it starts. If the container first ran as a different
 user (for example first as 1000 and then with `user: "568:568"`), the database still belongs to the previous user.
 The container then stops with a message such as */data contains files Spotvervanger cannot access, for example

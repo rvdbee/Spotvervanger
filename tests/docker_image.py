@@ -392,10 +392,13 @@ def main() -> int:
         step("een /data waarin niet geschreven kan worden: duidelijke melding")
         current = Container(a.image, f"sv-rechten-{run_id}", volume, ["--user", "1234:1234", "--restart", "no"])
         made.append(current)
-        docker("run", "--name", current.name, *HARDENED, "-v", f"{volume}:/data", "--user", "1234:1234", a.image,
-               check=False, timeout=60)
+        docker("run", "--name", current.name, *HARDENED, "-v", f"{volume}:/data", "--user", "1234:1234",
+               "-e", "PUID=1026", "-e", "PGID=100", a.image, check=False, timeout=60)
         code = int(docker("inspect", "-f", "{{.State.ExitCode}}", current.name).stdout.strip())
         expect(code == 1 and "chown" in current.logs(), f"Code {code}, log: {current.logs()}")
+        # Sinds 10.1: het log zegt als wie de container draait, en dat PUID en PGID niets doen
+        expect("1234:1234" in current.logs() and "PGID, PUID" in current.logs() and "--user 1026:100" in current.logs(),
+               f"Geen uitleg over PUID en PGID in het log: {current.logs()}")
 
         step("bestanden in /data van een andere gebruiker (sinds 9.5): melding met het bestand en chown")
         # De map zelf voor iedereen schrijfbaar maken; de database erin blijft van gebruiker 1000. Zo ziet /data

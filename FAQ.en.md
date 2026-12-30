@@ -208,7 +208,12 @@ From 9.5 the app checks this itself when it starts: if the database or other fil
 user, the container stops right away with a message in the log that names the file and gives the `chown` command
 that fixes it.
 
-More details under [Permissions on the data folder](docs/docker.en.md#permissions-on-the-data-folder).
+Does the container keep running as `1000:1000`, whatever you set? `PUID` and `PGID` do not work in this image, because it
+never starts as root. Use `user:`, at the same level as `image:` in the compose file and not under `environment:`, and
+then recreate the container (`docker compose up -d`, or build the project again on a Synology).
+
+More details, including the steps for a Synology, are under
+[Permissions on the data folder](docs/docker.en.md#permissions-on-the-data-folder).
 
 ### Can I use it on my phone?
 

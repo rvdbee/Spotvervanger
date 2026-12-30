@@ -68,6 +68,7 @@ const isNew = (s) => (s.artnum || 0) > state.newAfter || state.newAlso.has(s.art
 // knoppen en meldingen volgen die keuze; de server zegt welke het is (status.download).
 const dlClient = () => state.status?.download || "sabnzbd";
 const dlFolder = () => dlClient() === "folder";
+const dlFollow = () => dlClient() === "sabnzbd";  // downloads volgen in de app (sinds 10.1) kan alleen met SABnzbd
 const dlApp = () => (dlClient() === "nzbget" ? "NZBGet" : "SABnzbd");
 const dlShort = () => (dlFolder() ? t("Opslaan") : dlClient() === "nzbget" ? "NZBGet" : "SAB");
 const dlTo = () => (dlFolder() ? t("Opslaan in map") : t("Naar {app}", { app: dlApp() }));
@@ -82,8 +83,11 @@ function applyDownload() {
   $("#hist-title").textContent = folder ? t("Opgeslagen in de map") : t("Verstuurd naar {app}", { app });
   $("#hist-hint-app").textContent = folder ? t("De NZB-bestanden in je map blijven staan.")
     : t("De geschiedenis in {app} zelf wis je in {app}.", { app });
+  if (state.view === "downloads" && !dlFollow()) setView("list");  // alleen SABnzbd kun je hier volgen
+  else renderCats();                                               // Downloads erbij in het menu, of juist weg
   for (const box of [$("#queue"), $("#queue-m")]) {
     box.classList.toggle("hidden", folder);
+    box.classList.toggle("go", dlFollow());
     if (!first) { box.textContent = ""; box.title = ""; box.classList.toggle("down", false); }
   }
   return !first;  // de keuze is veranderd terwijl de pagina openstond: knoppen in de lijst opnieuw tekenen
@@ -522,6 +526,23 @@ $("#cols-reset").addEventListener("click", () => {
   $("#cols-reset-res").textContent = t("De kolommen hebben weer hun standaardbreedte.");
 });
 
+// Icoontje van de categorie voor de titel (sinds 10.1, standaard uit). Per apparaat, net als de kolommen. Alleen in een
+// lijst met alles door elkaar: in een categorie zou voor elke titel hetzelfde staan.
+const ICONS_KEY = "spotapp-cat-icons";
+let catIcons = false;
+try { catIcons = localStorage.getItem(ICONS_KEY) === "1"; } catch { /* privémodus: standaard uit */ }
+const catIcon = (k) => `<span class="ci ci-${esc(k)}" role="img" aria-label="${esc(catLabel(k))}" title="${esc(catLabel(k))}"></span>`;
+const showIcons = () => catIcons && !state.category && !curFilter()?.spec.category;
+function loadIconBox() {
+  $("#cat-icons").checked = catIcons;
+  $("#cat-legend").innerHTML = Object.keys(state.status?.labels || {}).filter((k) => !hiddenCat(k))
+    .map((k) => `<span>${catIcon(k)} ${esc(catLabel(k))}</span>`).join("");
+}
+function readIconBox() {
+  catIcons = $("#cat-icons").checked;
+  try { if (catIcons) localStorage.setItem(ICONS_KEY, "1"); else localStorage.removeItem(ICONS_KEY); } catch { /* leeg */ }
+}
+
 function rowHtml(s, g, isVariant = false) {
   const sel = state.selected.has(s.messageid);
   const newOthers = isVariant ? 0 : g.variants.slice(1).filter(isNew).length;
@@ -533,7 +554,7 @@ function rowHtml(s, g, isVariant = false) {
   const cmts = s.comments ? `<span class="cmt-n" data-cmts title="${esc(t(s.comments === 1 ? "{n} reactie" : "{n} reacties", { n: s.comments }))}">💬 ${s.comments}</span>` : "";
   return `<tr data-mid="${esc(s.messageid)}" class="${sel ? "sel" : ""} ${s.downloaded ? "done" : ""} ${isVariant ? "variant" : ""} ${fresh ? "new" : ""} ${openMid() === s.messageid ? "open" : ""}">
     <td class="c-chk"><input type="checkbox" ${sel ? "checked" : ""} data-chk></td>
-    <td class="t-title" title="${esc(s.title)}">${isVariant ? "" : `<span class="t-name">${esc(name)}</span> `}${badges(s)}${cmts}${more}
+    <td class="t-title" title="${esc(s.title)}">${isVariant ? "" : `${showIcons() ? catIcon(s.category) : ""}<span class="t-name">${esc(name)}</span> `}${badges(s)}${cmts}${more}
       <span class="t-raw">${isVariant ? esc(s.title) : (name !== s.title ? esc(s.title) : "")}</span></td>
     <td class="c-genre">${esc(tGenre(s.genre))}</td>
     <td class="c-poster" title="${esc(s.poster)}">${s.poster ? `<button class="block-btn" data-block="${esc(s.poster)}" title="${esc(t("Afzender blokkeren: al zijn spots verbergen"))}">🚫</button>` : ""}${esc(s.poster)}</td>
@@ -1510,6 +1531,128 @@ $("#hist-clear").onclick = async (e) => {
   loadHistory().catch(toastError);
 };
 
+// ---------- Downloads volgen in SABnzbd (sinds 10.1, zie Sab.downloads) ----------
+// Zolang dit scherm open is, komt de stand elke 3 seconden binnen. De rijen blijven daarbij staan en krijgen alleen
+// andere tekst: werden ze vervangen, dan ging een klik precies op dat moment verloren, en ook 'Zeker weten?'.
+// asked telt de aanvragen; een antwoord van voor je laatste klik (from) telt niet meer, anders sprong een download die
+// je net pauzeerde nog even terug.
+const dls = { asked: 0, from: 0, seen: 0, paused: false, busy: false };
+const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const showEl = (el, on) => el.classList.toggle("hidden", !on);
+const jobLeft = (s) => (s && !/^[0:]*$/.test(s) ? t("nog {time}", { time: s }) : "");  // 0:00:00 = weet SABnzbd niet
+
+async function loadDownloads(background = true) {
+  const n = ++dls.asked;
+  let d;
+  try {
+    d = await api("/api/downloads", { background });
+  } catch (err) {
+    if (err.name === "AbortError") return;
+    d = { ok: false, error: err.message };
+  }
+  if (n < dls.from || n < dls.seen || d.none || !dlFollow()) return;
+  dls.seen = n;
+  showEl($("#dls-off"), !d.ok);
+  showEl($("#dls-body"), d.ok);
+  showEl($("#dls-all"), d.ok && (d.queue.length > 0 || d.paused));
+  if (!d.ok) {
+    put($("#dls-off"), d.error || "");
+    return put($("#dls-state"), "");
+  }
+  dls.paused = d.paused;
+  put($("#dls-all"), d.paused ? t("Alles hervatten") : t("Alles pauzeren"));
+  put($("#dls-state"), (d.paused ? [t("Alles is gepauzeerd"), d.left ? t("nog {size}", { size: fmtSize(d.left) }) : ""]
+    : d.queue.length ? [`${d.speed || "0"}B/s`, d.left ? t("nog {size}", { size: fmtSize(d.left) }) : "", jobLeft(d.timeleft)]
+      : []).filter(Boolean).join(" · "));
+  syncJobs($("#dls-queue"), d.queue, queueJob);
+  syncJobs($("#dls-history"), d.history, doneJob);
+  showEl($("#dls-none"), !d.queue.length);
+  showEl($("#dls-hnone"), !d.history.length);
+  const rest = d.count - d.queue.length;
+  showEl($("#dls-rest"), rest > 0);
+  put($("#dls-rest"), rest > 0 ? t("En nog {n} in de wachtrij van SABnzbd.", { n: fmtNum(rest) }) : "");
+}
+
+function syncJobs(box, jobs, fill) {
+  const have = new Map([...box.children].map((el) => [el.dataset.job, el])), used = new Set();
+  let at = box.firstElementChild;
+  for (const job of jobs) {
+    let el = have.get(job.id);
+    if (el) have.delete(job.id);
+    else {
+      el = document.createElement("div");
+      el.className = "dl";
+      el.dataset.job = job.id;
+      el.innerHTML = `<div class="dl-top"><span class="dl-name"></span><span class="dl-acts"></span></div>
+        <div class="dl-bar hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+        <div class="dl-info muted"></div><div class="dl-err err-text hidden"></div>`;
+    }
+    used.add(el);
+    if (el === at) at = at.nextElementSibling;
+    else box.insertBefore(el, at);
+    put($(".dl-name", el), job.name);
+    fill(el, job);
+  }
+  for (const el of [...box.children]) if (!used.has(el)) el.remove();
+}
+function queueJob(el, job) {
+  const acts = $(".dl-acts", el), bar = $(".dl-bar", el);
+  if (!acts.firstChild) {
+    acts.innerHTML = `<button type="button" class="btn small" data-job-do></button>
+      <button type="button" class="btn small" data-job-do="cancel">${esc(t("Annuleren"))}</button>`;
+  }
+  const b = acts.firstElementChild;
+  b.dataset.jobDo = job.paused ? "resume" : "pause";
+  put(b, job.paused ? t("Hervatten") : t("Pauzeren"));
+  el.classList.toggle("paused", job.paused || job.status !== "Downloading");
+  showEl(bar, true);
+  bar.setAttribute("aria-valuenow", job.percentage);
+  bar.setAttribute("aria-label", job.name);
+  $("span", bar).style.width = job.percentage + "%";
+  put($(".dl-info", el), (job.percentage || job.status === "Downloading"
+    ? [job.label, job.percentage + "%",
+      job.size ? t("{a} van {b}", { a: fmtSize(job.size - job.left) || "0 MB", b: fmtSize(job.size) }) : "",
+      job.status === "Downloading" ? jobLeft(job.timeleft) : ""]
+    : [job.label, fmtSize(job.size)]).filter(Boolean).join(" · "));  // nog niet begonnen: alleen hoe groot hij is
+}
+function doneJob(el, job) {
+  el.classList.toggle("failed", job.failed);
+  el.classList.toggle("busy", job.busy);
+  put($(".dl-info", el), [job.label, job.size ? fmtSize(job.size) : "", job.busy ? "" : fmtAge(job.when)].filter(Boolean).join(" · "));
+  put($(".dl-err", el), job.error);
+  showEl($(".dl-err", el), !!job.error);
+}
+
+async function steer(what, id, b) {
+  b.disabled = true;
+  try {
+    await api("/api/downloads/" + what, { method: "POST", body: { id } });
+  } catch (err) { toastError(err); }
+  b.disabled = false;
+  dls.from = dls.asked + 1;
+  await loadDownloads(false);
+  loadQueue();
+}
+$("#dls-all").addEventListener("click", (e) => steer(dls.paused ? "resume" : "pause", "", e.currentTarget));
+$("#dls-queue").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-job-do]");
+  if (!b) return;
+  const what = b.dataset.jobDo, id = b.closest(".dl").dataset.job;
+  if (what === "cancel" && !b.dataset.sure) {  // eerst bevestigen: wat er al van binnen is, gaat weg
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) unsure(b, t("Annuleren")); }, 5000);
+    return;
+  }
+  if (what === "cancel") unsure(b, t("Annuleren"));
+  steer(what, id, b);
+});
+// De tekst over de wachtrij bovenin (op een telefoon: in het menu) opent dit scherm
+for (const box of [$("#queue"), $("#queue-m")]) {
+  box.addEventListener("click", () => { if (dlFollow()) openView("downloads"); });
+}
+
 // ---------- Eigen spots: plaatsen en intrekken (zie SpotService.post_spot) ----------
 const own = { data: null, chosen: {}, busy: false };
 async function loadOwn() {
@@ -1669,13 +1812,14 @@ $("#post-form").addEventListener("submit", async (e) => {
 // ---------- Navigatie ----------
 function setView(v) {
   state.view = v;
-  for (const id of ["list", "series", "history", "own"]) $("#view-" + id).classList.toggle("hidden", id !== v);
+  for (const id of ["list", "series", "history", "own", "downloads"]) $("#view-" + id).classList.toggle("hidden", id !== v);
   renderCats();
 }
 function refreshCurrent() {
   if (state.view === "list") loadList().catch(toastError);
   else if (state.view === "series") { loadShows().catch(() => {}); if (state.show) openShow(state.show.namekey); }
   else if (state.view === "own") loadOwn().catch(toastError);
+  else if (state.view === "downloads") loadDownloads();
   else loadHistory();
   loadStatus();
 }
@@ -1712,6 +1856,7 @@ function renderCats() {
     + (state.filters.length || state.folders.length ? state.folders.map(folderItem).join("") + inFolder(0).map(fitem).join("")
       : `<a href="#" class="f-empty muted" data-new-filter>${esc(t("Nog geen filters. Maak er een met +"))}</a>`)
     + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history")
+    + (dlFollow() ? item("", t("Downloads"), "", 0, "downloads") : "")
     + item("", t("Mijn spots"), "", 0, "own");
   // Alleen opnieuw als er iets veranderd is (sinds 10.1, zoals renderFilterBar al deed). De status komt elke 3 seconden:
   // viel dat precies tussen het indrukken en loslaten van de muis, dan was de regel onder de muis vervangen en deed de
@@ -1730,14 +1875,17 @@ $("#cats").addEventListener("click", (e) => {
   e.preventDefault();
   if (a.dataset.folder) return toggleFolder(+a.dataset.folder);
   if (a.dataset.filter) return openFilter(+a.dataset.filter);
+  openView(a.dataset.view, a.dataset.cat);
+});
+function openView(view, category = "") {
   leaveFilter();
-  state.category = a.dataset.cat;
+  state.category = category;
   state.selected.clear();
-  setView(a.dataset.view);
+  setView(view);
   toTop();
   refreshCurrent();
   setMenu(false);
-});
+}
 
 // ---------- Mappen voor Mijn filters (sinds 9.6) ----------
 const FOLDERS_CLOSED = "spotapp-folders-closed";
@@ -2594,6 +2742,7 @@ async function openSettings() {
   loadXferState();
   loadNewznab();
   loadColBoxes();
+  loadIconBox();
   $("#settings").classList.remove("hidden");
 }
 
@@ -3012,7 +3161,8 @@ $("#settings-form").addEventListener("submit", async (e) => {
       return;
     }
     saved = await saveSettings();
-    readColBoxes();  // de kolommen (sinds 10.1): alleen voor dit apparaat, dus niet naar de server
+    readColBoxes();  // de kolommen en de icoontjes (sinds 10.1): alleen voor dit apparaat, dus niet naar de server
+    readIconBox();
   } catch (err) { return toastError(err); } finally { btn.disabled = false; btn.textContent = t("Opslaan"); }
   if (await secretForgotten(saved)) return;
   const f = $("#settings-form");
@@ -3717,6 +3867,7 @@ function welcome() {
     if (document.hidden) return;
     round("status", poll, true);
     round("queue", loadQueue, true);
+    if (state.view === "downloads") round("downloads", loadDownloads, true);
   });
   api("/api/update", { background: true }).then((i) => {  // net bijgewerkt, of is het mislukt? (één keer per sessie melden)
     const once = (key) => {
@@ -3731,4 +3882,5 @@ function welcome() {
     }
   }).catch(() => {});
   setInterval(() => { if (!document.hidden) round("queue", loadQueue); }, 10000);
+  setInterval(() => { if (!document.hidden && state.view === "downloads") round("downloads", loadDownloads); }, 3000);
 })();

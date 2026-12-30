@@ -210,7 +210,12 @@ Vanaf 9.5 kijkt de app daar bij het starten zelf naar: zijn de database of ander
 gebruiker, dan stopt de container meteen met een melding in het log die zegt om welk bestand het gaat en met welk
 `chown`-commando je het oplost.
 
-Meer uitleg staat bij [Rechten op de map data](docs/docker.md#rechten-op-de-map-data).
+Blijft de container op `1000:1000` staan, wat je ook instelt? `PUID` en `PGID` werken niet in dit image, omdat het nooit
+als root start. Gebruik `user:`, op dezelfde hoogte als `image:` in het compose-bestand en niet onder `environment:`, en
+maak de container daarna opnieuw aan (`docker compose up -d`, of het project opnieuw bouwen op een Synology).
+
+Meer uitleg, ook stap voor stap voor een Synology, staat bij
+[Rechten op de map data](docs/docker.md#rechten-op-de-map-data).
 
 ### Kan ik het op mijn telefoon gebruiken?
 
