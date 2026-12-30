@@ -1,8 +1,10 @@
 """Nagemaakte wachtrij en geschiedenis van SABnzbd, voor de tests van het scherm Downloads (sinds 10.1).
 
-Antwoordt zoals de echte SABnzbd: nagekeken in de broncode van 4.2.2 en met een echte 4.2.2; op Windows gaat de proef
-met de echte SABnzbd 5.2 (tests/sab_embedded.py). Waar het op aankomt:
+Antwoordt zoals de echte SABnzbd: nagekeken in de broncode van 4.2.2 en 5.1.3 en met allebei de echte; op Windows gaat
+de proef met de echte SABnzbd 5.2 (tests/sab_embedded.py). Waar het op aankomt:
 
+- het nummer van een download is SABnzbd_nzo_ met iets erachter, en sinds SABnzbd 5 een UUID;
+- noofslots is het aantal in de wachtrij; noofslots_total telt de gepauzeerde downloads niet mee;
 - getallen komen als tekst (mb, mbleft, percentage), en alles wat niet gepauzeerd is heet Downloading, ook wat nog
   wacht; staat de hele wachtrij stil, dan heet dat Queued;
 - pause, resume en delete zonder resultaat geven status false zonder uitleg; bij delete betekent all: alles, en met
@@ -11,6 +13,7 @@ met de echte SABnzbd 5.2 (tests/sab_embedded.py). Waar het op aankomt:
 import httpx
 
 KEY = "SLEUTEL-1234"
+SECOND = "d7bd1228-33e7-4bd0-9021-e9a7db5628db"   # zoals SABnzbd 5 ze maakt
 
 
 class JobsSab:
@@ -18,7 +21,7 @@ class JobsSab:
         self.calls: list[dict] = []
         self.off = False          # SABnzbd staat uit
         self.paused = False
-        self.jobs = [self.job("aaa", "Eerste download", 1000, 400), self.job("bbb", "Tweede download", 500, 500),
+        self.jobs = [self.job("aaa", "Eerste download", 1000, 400), self.job(SECOND, "Tweede download", 500, 500),
                      self.job("ccc", "Derde download", 200, 50, "Paused")]
         self.history = [
             {"nzo_id": "SABnzbd_nzo_h1", "name": "Wordt uitgepakt", "status": "Extracting", "bytes": 3 << 30,
@@ -30,7 +33,7 @@ class JobsSab:
 
     @staticmethod
     def job(ident: str, name: str, mb: int, left: int, status: str = "Queued") -> dict:
-        return {"nzo_id": f"SABnzbd_nzo_{ident}", "filename": name, "mb": f"{mb:.2f}", "mbleft": f"{left:.2f}",
+        return {"nzo_id": ident if "-" in ident else f"SABnzbd_nzo_{ident}", "filename": name, "mb": f"{mb:.2f}", "mbleft": f"{left:.2f}",
                 "percentage": str(100 * (mb - left) // mb), "status": status, "timeleft": "0:01:40",
                 "priority": "Normal", "password": "geheim-wachtwoord"}
 
@@ -54,7 +57,8 @@ class JobsSab:
             return {"status": bool(hit), "nzo_ids": [j["nzo_id"] for j in hit]}
         if mode == "queue":
             return {"queue": {"paused": self.paused, "speed": "0 " if self.paused else "10.5 M", "timeleft": "0:02:30",
-                              "status": "Paused" if self.paused else "Downloading", "noofslots_total": len(self.jobs),
+                              "status": "Paused" if self.paused else "Downloading", "noofslots": len(self.jobs),
+                              "noofslots_total": sum(j["status"] != "Paused" for j in self.jobs),
                               "mbleft": f"{sum(float(j['mbleft']) for j in self.jobs):.2f}",
                               "slots": [self._slot(j) for j in self.jobs[:int(p.get("limit") or 0) or None]]}}
         if mode == "history":

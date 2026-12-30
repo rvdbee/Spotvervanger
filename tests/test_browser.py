@@ -28,7 +28,7 @@ from spotapp.db import DB
 from spotapp.service import SpotService
 
 from fake_nntp import FakeNNTPServer
-from fake_sab_jobs import KEY, JobsSab
+from fake_sab_jobs import KEY, SECOND, JobsSab
 
 # Op een pc (breed scherm) en op een telefoon, daar ook alsof het een iPhone is: dan loopt ook de code die alleen op
 # iOS meet (fitView en keepField) mee.
@@ -2218,7 +2218,7 @@ def test_follow_and_steer_downloads(tmp_path):
     assert out["nzbget"] == {"menu": 0, "go": False}, out["nzbget"]
     # Precies deze opdrachten kwamen bij SABnzbd aan (die van de telefoon; na de pc begon de wachtrij opnieuw)
     assert sab.steered() == [("queue", "pause", "SABnzbd_nzo_aaa", None), ("queue", "resume", "SABnzbd_nzo_aaa", None),
-                             ("queue", "delete", "SABnzbd_nzo_bbb", "1"), ("pause", None, None, None),
+                             ("queue", "delete", SECOND, "1"), ("pause", None, None, None),
                              ("resume", None, None, None)], sab.steered()
 
 

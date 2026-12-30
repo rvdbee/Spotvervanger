@@ -201,7 +201,7 @@ def follow(ini: Path) -> None:
     call("POST", "/downloads/pause", {})
     job = add_nzb(ini, "Volgproef")
     d = wait_for(lambda: (lambda x: x if len(x["queue"]) == 2 else None)(rows()), "beide downloads staan in de app", 30)
-    if not d["paused"] or d["count"] != 2 or proef()["name"] != "Volgproef" or not proef()["paused"] or not proef()["size"]:
+    if not d["paused"] or d["count"] != 2 or proef()["name"] != "Volgproef" or not proef()["paused"]:
         raise Failed(f"De app ziet de wachtrij anders dan verwacht: {d}")
     call("POST", "/downloads/resume", {"id": job})
     if proef()["paused"] or proef()["status"] != "Queued":

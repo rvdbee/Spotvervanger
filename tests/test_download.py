@@ -37,7 +37,7 @@ from spotapp.service import SpotService
 from spotapp.spotnet import special_zip
 
 from fake_nntp import FakeNNTPServer
-from fake_sab_jobs import KEY, JobsSab
+from fake_sab_jobs import KEY, SECOND, JobsSab
 
 os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")
 
@@ -503,18 +503,18 @@ def test_steering_downloads(jobs):
     client.get("/api/queue")
     assert post("pause", "SABnzbd_nzo_aaa").json() == {"ok": True} and job(0)["paused"] is True
     assert post("resume", "SABnzbd_nzo_aaa").json() == {"ok": True} and job(0)["paused"] is False
-    assert post("cancel", "SABnzbd_nzo_bbb").status_code == 200
+    assert post("cancel", SECOND).status_code == 200
     assert [j["name"] for j in client.get("/api/downloads").json()["queue"]] == ["Eerste download", "Derde download"]
     assert client.get("/api/queue").json()["count"] == 2    # bovenin meteen goed, niet pas na een paar seconden
     assert post("pause").status_code == 200 and sab.paused is True
     assert post("resume").status_code == 200 and sab.paused is False
-    assert sab.steered()[2] == ("queue", "delete", "SABnzbd_nzo_bbb", "1")
+    assert sab.steered()[2] == ("queue", "delete", SECOND, "1")
     # Intussen klaar of al weg: een gewone melding
-    r = post("cancel", "SABnzbd_nzo_bbb")
+    r = post("cancel", SECOND)
     assert r.status_code == 409 and r.json()["detail"] == "Deze download staat niet meer in de wachtrij van SABnzbd"
     # Nooit meer dan één download tegelijk weg: all, komma's en andere dingen gaan niet naar SABnzbd
     before = len(sab.calls)
-    for bad in ("", "all", "ALL", "SABnzbd_nzo_aaa,SABnzbd_nzo_ccc", "SABnzbd_nzo_aaa ", "SABnzbd_nzo_aaa\n", "../x",
+    for bad in ("", "all", "ALL", "SABnzbd_nzo_aaa,SABnzbd_nzo_ccc", f"{SECOND},all", "SABnzbd_nzo_aaa ", "SABnzbd_nzo_aaa\n", "../x",
                 "SABnzbd_nzo_é"):
         assert post("cancel", bad).status_code == 409, bad
     assert client.post("/api/downloads/cancel", json={"id": "SABnzbd_nzo_" + "a" * 200}).status_code == 422

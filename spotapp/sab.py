@@ -22,9 +22,10 @@ class SabGone(SabError):
     """SABnzbd kent deze download niet (meer): intussen klaar, of al weggehaald."""
 
 
-# Het nummer van een download in SABnzbd. Alleen zo'n nummer gaat door naar SABnzbd: bij het woord all, of bij meer
-# nummers met een komma ertussen, zou hij alles in één keer pauzeren of weggooien.
-JOB_ID = re.compile(r"SABnzbd_nzo_[A-Za-z0-9_]{1,64}")
+# Het nummer van een download in SABnzbd: SABnzbd_nzo_p86tgx, en sinds SABnzbd 5 een UUID. Alleen iets wat precies één
+# nummer kan zijn gaat door naar SABnzbd: bij het woord all, of bij meer nummers met een komma ertussen, zou hij alles
+# in één keer pauzeren of weggooien.
+JOB_ID = re.compile(r"[A-Za-z0-9_-]{8,80}")
 QUEUE_SHOWN, HISTORY_SHOWN = 100, 30   # zoveel downloads komen er hooguit op de pagina
 _MB = 1 << 20
 
@@ -124,8 +125,9 @@ class Sab(HttpTarget):
     @staticmethod
     def _count(q: dict) -> int:
         """Hoeveel downloads er in de wachtrij staan. SABnzbd geeft er per keer hooguit zoveel als we vragen, en zegt
-        erbij hoeveel het er in totaal zijn."""
-        total = q.get("noofslots_total")
+        erbij hoeveel het er zijn (noofslots). In noofslots_total zitten, anders dan de naam zegt, geen downloads die
+        je zelf hebt gepauzeerd."""
+        total = q.get("noofslots")
         return total if isinstance(total, int) and total >= 0 else len(q.get("slots") or [])
 
     def downloads(self) -> dict:
