@@ -116,8 +116,9 @@ sets it up with your Usenet details. You don't need to fill in an address or API
 - **Connections**: SABnzbd uses 12 connections to your Usenet server. If your subscription allows more or fewer,
   change that in SABnzbd under Config → Servers. Whatever you set in SABnzbd yourself stays as it is; Spotvervanger
   only changes the server, the username and the password when you change those under Settings.
-- **A new version of SABnzbd**: it comes with a new version of Spotvervanger. You then see the button *Update
-  SABnzbd* under Settings. SABnzbd does not check for new versions by itself.
+- **A new version of SABnzbd**: it comes with a new version of Spotvervanger. The menu then
+  says *update* next to *Downloads*, and that screen has the button *Update SABnzbd* (up to and including 10.0 it is
+  under Settings). SABnzbd does not check for new versions by itself.
 - **I already have my own SABnzbd**: then nothing changes. Your own address and API key are kept, even if you try
   the built-in one. To go back, choose *SABnzbd* again under *Send spots to*.
 - **Removing it**: with the *Remove* button, Spotvervanger removes SABnzbd and its settings again. Your downloads
@@ -251,7 +252,10 @@ anyone else. Spotvervanger only connects to:
 - your own SABnzbd;
 - GitHub, at startup and then once a day, to check whether there is a new version. Nothing of yours is sent along;
   you can turn it off under Settings → *Updates*. If you choose the built-in SABnzbd (from 10.0, Windows), the app
-  also downloads it from GitHub, only at the moment you click the button.
+  also downloads it from GitHub, only at the moment you click the button;
+- `spotlist.store` (from 10.1), once a day, for the blacklist and the whitelist that Spotnet uses too. Nothing of yours
+  is sent along; you can turn it off under Settings → *Blacklists and whitelists*. If you add a list there yourself and
+  switch it on, the app fetches it from the address you entered.
 
 The built-in SABnzbd is the regular SABnzbd from the SABnzbd team. Spotvervanger turns off its check for new
 versions; apart from that it only connects to your Usenet server. If you open SABnzbd yourself, it works like any

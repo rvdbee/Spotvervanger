@@ -138,6 +138,13 @@ All questions and answers are in [FAQ.en.md](FAQ.en.md). The most common ones:
   the spotter ID hides all their spots, also when they use a different poster name. For spots that were already
   there, the app fills in the spotter ID once in the background (Settings → *Spotter identity of older spots*, can be
   switched off and paused).
+- **Blacklists and whitelists** (from 10.1): Spotvervanger uses the blacklist and the whitelist that Spotnet uses too.
+  You don't see spots from spotters on the blacklist; for spotters on the whitelist, an opened spot says *trusted
+  spotter*. Under Settings → *Blacklists and whitelists* you switch each list on or off, see how many spots it hides and
+  add other lists. Nothing is deleted: switch a list off and the spots are back at once. What you choose yourself always
+  comes first: with *Trust* next to the spotter ID their spots stay visible, even if they are on a blacklist. Spotnet's
+  two lists are on by default. The app fetches them once a day from `spotlist.store` and sends nothing about you; if that
+  fails, the previous version stays in use.
 - **Hide new posters**: a tick box in Settings → *Posters*, off by default. Spam usually comes from throwaway
   names; with the box ticked, spots from posters with fewer than 10 spots, or active for less than a month,
   disappear. As soon as a poster no longer meets that, their spots come back by themselves.
@@ -184,7 +191,8 @@ messages follow your choice: **⬇ SAB**, **⬇ NZBGet** or **⬇ Save**.
   set up SABnzbd*: Spotvervanger downloads the official SABnzbd for Windows (just over 40 MB, from the SABnzbd team
   on GitHub), sets it up with your Usenet details, and starts and stops it together with Spotvervanger. You don't
   have to install anything or fill in an address or API key. Your downloads end up in
-  `Downloads\Spotvervanger\complete`. See
+  `Downloads\Spotvervanger\complete`. From 10.1 you open, start, stop and update it at the top of the *Downloads*
+  screen. See
   [How does the built-in SABnzbd work?](FAQ.en.md#how-does-the-built-in-sabnzbd-work)
 - **NZBGet**: fill in the address (usually `http://localhost:6789`) and the username and password you open NZBGet
   with (NZBGet → Settings → SECURITY: *ControlUsername* and *ControlPassword*). Click *Test NZBGet*; it also shows

@@ -323,8 +323,9 @@ cosign verify ghcr.io/rvdbee/spotvervanger:10.0 \
 
 The image only contains Python (the official `python:3.14-slim` base on Debian, pinned to a digest), the packages
 from [requirements.lock](../requirements.lock) (checked by hash) and the app. The app collects nothing about you. It
-only connects to your Usenet server, SABnzbd, GitHub (to check for a new version) and, if you choose so under
-Settings → *Images in spots*, the websites that host spot images. How it is built and tested:
+only connects to your Usenet server, SABnzbd, GitHub (to check for a new version), from 10.1 `spotlist.store` (once a
+day for Spotnet's blacklist and whitelist, can be switched off) and, if you choose so under Settings → *Images in
+spots*, the websites that host spot images. How it is built and tested:
 [release.yml](../.github/workflows/release.yml) and [tests/docker_image.py](../tests/docker_image.py).
 
 Prefer to build it yourself? Run `docker build -t spotvervanger .` in the source folder.

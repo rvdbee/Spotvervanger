@@ -72,6 +72,11 @@ Fixes komen in de nieuwste versie (en de nieuwste bètaversie). Vanaf 9.0 biedt 
   Usenet-gegevens alleen aan zijn eigen SABnzbd: hij vraagt eerst aan Windows welk programma er op de poort
   luistert. Is dat iets anders dan de `SABnzbd.exe` uit de eigen map, dan krijgt het niets en start SABnzbd op een
   andere poort. Ophalen, bijwerken en verwijderen kan alleen op de pc zelf of na inloggen.
+- **Black- en whitelists** (vanaf 10.1): een lijst komt alleen via https binnen (ook na een doorverwijzing), met een
+  grens aan grootte en tijd, en zonder cookies of iets waaraan de website je kan herkennen. Uit de lijst leest de app
+  alleen sleutels van spotters; een bestand met een DTD of entiteiten weigert hij. Er wordt niets gewist, alleen
+  verborgen. Een lijst is niet ondertekend: wie hem beheert, bepaalt dus welke spotters je niet ziet. Je kunt elke lijst
+  uitzetten, en wat je zelf kiest gaat voor. Is een lijst leeg, kapot of niet te bereiken, dan blijft de vorige gelden.
 - **Meldingen bij beveiligingsupdates** (vanaf 9.1): de melding midden in beeld komt uit het ondertekende manifest
   van de nieuwste gewone versie, nooit van een bèta. Er wordt niets gedwongen geïnstalleerd.
 - **Geschiedenis wissen** (vanaf 9.1): wat je wist, wordt ook in het databasebestand overschreven (SQLite
@@ -207,6 +212,11 @@ Fixes go into the newest version (and the newest beta). From 9.0 on, the app off
   Windows which program is listening on the port. If that is anything other than the `SABnzbd.exe` from its own
   folder, it gets nothing and SABnzbd starts on another port. Downloading, updating and removing it is only possible
   on the PC itself or after logging in.
+- **Blacklists and whitelists** (from 10.1): a list only comes in over https (also after a redirect), with a limit on
+  size and time, and without cookies or anything else the website could recognise you by. The app only reads spotters'
+  keys from the list; it refuses a file with a DTD or entities. Nothing is deleted, only hidden. A list is not signed: whoever
+  manages it decides which spotters you don't see. You can switch off every list, and what you choose yourself comes
+  first. If a list is empty, broken or cannot be reached, the previous one stays in use.
 - **Security update notices** (from 9.1): the notice in the middle of the screen comes from the signed manifest of
   the newest regular version, never from a beta. Nothing is ever installed by force.
 - **Clear history** (from 9.1): what you clear is also overwritten in the database file (SQLite `secure_delete`),

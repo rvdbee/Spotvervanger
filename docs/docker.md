@@ -325,8 +325,9 @@ cosign verify ghcr.io/rvdbee/spotvervanger:10.0 \
 
 Het image bevat alleen Python (de officiële `python:3.14-slim`-basis op Debian, vast op een digest), de pakketten uit
 [requirements.lock](../requirements.lock) (gecontroleerd op hash) en de app. De app verzamelt niets over jou. Hij
-maakt alleen verbinding met je Usenet-server, SABnzbd, GitHub (om te kijken of er een nieuwe versie is) en, als je
-dat bij Instellingen → *Afbeeldingen bij spots* kiest, de websites waar afbeeldingen van spots staan.
+maakt alleen verbinding met je Usenet-server, SABnzbd, GitHub (om te kijken of er een nieuwe versie is), vanaf
+10.1 `spotlist.store` (één keer per dag voor de black- en whitelist van Spotnet, uit te zetten) en, als je dat bij
+Instellingen → *Afbeeldingen bij spots* kiest, de websites waar afbeeldingen van spots staan.
 Hoe het gebouwd en getest wordt: [release.yml](../.github/workflows/release.yml) en
 [tests/docker_image.py](../tests/docker_image.py).
 
