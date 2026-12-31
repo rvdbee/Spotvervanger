@@ -73,10 +73,10 @@ log = logging.getLogger("spotapp.sabembed")
 # staan bij de release op GitHub), en nakijken of INI_VERSION nog klopt (CONFIG_VERSION in sabnzbd/constants.py).
 # De test op Windows bij GitHub (tests/sab_embedded.py) haalt precies dit bestand op en start het.
 PINNED = {
-    "version": "5.2.0",
-    "file": "SABnzbd-5.2.0-win64-bin.zip",
-    "size": 41018443,
-    "sha256": "04600154ed1e6ac54caf6cda5167a2c559b5464325881a1ee7b27e305bbc908f",
+    "version": "5.2.1",
+    "file": "SABnzbd-5.2.1-win64-bin.zip",
+    "size": 41000278,
+    "sha256": "f3c6af40887d2f1a3b7c393356080f76b106d5fd07d2fbc41ecdb7caf3e54a03",
 }
 SOURCE = "https://github.com/sabnzbd/sabnzbd/releases/download/"   # alleen hiervandaan
 INI_VERSION = 19
