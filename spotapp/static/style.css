@@ -370,6 +370,7 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .d-img img { display: block; width: 100%; height: auto; }
 .d-top .kv { margin-top: 0; }
 .d-imgnote { margin: 4px 0 0; font-size: 13px; }
+.d-nonzb { margin: 10px 0 0; padding: 8px 12px; border-radius: 6px; background: var(--warn-soft); font-size: 13px; }
 /* Afbeelding groot, over de spot heen (app.js, openImage). Blijft binnen de app: als app op het beginscherm van de
    iPhone is er geen tabblad om uit terug te komen. Onderaan dezelfde ruimte als de vensters (--vgap), bovenaan
    begint hij waar het beeld begint (--vtop), anders valt het kruisje weg. Knijpen om in te zoomen blijft werken. */

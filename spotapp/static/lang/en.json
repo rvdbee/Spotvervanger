@@ -1329,5 +1329,6 @@
  "SABnzbd is nog niet opgehaald": "SABnzbd has not been downloaded yet",
  "SABnzbd {v} draait": "SABnzbd {v} is running",
  "SABnzbd {v} staat uit": "SABnzbd {v} is off",
- "update": "update"
+ "update": "update",
+ "Bij deze spot zit geen NZB: er valt niets te downloaden.": "This spot has no NZB: there is nothing to download."
 }

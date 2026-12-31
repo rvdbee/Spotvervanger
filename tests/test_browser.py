@@ -26,6 +26,7 @@ import uvicorn
 from spotapp.app import create_app
 from spotapp.db import DB
 from spotapp.service import SpotService
+from spotapp.spotnet import special_zip
 
 from fake_nntp import FakeNNTPServer
 from fake_sab_jobs import KEY, SECOND, JobsSab
@@ -2417,3 +2418,90 @@ def test_icon_per_category_in_the_mixed_list(demo_url, tmp_path):
         assert {"ci ci-films|Films", "ci ci-series|Series"} <= set(o["on"]["kinds"]), o["on"]
         assert o["films"]["rows"] > 0 and o["films"]["icons"] == 0, o["films"]   # daar is alles een film
         assert o["boxAgain"]["on"] is True and o["off"]["icons"] == 0 and o["saved"] is None, o
+
+
+# Sinds 10.1b3: NZB downloaden. Ging dat mis, dan opende de browser het foutantwoord als een kale pagina en was je
+# zoekopdracht weg. Nu komt er een melding, en bij een spot zonder NZB staat dat er vooraf.
+NZB_JS = r"""
+(async () => {
+  const browser = await launch();
+  const out = {};
+  for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL", acceptDownloads: true });
+    const page = await ctx.newPage();
+    const errors = [], asked = [], o = out[s.name] = { errors, asked };
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("request", (r) => { const u = new URL(r.url()); if (u.pathname.startsWith("/api/nzb/")) asked.push(u.search); });
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.fill("#q", "film");
+    await page.waitForFunction(() => state.q === "film" && document.querySelectorAll("#rows tr[data-mid]").length === 4);
+    const open = async (mid) => {
+      await page.evaluate((m) => openDetail(m), mid);
+      await page.waitForFunction(() => !document.querySelector("#d-desc").textContent.includes("Beschrijving laden"));
+      return page.evaluate(() => ({ note: document.querySelector(".d-nonzb")?.textContent || "",
+        send: document.querySelector("#d-head [data-send-d]").disabled, link: !!document.querySelector("#d-head a[data-nzb]"),
+        off: [...document.querySelectorAll("#d-head .d-actions button")].filter((b) => b.disabled).length,
+        wide: document.documentElement.scrollWidth - innerWidth }));
+    };
+    const state_ = () => page.evaluate(() => ({ url: location.pathname, q: state.q, toast: [...document.querySelectorAll(".toast")].map((x) => x.textContent).join("|"),
+      text: document.querySelector("#d-head a[data-nzb]")?.textContent }));
+    o.good = await open("goed@x");
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click("#d-head a[data-nzb]")]);
+    o.file = [file.suggestedFilename(), require("fs").readFileSync(await file.path(), "utf8")];
+    o.after = await state_();
+    o.gone = await open("weg@x");
+    await page.click("#d-head a[data-nzb]");
+    await page.waitForSelector(".toast.err");
+    o.failed = await state_();
+    await page.evaluate(() => document.querySelectorAll(".toast").forEach((x) => x.remove()));
+    o.none = await open("geen@x");
+    o.unknown = await open("bericht-weg@x");
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_nzb_download_fails_with_a_message_and_not_with_a_bare_page(tmp_path):
+    names = {"goed@x": "Goede Film 2026", "weg@x": "Verdwenen Film 2026", "geen@x": "Lege Film 2026",
+             "bericht-weg@x": "Oude Film 2026"}
+    xml = "<Spotnet><Posting><Title>{t}</Title><Description>Tekst</Description>{n}</Posting></Spotnet>"
+    heads = {mid: ["Subject: " + title, "X-XML: " + xml.format(t=title, n="" if mid == "geen@x" else
+                                                               f"<NZB><Segment>nzb-{mid}</Segment></NZB>")]
+             for mid, title in names.items() if mid != "bericht-weg@x"}
+    when = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(time.time() - 3600))
+    srv = FakeNNTPServer("free.pt", [{"num": i, "subject": title, "from": "Bart <k@17a09d07z00.1000.1.1.0.S>", "mid": mid,
+                                      "date": when} for i, (mid, title) in enumerate(names.items(), 1)],
+                         heads, {"nzb-goed@x": special_zip(b"<nzb>goed</nzb>")}, groups={"free.usenet": []})
+    db = DB(tmp_path / "spots.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_port": srv.port, "nntp_ssl": False, "nntp_user": "u",
+                      "nntp_pass": "geheim", "sab_apikey": KEY, "sab_url": "http://sab.local:8080"})
+    svc = SpotService(db, tmp_path / "nzb-cache", sab_transport=httpx.MockTransport(JobsSab()))
+    svc.sync()
+    app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    try:
+        with _serve(app) as url:
+            assert httpx.get(url + "api/nzb/goed@x?check=1").json() == {"ok": True}
+            r = httpx.get(url + "api/nzb/geen@x?check=1")
+            assert r.status_code == 400 and r.json()["detail"] == "Spot verwijst niet naar een NZB"
+            assert httpx.get(url + "api/nzb/onbekend@x?check=1").status_code == 404
+            assert [httpx.get(url + "api/spot/" + mid).json().get("nzb") for mid in names] == [True, True, False, None]
+            out = _run_js(tmp_path, "nzb.js", NZB_JS, url)
+    finally:
+        srv.close()
+    for name in ("pc", "telefoon"):
+        o = out[name]
+        assert not o["errors"], o["errors"]
+        fine = {"note": "", "send": False, "link": True, "off": 0, "wide": 0}
+        assert o["good"] == fine and o["gone"] == fine and o["unknown"] == fine, o   # niet te lezen: dan weten we het niet
+        assert o["file"] == ["Goede Film 2026.nzb", "<nzb>goed</nzb>"], o["file"]
+        assert o["after"] == {"url": "/", "q": "film", "toast": "", "text": "NZB downloaden"}, o["after"]
+        # Mislukt: een melding, en de lijst met je zoekopdracht staat er nog
+        assert o["failed"]["url"] == "/" and o["failed"]["q"] == "film" and o["failed"]["text"] == "NZB downloaden", o["failed"]
+        assert "niet (meer) beschikbaar" in o["failed"]["toast"], o["failed"]
+        assert o["none"] == {"note": "Bij deze spot zit geen NZB: er valt niets te downloaden.", "send": True, "link": False,
+                             "off": 2, "wide": 0}, o["none"]
+        assert o["asked"] == ["?check=1", "", "?check=1"], o["asked"]

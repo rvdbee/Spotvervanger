@@ -1360,7 +1360,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             if out.get("fingerprint"):  # sinds 9.6b3: ook het bericht zelf nagekeken (spotnet.check_message)
                 out["signed"] = message_signed(full, out["fingerprint"])
             web = lambda u: u if (u or "").lower().startswith(("http://", "https://")) else ""  # geen javascript: e.d.
-            out.update(description=full.description, website=web(full.website), image="")
+            # nzb (sinds 10.1b3): zit er een NZB bij? Alleen te zeggen als het bericht zelf gelezen is
+            out.update(description=full.description, website=web(full.website), image="", nzb=bool(full.nzb_segments))
             if full.image_segments:  # op Usenet: de app haalt hem via de eigen provider
                 if images["v"] != "none":
                     out["image"] = f"/api/image/{quote(messageid, safe='')}"
@@ -1540,7 +1541,9 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
         return {"name": req.name.strip(), "shown": shown}
 
     @app.get("/api/nzb/{messageid:path}")
-    def nzb(messageid: str):
+    def nzb(messageid: str, check: bool = False):
+        """De NZB als bestand. check (sinds 10.1b3): alleen ophalen en klaarzetten. De pagina vraagt dat eerst: gaat het
+        mis, dan staat er een melding, en opent de browser niet het antwoord hieronder als een kale pagina."""
         s = db.get_spot(messageid)
         if not s:
             raise HTTPException(404, tr("Spot niet gevonden"))
@@ -1548,6 +1551,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             data = svc.get_nzb(messageid)
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, tr_msg(e))
+        if check:
+            return {"ok": True}
         return Response(data, media_type="application/x-nzb", headers=nzb_headers(s["title"]))
 
     # --- Newznab-API voor Sonarr, Radarr, Prowlarr enz. (sinds 9.6, zie newznab.py) ---

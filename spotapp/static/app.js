@@ -996,8 +996,10 @@ function detailHead(s, image, external = "") {
       <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div>${spotterRow(s)}${featureRows(s)}
       <div>${esc(t("Grootte"))}</div><div>${fmtSize(s.size) || "-"}</div><div>${esc(t("Geplaatst"))}</div><div>${fmtFull(s.stamp)}</div>
       ${s.tag ? `<div>${esc(t("Tag"))}</div><div>${esc(s.tag)}</div>` : ""}</div>
-      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ ${esc(dlTo())}</button>
-      <a class="btn ghost" href="/api/nzb/${encodeURIComponent(s.messageid)}">${esc(t("NZB downloaden"))}</a>
+      ${s.nzb === false ? `<p class="d-nonzb">${esc(t("Bij deze spot zit geen NZB: er valt niets te downloaden."))}</p>` : ""}
+      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}" ${s.nzb === false ? "disabled" : ""}>⬇ ${esc(dlTo())}</button>
+      ${s.nzb === false ? `<button class="btn ghost" disabled>${esc(t("NZB downloaden"))}</button>`
+    : `<a class="btn ghost" data-nzb href="/api/nzb/${encodeURIComponent(s.messageid)}">${esc(t("NZB downloaden"))}</a>`}
       ${s.kind === "serie" ? `<button class="btn ghost" data-show-d="${esc(s.messageid)}">${esc(t("Hele serie"))}</button>` : ""}</p>
       ${note}
     </div></div>`;
@@ -1211,6 +1213,20 @@ async function postComment(form) {
   $("#d-cmts").innerHTML = commentsHtml(info);
 }
 
+// NZB downloaden (sinds 10.1b3): eerst laten ophalen, en pas de link volgen als dat gelukt is. Lukt het niet, dan staat
+// er een melding. Eerder opende de browser het foutantwoord als een kale pagina, en was je zoekopdracht weg.
+async function downloadNzb(a) {
+  if (a.dataset.busy) return;
+  a.dataset.busy = "1";
+  a.textContent = t("Bezig…");
+  try {
+    await api(a.getAttribute("href") + "?check=1");
+    location.assign(a.href);  // een bestand (Content-Disposition): de pagina blijft staan
+  } catch (err) { toastError(err); }
+  delete a.dataset.busy;
+  a.textContent = t("NZB downloaden");
+}
+
 let detailSeq = 0;
 async function openDetail(mid, { toComments = false } = {}) {
   closeImage();
@@ -1275,6 +1291,7 @@ $("#drawer").addEventListener("click", (e) => {
   const act = e.target.closest("[data-reply], [data-quote]");
   if (act) return replyTo(+(act.dataset.reply ?? act.dataset.quote), act.dataset.quote !== undefined);
   if (e.target.dataset.sendD) sendSpots([e.target.dataset.sendD]);
+  if (e.target.matches("[data-nzb]") && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); downloadNzb(e.target); }
   if (e.target.dataset.showD) { $("#drawer").classList.add("hidden"); openShowFromSpot(e.target.dataset.showD); }
   if (e.target.dataset.blockD) { $("#drawer").classList.add("hidden"); blockPoster(e.target.dataset.blockD); }
   if (e.target.dataset.blockKey) { $("#drawer").classList.add("hidden"); blockKey(e.target.dataset.blockKey, e.target.dataset.name); }
