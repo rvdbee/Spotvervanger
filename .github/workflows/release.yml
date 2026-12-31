@@ -85,8 +85,9 @@ env:
   # eerst terug op "true".
   # 10.1b1 (kolommen instellen, alle kenmerken in een geopende spot en links in reacties) is eerst een concept, om op
   # de pc, de iPad en de telefoon te testen: weer "true". 10.1b2 (downloads volgen in SABnzbd, icoontjes per categorie,
-  # een duidelijker log in Docker en de ingebouwde SABnzbd 5.2.1) ook.
-  RELEASE_AS_DRAFT: "true"
+  # een duidelijker log in Docker en de ingebouwde SABnzbd 5.2.1) ook, en 10.1b3 (black- en whitelists, SABnzbd
+  # bovenaan Downloads) ook. Vanaf 10.1 stabiel (code van 10.1b3) weer "false": samenvoegen is publiceren.
+  RELEASE_AS_DRAFT: "false"
   # De repository gebruikt SHA-256 (git object-format); de broncode komt daarom als zip via de API
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   GH_TOKEN: ${{ github.token }}

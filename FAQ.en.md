@@ -117,7 +117,7 @@ sets it up with your Usenet details. You don't need to fill in an address or API
   change that in SABnzbd under Config → Servers. Whatever you set in SABnzbd yourself stays as it is; Spotvervanger
   only changes the server, the username and the password when you change those under Settings.
 - **A new version of SABnzbd**: it comes with a new version of Spotvervanger. The menu then
-  says *update* next to *Downloads*, and that screen has the button *Update SABnzbd* (up to and including 10.0 it is
+  says *update* next to *Downloads*, and that screen has the button *Update to …* (up to and including 10.0 it is
   under Settings). SABnzbd does not check for new versions by itself.
 - **I already have my own SABnzbd**: then nothing changes. Your own address and API key are kept, even if you try
   the built-in one. To go back, choose *SABnzbd* again under *Send spots to*.

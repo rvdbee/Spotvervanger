@@ -72,10 +72,15 @@ def wait(emb: SabEmbed, seconds: float = 30) -> None:
 
 
 def wait_for(check, seconds: float = 20) -> None:
+    """Wachten tot check() klopt. SABnzbd schrijft sabnzbd.ini eerst leeg en dan vol: wie net dan leest, mist een
+    sectie (LookupError) en kijkt nog eens. Blijft het zo, dan laat de laatste keer zien wat er mis is."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if check():
-            return
+        try:
+            if check():
+                return
+        except LookupError:
+            pass
         time.sleep(0.05)
     assert check()
 
@@ -448,7 +453,7 @@ def test_changed_categories_follow_after_saving(rig, tmp_path):
     pc.post("/api/settings", json={"sab_cat_boeken": "Strips", "sab_cat_spellen": "spel/len"})
     t = pc.get("/api/test/sab").json()
     assert t["ok"] and t["categories"][-2:] == ["muziek", "strips"] and t["unknown"] == ["spel/len"], t
-    assert sabembed.read_ini(emb.ini)["categories"]["strips"]["dir"] == "Strips"
+    wait_for(lambda: sabembed.read_ini(emb.ini)["categories"]["strips"]["dir"] == "Strips")
     # Een andere instelling opslaan vraagt SABnzbd niets over categorieën
     wait_for(lambda: not any(th.name == "sabnzbd-instellingen" for th in threading.enumerate()))
     asked = len(calls(emb))
@@ -570,7 +575,9 @@ def test_slow_starting_instance_is_waited_for_not_started_twice(rig, emb, db, mo
     monkeypatch.setenv("FAKE_SAB_SILENT", "2.5")
     rig.launch(exe, emb.ini)
     monkeypatch.delenv("FAKE_SAB_SILENT")
-    wait_for(lambda: not sabembed.port_free(port))
+    # Pas verder als hij luistert én zijn sabnzbd.ini heeft bijgewerkt: wie dat leest terwijl hij schrijft, ziet niets
+    wait_for(lambda: "antwoordt pas over" in (emb.root / "logs" / "sabnzbd.log").read_text(encoding="utf-8"))
+    assert not sabembed.port_free(port)
 
     def never(exe, ini):
         raise AssertionError("er draait er al een")
