@@ -323,10 +323,14 @@ class SpotService:
 
     def steer(self, what: str, job: str = "") -> None:
         """Een download in SABnzbd pauzeren, hervatten of annuleren; zonder nummer (alleen pauzeren en hervatten) de
-        hele wachtrij. Wat we van de wachtrij wisten, klopt daarna niet meer."""
+        hele wachtrij. Met clear gaat de lijst met laatste downloads leeg. Wat we van de wachtrij wisten, klopt
+        daarna niet meer."""
         sab = self.sab()
         try:
-            {"pause": sab.pause, "resume": sab.resume, "cancel": sab.cancel}[what](job)
+            if what == "clear":
+                sab.clear_history()
+            else:
+                {"pause": sab.pause, "resume": sab.resume, "cancel": sab.cancel}[what](job)
         finally:
             with self._queue_lock:
                 self._queue_seen = None

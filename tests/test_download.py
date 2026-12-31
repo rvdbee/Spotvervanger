@@ -531,6 +531,48 @@ def test_steering_downloads(jobs):
     assert out["ok"] is False and out["down"] is False and "andere" not in json.dumps(out), out
 
 
+def test_clear_the_list_of_downloads(jobs):
+    """Sinds 10.1b3: de lijst met laatste downloads leegmaken. Nooit de bestanden, en nooit de wachtrij."""
+    client, svc, sab = jobs
+    assert client.post("/api/downloads/clear").json() == {"ok": True}
+    assert sab.steered() == [("history", "delete", "all", None)]   # geen del_files
+    d = client.get("/api/downloads").json()
+    assert [h["name"] for h in d["history"]] == ["Wordt uitgepakt"] and len(d["queue"]) == 3
+    assert client.post("/api/downloads/clear", headers={"Origin": "https://evil.example"}).status_code == 403
+    sab.off = True
+    r = client.post("/api/downloads/clear")
+    assert r.status_code == 409 and "SABnzbd draait niet" in r.json()["detail"]
+
+
+def test_downloads_says_how_your_own_sabnzbd_is(jobs):
+    """De balk bovenaan Downloads bij een eigen SABnzbd: versie, adres en een link die ook echt werkt."""
+    client, svc, sab = jobs
+    pc = TestClient(client.app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))
+    look = lambda c: c.get("/api/downloads").json()
+    d = look(client)
+    assert d["version"] == "5.2.1"
+    assert d["sab"] == {"embedded": False, "address": "http://sab.local:8080", "url": "http://sab.local:8080/"}
+    assert client.get("/api/status").json()["sab_update"] is False
+    # Op deze computer: de link werkt alleen op deze computer zelf
+    svc.db.save_settings({"sab_url": "http://gebruiker:geheim@localhost:8080/sabnzbd/api"})
+    assert look(pc)["sab"]["url"] == "http://localhost:8080/sabnzbd"
+    assert look(client)["sab"] == {"embedded": False, "address": "http://localhost:8080/sabnzbd", "url": ""}
+    svc.db.save_settings({"sab_url": "javascript:alert(1)"})
+    assert look(pc)["sab"]["url"] == ""
+    svc.db.save_settings({"sab_url": "http://sab.local:8080"})
+    sab.off = True
+    d = look(client)
+    assert d["ok"] is False and d["down"] is True and d["sab"]["address"] == "http://sab.local:8080"
+
+
+@pytest.mark.parametrize("url,out", [
+    ("http://localhost:8080", "http://localhost:8080/"), ("https://nas.lan/sabnzbd/", "https://nas.lan/sabnzbd"),
+    ("http://10.0.0.2:8080/sabnzbd/api?apikey=x#y", "http://10.0.0.2:8080/sabnzbd"), ("http://[::1]:8080", "http://[::1]:8080/"),
+    ("ftp://nas", ""), ("javascript:alert(1)", ""), ("nas:8080", ""), ("", ""), ("http://", "")])
+def test_address_to_open_in_the_browser(url, out):
+    assert dl.web_url(url) == out
+
+
 @pytest.mark.parametrize("kind", ["nzbget", "folder"])
 def test_downloads_only_with_sabnzbd(jobs, kind):
     client, svc, sab = jobs
@@ -539,6 +581,7 @@ def test_downloads_only_with_sabnzbd(jobs, kind):
     assert client.get("/api/downloads").json() == {"ok": True, "client": kind, "none": True}
     for what in ("pause", "resume", "cancel"):
         assert client.post(f"/api/downloads/{what}", json={"id": "SABnzbd_nzo_aaa"}).status_code == 409
+    assert client.post("/api/downloads/clear").status_code == 409
     assert len(sab.calls) == before
 
 

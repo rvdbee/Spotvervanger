@@ -993,6 +993,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             # /api/image voor de titel waar de muis op blijft staan. Met 'Geen afbeeldingen' gebeurt er niets.
             "hover_image": bool(s["hover_image"]) and image_mode(s) != "none",
             "update": upd.brief(),
+            # Merkje 'update' bij Downloads in het menu (sinds 10.1): alleen voor wie de ingebouwde SABnzbd mag bijwerken
+            "sab_update": emb.update_ready(s) and may_install(request),
             "build": assets.build(),  # kenmerk van pagina, script en opmaak: anders dan in de pagina = herladen
             "login": bool(request.state.sid),  # knop Uitloggen
             "imported": xfer.last_result(),   # na een herstart: de database is geïmporteerd (of niet)
@@ -2035,13 +2037,21 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
 
     # --- downloads volgen (sinds 10.1): alleen met SABnzbd ---
     @app.get("/api/downloads")
-    def downloads():
+    def downloads(request: Request):
         s = db.settings()
         if dl.client_of(s) != dl.SABNZBD:
             return {"ok": True, "client": dl.client_of(s), "none": True}
         out = ask_downloader(s, svc.downloads)
         for row in out.get("queue", []) + out.get("history", []):
             row["label"] = tr(row["label"])
+        if emb.enabled(s):  # de balk bovenaan: hier bedien je de ingebouwde SABnzbd (sinds 10.1b3)
+            out["sab"] = {"embedded": True, **sab_view(request)}
+        else:
+            # Je eigen SABnzbd: alleen hoe het ermee staat, en een link. Wijst het adres naar deze computer, dan werkt
+            # die link nergens anders (en in Docker is localhost de container zelf).
+            url = dl.web_url(s["sab_url"])
+            reach = not dl.is_local(url) or (local(request) and not runtime.docker())
+            out["sab"] = {"embedded": False, "address": url.rstrip("/"), "url": url if reach else ""}
         return out
 
     def steer(what: str, job: str) -> dict:
@@ -2065,6 +2075,11 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     def downloads_cancel(req: JobReq):
         """Altijd één download: de hele wachtrij weggooien kan niet vanuit de app."""
         return steer("cancel", req.id)
+
+    @app.post("/api/downloads/clear")
+    def downloads_clear():
+        """De lijst met laatste downloads leegmaken. De wachtrij en de bestanden blijven zoals ze zijn."""
+        return steer("clear", "")
 
     @app.get("/api/history")
     def history():

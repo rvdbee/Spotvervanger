@@ -2078,7 +2078,17 @@ def test_columns_of_the_list_and_details_of_a_spot(demo_url, tmp_path):
 
 # Sinds 10.1: downloads volgen in SABnzbd. De stand komt elke 3 seconden binnen; een klik precies op dat moment en de
 # vraag 'Zeker weten?' moeten dat overleven, en een antwoord van voor je klik mag de rij niet terugzetten.
-DOWNLOADS_JS = r"""
+SAB_CARD_JS = r"""
+const card = () => {
+  const el = (id) => document.getElementById(id), shown = (id) => !el(id).classList.contains("hidden");
+  return { shown: shown("dls-sab"), on: el("dls-sab").classList.contains("on"), name: el("sab-name").textContent, info: el("sab-info").textContent,
+    err: shown("sab-err") ? el("sab-err").textContent : "", bar: shown("sab-bar") ? document.querySelector("#sab-bar span").style.width : null,
+    buttons: ["sab-update", "sab-open", "sab-toggle", "sab-setup"].filter(shown).map((id) => el(id).textContent + (el(id).classList.contains("primary") ? "*" : "")),
+    href: shown("sab-open") ? el("sab-open").getAttribute("href") : "", wide: document.documentElement.scrollWidth - innerWidth,
+    tag: document.querySelector('#cats a[data-view="downloads"] .nav-tag')?.textContent || "" };
+};
+"""
+DOWNLOADS_JS = SAB_CARD_JS + r"""
 (async () => {
   const browser = await launch();
   const out = {};
@@ -2148,6 +2158,14 @@ DOWNLOADS_JS = r"""
     await page.click("#dls-all");
     await page.waitForFunction(() => document.querySelector("#dls-all").textContent === "Alles pauzeren");
     o.back = await look();
+    // Bovenaan staat hoe het met je eigen SABnzbd is; de lijst leegmaken vraagt eerst of je het zeker weet
+    o.card = await page.evaluate(card);
+    await page.click("#dls-clear");
+    o.clearAsk = await page.evaluate(() => [document.querySelector("#dls-clear").textContent, document.querySelectorAll("#dls-history .dl").length]);
+    await page.click("#dls-clear");
+    await page.waitForFunction(() => document.querySelectorAll("#dls-history .dl").length === 1);
+    o.cleared = await look();
+    o.clearGone = await page.evaluate(() => document.querySelector("#dls-clear").classList.contains("hidden"));
     // Ander scherm: dan vraagt hij niets meer
     await page.evaluate(() => openView("list"));
     await page.waitForTimeout(300);
@@ -2215,11 +2233,119 @@ def test_follow_and_steer_downloads(tmp_path):
         assert o["allPaused"]["state"] == "Alles is gepauzeerd · nog 450 MB", o["allPaused"]
         assert o["allPaused"]["rows"][0]["info"] == "Wacht · 60% · 600 MB van 1000 MB", o["allPaused"]
         assert o["back"]["state"].startswith("10.5 MB/s"), o["back"]
+        assert o["card"] == {"shown": True, "on": True, "name": "SABnzbd 5.2.1 draait", "bar": None, "err": "", "tag": "",
+                             "info": "Je eigen SABnzbd op http://sab.local:8080", "href": "http://sab.local:8080/",
+                             "buttons": ["SABnzbd openen", "Instellen…"], "wide": o["card"]["wide"]}, o["card"]
+        assert o["card"]["wide"] <= 0 and o["clearAsk"] == ["Zeker weten? Klik nogmaals", 3], o
+        assert [r["name"] for r in o["cleared"]["rows"]][2:] == ["Wordt uitgepakt"] and o["clearGone"], o["cleared"]
     assert out["nzbget"] == {"menu": 0, "go": False}, out["nzbget"]
     # Precies deze opdrachten kwamen bij SABnzbd aan (die van de telefoon; na de pc begon de wachtrij opnieuw)
     assert sab.steered() == [("queue", "pause", "SABnzbd_nzo_aaa", None), ("queue", "resume", "SABnzbd_nzo_aaa", None),
                              ("queue", "delete", SECOND, "1"), ("pause", None, None, None),
-                             ("resume", None, None, None)], sab.steered()
+                             ("resume", None, None, None), ("history", "delete", "all", None)], sab.steered()
+
+
+# Sinds 10.1b3: de ingebouwde SABnzbd bedien je bovenaan Downloads. Hier met nagemaakte antwoorden (de ingebouwde zelf
+# is er alleen onder Windows; de server erachter: tests/test_sabembed.py).
+EMBEDDED_JS = SAB_CARD_JS + r"""
+(async () => {
+  const browser = await launch();
+  const out = {};
+  for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+    const page = await (await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" })).newPage();
+    const errors = [], posts = [], o = out[s.name] = { errors, posts };
+    page.on("pageerror", (e) => errors.push(String(e)));
+    const sab = { embedded: true, available: true, enabled: true, installed: "5.2.0", pinned: "5.2.1", size: 1 << 25, update: true,
+      running: true, phase: "", progress: 0, error: "", can_manage: true, local: true, server: true, keep: false,
+      folder: "o:\\downloads", url: "http://127.0.0.1:8099" };
+    await page.route("**/api/status", async (r) => {
+      const res = await r.fetch(), j = await res.json();
+      await r.fulfill({ response: res, json: { ...j, sab_embed: true, sab_update: sab.update && sab.can_manage, configured: { nntp: true, download: true } } });
+    });
+    const down = () => (sab.running ? { ok: true, queue: [], history: [], count: 0, paused: false, speed: "", left: 0, version: "5.2.0" }
+      : { ok: false, down: true, error: "De ingebouwde SABnzbd is gestopt. Hij start vanzelf als je een spot verstuurt." });
+    await page.route("**/api/downloads", (r) => r.fulfill({ json: { client: "sabnzbd", ...down(), sab } }));
+    await page.route("**/api/queue", (r) => r.fulfill({ json: { client: "sabnzbd", ...down() } }));
+    await page.route("**/api/sabnzbd**", (r) => r.fulfill({ json: sab }));
+    await page.route("**/api/sabnzbd/*", (r) => {
+      const what = new URL(r.request().url()).pathname.split("/").pop();
+      posts.push(what);
+      if (what === "update") Object.assign(sab, { phase: "download", progress: 40 });
+      else sab.running = what === "start";
+      return r.fulfill({ json: sab });
+    });
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    const phone = s.name === "telefoon";
+    if (phone) { await page.click("#btn-menu"); await page.waitForTimeout(400); }
+    await page.click('#cats a[data-view="downloads"]');
+    const named = (text) => page.waitForFunction((x) => document.querySelector("#sab-name").textContent === x, text);
+    await named("SABnzbd 5.2.0 draait");
+    o.running = await page.evaluate(card);
+    await page.click("#sab-toggle");
+    await named("SABnzbd 5.2.0 staat uit");
+    await page.waitForFunction(() => !document.querySelector("#dls-off").classList.contains("hidden"));
+    o.stopped = await page.evaluate(card);
+    o.off = await page.textContent("#dls-off");
+    await page.click("#sab-toggle");
+    await named("SABnzbd 5.2.0 draait");
+    await page.click("#sab-update");
+    await named("SABnzbd ophalen… 40%");
+    o.busy = await page.evaluate(card);
+    Object.assign(sab, { phase: "", installed: "5.2.1", update: false });
+    await named("SABnzbd 5.2.1 draait");
+    await page.waitForFunction(() => !document.querySelector(".nav-tag"));
+    o.done = await page.evaluate(card);
+    // Instellen… opent Instellingen bij het downloadprogramma; daar staat alleen nog het instellen
+    await page.route("**/api/settings", async (r) => {
+      const res = await r.fetch();
+      await r.fulfill({ response: res, json: { ...(await res.json()), download_client: "sabnzbd", sab_embedded: true } });
+    });
+    await page.click("#sab-setup");
+    await page.waitForFunction(() => !document.querySelector("#emb-daily").classList.contains("hidden"));
+    await page.waitForTimeout(200);
+    o.settings = await page.evaluate(() => ({ top: Math.round(document.querySelector("#dl-box").getBoundingClientRect().top),
+      buttons: [...document.querySelectorAll("#emb-box button, #emb-box a")].filter((b) => b.offsetParent).map((b) => b.textContent) }));
+    await page.click("#emb-go");
+    o.back = await page.evaluate(() => [state.view, document.querySelector("#settings").classList.contains("hidden")]);
+    // Wie hem niet mag bijwerken (netwerk zonder wachtwoord), ziet daar ook geen knop of merkje voor
+    Object.assign(sab, { installed: "5.2.0", update: true, can_manage: false, url: "" });
+    await named("SABnzbd 5.2.0 draait");
+    o.phone = await page.evaluate(card);
+    Object.assign(sab, { installed: "", update: false, running: false, folder: "" });
+    await named("SABnzbd is nog niet opgehaald");
+    o.none = await page.evaluate(card);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_operate_the_embedded_sabnzbd(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    app = create_app(db_path=str(data / "spots.db"), data_dir=str(data), start_scheduler=False, demo=True)
+    with _serve(app) as url:
+        out = _run_js(tmp_path, "embedded.js", EMBEDDED_JS, url)
+    for name in ("pc", "telefoon"):
+        o = out[name]
+        assert not o["errors"], o["errors"]
+        assert all(o[k]["wide"] <= 0 for k in ("running", "stopped", "busy", "done", "phone", "none")), o
+        r = o["running"]
+        assert r["on"] and r["info"] == "Ingebouwd · downloads komen in o:\\downloads" and r["tag"] == "update", r
+        assert r["buttons"] == ["Bijwerken naar 5.2.1*", "SABnzbd openen", "Stoppen", "Instellen…"], r
+        assert r["href"] == "http://127.0.0.1:8099", r
+        assert not o["stopped"]["on"] and o["stopped"]["buttons"] == ["Bijwerken naar 5.2.1", "Starten*", "Instellen…"], o["stopped"]
+        assert "start vanzelf" in o["off"], o["off"]
+        assert o["busy"]["bar"] == "40%" and o["busy"]["buttons"] == ["Instellen…"], o["busy"]
+        assert o["done"]["tag"] == "" and o["done"]["buttons"] == ["SABnzbd openen", "Stoppen", "Instellen…"], o["done"]
+        assert o["posts"] == ["stop", "start", "update"], o["posts"]
+        assert -40 < o["settings"]["top"] < 200 and o["settings"]["buttons"] == ["Verwijderen", "Naar Downloads"], o["settings"]
+        assert o["back"] == ["downloads", True], o["back"]
+        assert o["phone"]["tag"] == "" and o["phone"]["buttons"] == ["Stoppen", "Instellen…"], o["phone"]
+        assert not o["none"]["on"] and o["none"]["info"] == "Ingebouwd" and o["none"]["buttons"] == ["Instellen…*"], o["none"]
 
 
 # Sinds 10.1: een icoontje per categorie voor de titel, zelf aan te zetten en per apparaat.

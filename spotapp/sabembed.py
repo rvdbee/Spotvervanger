@@ -101,7 +101,7 @@ NO_CATEGORY = ("*", "default", "none")   # wat SABnzbd leest als 'geen categorie
 NOT_INSTALLED = N_("De ingebouwde SABnzbd is nog niet opgehaald. Ga naar Instellingen > Downloadprogramma en klik "
                    "op 'SABnzbd ophalen en instellen'.")
 FOREIGN = N_("Op de poort van de ingebouwde SABnzbd luistert een ander programma. Start de ingebouwde SABnzbd bij "
-             "Instellingen > Downloadprogramma: hij kiest dan een andere poort.")
+             "Downloads: hij kiest dan een andere poort.")
 BUSY = N_("Er is al iets bezig met de ingebouwde SABnzbd. Wacht tot dat klaar is.")
 STARTING = N_("De ingebouwde SABnzbd start nog. Even geduld.")
 STOPPED = N_("De ingebouwde SABnzbd is gestopt. Hij start vanzelf als je een spot verstuurt.")
@@ -991,8 +991,13 @@ class SabEmbed:
             self._client.close()
             self._client = None
 
+    def update_ready(self, settings: dict | None = None) -> bool:
+        """Hoort er bij deze Spotvervanger een andere SABnzbd dan die er staat? Voor het merkje in het menu."""
+        installed = self.installed() if self.enabled(settings) else ""
+        return bool(installed) and installed != self.pinned["version"]
+
     def status(self, manage: bool, local: bool) -> dict:
-        """Voor het paneel bij Instellingen. manage: mag dit verzoek ophalen, bijwerken en verwijderen (de pc zelf,
+        """Voor het scherm Downloads en het paneel bij Instellingen. manage: mag dit verzoek ophalen, bijwerken en verwijderen (de pc zelf,
         of ingelogd met een wachtwoord). local: de pc zelf (alleen daar werkt de link naar SABnzbd)."""
         if not self.available:
             return {"available": False}

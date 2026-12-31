@@ -82,7 +82,8 @@ function applyDownload() {
   $("#bulk-send").textContent = folder ? t("Opslaan in map") : t("Verstuur naar {app}", { app });
   $("#hist-title").textContent = folder ? t("Opgeslagen in de map") : t("Verstuurd naar {app}", { app });
   $("#hist-hint-app").textContent = folder ? t("De NZB-bestanden in je map blijven staan.")
-    : t("De geschiedenis in {app} zelf wis je in {app}.", { app });
+    : dlFollow() ? t("De lijst met laatste downloads van SABnzbd maak je leeg bij Downloads.")
+      : t("De geschiedenis in {app} zelf wis je in {app}.", { app });
   if (state.view === "downloads" && !dlFollow()) setView("list");  // alleen SABnzbd kun je hier volgen
   else renderCats();                                               // Downloads erbij in het menu, of juist weg
   for (const box of [$("#queue"), $("#queue-m")]) {
@@ -1552,6 +1553,8 @@ async function loadDownloads(background = true) {
   }
   if (n < dls.from || n < dls.seen || d.none || !dlFollow()) return;
   dls.seen = n;
+  if (d.sab?.embedded) loadEmbedded(d.sab);
+  else if (d.sab) renderOwnSab(d);
   showEl($("#dls-off"), !d.ok);
   showEl($("#dls-body"), d.ok);
   showEl($("#dls-all"), d.ok && (d.queue.length > 0 || d.paused));
@@ -1568,6 +1571,8 @@ async function loadDownloads(background = true) {
   syncJobs($("#dls-history"), d.history, doneJob);
   showEl($("#dls-none"), !d.queue.length);
   showEl($("#dls-hnone"), !d.history.length);
+  // Leegmaken kan alleen wat klaar of mislukt is; wat nog wordt uitgepakt, blijft staan
+  showEl($("#dls-clear"), d.history.some((job) => !job.busy));
   const rest = d.count - d.queue.length;
   showEl($("#dls-rest"), rest > 0);
   put($("#dls-rest"), rest > 0 ? t("En nog {n} in de wachtrij van SABnzbd.", { n: fmtNum(rest) }) : "");
@@ -1648,6 +1653,59 @@ $("#dls-queue").addEventListener("click", (e) => {
   if (what === "cancel") unsure(b, t("Annuleren"));
   steer(what, id, b);
 });
+const clearListLabel = () => t("Lijst leegmaken");
+$("#dls-clear").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  if (!b.dataset.sure) {
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) unsure(b, clearListLabel()); }, 5000);
+    return;
+  }
+  unsure(b, clearListLabel());
+  b.disabled = true;
+  try {
+    await api("/api/downloads/clear", { method: "POST" });
+    toast(esc(t("De lijst is leeggemaakt. Je bestanden staan er nog.")), "ok");
+  } catch (err) { toastError(err); }
+  b.disabled = false;
+  dls.from = dls.asked + 1;
+  loadDownloads(false);
+});
+
+// SABnzbd zelf (sinds 10.1b3): draait hij, en de knoppen om hem te bedienen. Kiezen, ophalen en verwijderen blijft bij
+// Instellingen. Een eigen SABnzbd kan de app niet starten of stoppen: daar staat alleen hoe het ermee is, en een link.
+function sabCard({ on, name, info, open = "", update = "", toggle = "", first = "", error = "", pct = null }) {
+  showEl($("#dls-sab"), true);
+  $("#dls-sab").classList.toggle("on", on);
+  put($("#sab-name"), name);
+  put($("#sab-info"), info);
+  put($("#sab-err"), error);
+  showEl($("#sab-err"), !!error);
+  showEl($("#sab-bar"), pct !== null);
+  $("#sab-bar span").style.width = `${pct || 0}%`;
+  for (const [id, text] of [["update", update], ["toggle", toggle]]) {
+    showEl($("#sab-" + id), !!text);
+    put($("#sab-" + id), text);
+  }
+  showEl($("#sab-open"), !!open);
+  if (open) $("#sab-open").href = open;
+  for (const id of ["update", "toggle", "setup"]) $("#sab-" + id).classList.toggle("primary", id === first);
+}
+function renderOwnSab(d) {
+  sabCard({
+    on: d.ok, info: t("Je eigen SABnzbd op {url}", { url: d.sab.address }), open: d.ok ? d.sab.url : "",
+    name: !d.ok ? (d.down ? t("SABnzbd draait niet") : t("Geen verbinding met SABnzbd"))
+      : d.version ? t("SABnzbd {v} draait", { v: d.version }) : t("SABnzbd draait"),
+  });
+}
+$("#sab-update").onclick = () => embDo("/api/sabnzbd/update");
+$("#sab-toggle").onclick = () => embDo(emb.info?.running ? "/api/sabnzbd/stop" : "/api/sabnzbd/start");
+$("#sab-setup").onclick = async () => {
+  try { await openSettings(); } catch (err) { return toastError(err); }
+  $("#dl-box").scrollIntoView({ block: "start" });
+};
 // De tekst over de wachtrij bovenin (op een telefoon: in het menu) opent dit scherm
 for (const box of [$("#queue"), $("#queue-m")]) {
   box.addEventListener("click", () => { if (dlFollow()) openView("downloads"); });
@@ -1833,9 +1891,10 @@ function renderCats() {
   const st = state.status;
   if (!st) return;
   const nnHtml = (nn, cap = 0) => (nn ? `<b class="nn" title="${esc(t("{n} nieuw", { n: fmtNum(nn) }))}">+${fmtNum(nn)}${cap && nn >= cap ? "+" : ""}</b>` : "");
-  const item = (key, label, n, nn = 0, view = "list") => `<a href="#" data-cat="${key}" data-view="${view}"
+  const item = (key, label, n, nn = 0, view = "list", tag = "") => `<a href="#" data-cat="${key}" data-view="${view}"
       class="${state.view === view && !state.filter && (view !== "list" || state.category === key) ? "on" : ""} ${nn ? "has-new" : ""}">
-    <span class="lbl">${esc(label)}</span><span class="n">${nnHtml(nn)}${n === "" ? "" : fmtNum(n)}</span></a>`;
+    <span class="lbl">${esc(label)}</span><span class="n">${nnHtml(nn)}${n === "" ? "" : fmtNum(n)}${tag}</span></a>`;
+  const sabTag = st.sab_update ? `<span class="nav-tag" title="${esc(t("Er is een nieuwere SABnzbd"))}">${esc(t("update"))}</span>` : "";
   const sum = (obj) => Object.entries(obj || {}).reduce((a, [k, n]) => a + (notInAll(k) ? 0 : n), 0);
   const nc = st.new_counts || {};
   // Mijn filters: alleen het aantal nieuwe spots (een totaal per filter zou bij elke keer verversen te lang duren)
@@ -1856,7 +1915,7 @@ function renderCats() {
     + (state.filters.length || state.folders.length ? state.folders.map(folderItem).join("") + inFolder(0).map(fitem).join("")
       : `<a href="#" class="f-empty muted" data-new-filter>${esc(t("Nog geen filters. Maak er een met +"))}</a>`)
     + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history")
-    + (dlFollow() ? item("", t("Downloads"), "", 0, "downloads") : "")
+    + (dlFollow() ? item("", t("Downloads"), "", 0, "downloads", sabTag) : "")
     + item("", t("Mijn spots"), "", 0, "own");
   // Alleen opnieuw als er iets veranderd is (sinds 10.1, zoals renderFilterBar al deed). De status komt elke 3 seconden:
   // viel dat precies tussen het indrukken en loslaten van de muis, dan was de regel onder de muis vervangen en deed de
@@ -2822,7 +2881,11 @@ async function loadEmbedded(info) {
   const was = emb.info?.phase;
   try { emb.info = info || await api("/api/sabnzbd", { background: true }); } catch { return; }
   renderEmbedded();
-  if (was && !emb.info.phase) loadQueue();  // klaar met ophalen, starten of stoppen: de wachtrij bovenin klopt weer
+  if (was && !emb.info.phase) {  // klaar met ophalen, starten of stoppen: de wachtrij en het merkje in het menu kloppen weer
+    loadQueue();
+    loadStatus();
+    if (state.view === "downloads") loadDownloads();
+  }
   // Zolang er iets loopt (ophalen, starten) of het paneel in beeld is: bijhouden
   const open = !$("#settings").classList.contains("hidden") && !$("#emb-box").classList.contains("hidden");
   clearTimeout(emb.timer);
@@ -2832,6 +2895,17 @@ function renderEmbedded() {
   const i = emb.info;
   if (!i || !i.available) return;
   const busy = !!i.phase, here = !!i.installed;
+  if (i.enabled) {  // bovenaan Downloads
+    sabCard({
+      on: i.running && !busy, name: busy ? EMB_PHASES()[i.phase] || "SABnzbd" : !here ? t("SABnzbd is nog niet opgehaald")
+        : i.running ? t("SABnzbd {v} draait", { v: i.installed }) : t("SABnzbd {v} staat uit", { v: i.installed }),
+      info: i.folder ? t("Ingebouwd · downloads komen in {path}", { path: i.folder }) : t("Ingebouwd"),
+      open: i.running && !busy ? i.url : "", pct: i.phase === "download" ? Math.min(i.progress || 0, 100) : null,
+      update: i.update && i.can_manage && !busy ? t("Bijwerken naar {v}", { v: i.pinned }) : "",
+      toggle: !here || busy ? "" : i.running ? t("Stoppen") : t("Starten"),
+      first: !here ? "setup" : i.running ? "update" : "toggle", error: i.error,
+    });
+  }
   $("#emb-state").textContent = busy ? EMB_PHASES()[i.phase] || ""
     : !here ? t("SABnzbd is nog niet opgehaald (versie {v}, ongeveer {mb} MB).", { v: i.pinned, mb: Math.round(i.size / 1048576) })
       : i.running ? t("SABnzbd {v} draait.", { v: i.installed }) : t("SABnzbd {v} staat klaar, maar draait nu niet.", { v: i.installed });
@@ -2841,13 +2915,7 @@ function renderEmbedded() {
   $("#emb-err").classList.toggle("hidden", !$("#emb-err").textContent);
   $("#emb-install").classList.toggle("hidden", here || busy);
   $("#emb-install").disabled = !i.can_manage;
-  $("#emb-update").classList.toggle("hidden", !i.update || busy);
-  $("#emb-update").textContent = t("SABnzbd bijwerken naar {v}", { v: i.pinned });
-  $("#emb-update").disabled = !i.can_manage;
-  $("#emb-open").classList.toggle("hidden", !i.url || !i.running || busy);
-  if (i.url) $("#emb-open").href = i.url;
-  $("#emb-toggle").classList.toggle("hidden", !here || busy);
-  $("#emb-toggle").textContent = i.running ? t("Stoppen") : t("Starten");
+  $("#emb-daily").classList.toggle("hidden", !here || busy || !i.enabled);
   $("#emb-remove").classList.toggle("hidden", !here || busy);
   $("#emb-remove").disabled = !i.can_manage;
   if (!emb.sure) $("#emb-remove").textContent = t("Verwijderen");
@@ -2871,8 +2939,11 @@ $("#emb-install").onclick = async (e) => {
   await embDo("/api/sabnzbd/install");
   loadQueue();
 };
-$("#emb-update").onclick = () => embDo("/api/sabnzbd/update");
-$("#emb-toggle").onclick = () => embDo(emb.info?.running ? "/api/sabnzbd/stop" : "/api/sabnzbd/start");
+$("#emb-go").onclick = (e) => {
+  e.preventDefault();
+  $("#settings").classList.add("hidden");
+  openView("downloads");
+};
 $("#emb-remove").onclick = (e) => {
   const b = e.currentTarget;
   if (!emb.sure) {  // eerst bevestigen: de wachtrij en geschiedenis van deze SABnzbd verdwijnen ook
