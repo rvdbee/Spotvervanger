@@ -2570,6 +2570,14 @@ LISTS_JS = r"""
 
   // Een eigen lijst: eerst een verkeerd adres, dan met Enter toevoegen; hij staat uit
   await page.click("#ext-more summary");
+  // Op een trage computer kan het antwoord op een eerdere vraag pas binnenkomen als de lijst er al bij staat: dat oude
+  // antwoord mag hem niet weer weghalen (gezien op GitHub bij de bouw van 10.1b3)
+  await page.route("**/api/lists", async (r) => {
+    if (r.request().method() !== "GET") return r.continue();
+    const res = await r.fetch();
+    await new Promise((done) => setTimeout(done, 700));
+    await r.fulfill({ response: res });
+  });
   await page.fill("#ext-name", "Mijn lijst");
   await page.fill("#ext-url", "http://lijst.example/een.xml");
   await page.click("#ext-add");
@@ -2579,6 +2587,9 @@ LISTS_JS = r"""
   await shot("lijst-toevoegen");
   await page.press("#ext-url", "Enter");
   await item("Mijn lijst").waitFor();
+  await page.waitForTimeout(1000);
+  out.stays = await item("Mijn lijst").count();
+  await page.unroute("**/api/lists");
   out.added = await item("Mijn lijst").locator("[data-list-on]").isChecked();
   out.stillOpen = await page.isVisible("#settings");
   await item("Mijn lijst").locator("[data-list-on]").check();
@@ -2644,7 +2655,7 @@ def test_external_lists_in_the_settings_and_trust_at_a_spot(tmp_path, screen):
     assert "Door een externe blacklist: 1." in out["hiddenInfo"], out["hiddenInfo"]
     assert out["people"].startswith("Boef") and "1 spot verborgen" in out["people"], out["people"]
     assert "Boef" in out["trusted"] and "https://" in out["wrong"], out
-    assert out["added"] is False and out["stillOpen"] and out["typed"].endswith("/twee.xml"), out
+    assert out["stays"] == 1 and out["added"] is False and out["stillOpen"] and out["typed"].endswith("/twee.xml"), out
     assert out["sure"] == "Zeker weten? Klik nogmaals", out["sure"]
     assert "★ vertrouwde spotter" in out["good"]["marks"] and out["good"]["btn"] == "★ Vertrouwen", out["good"]
     assert out["plain"] == {"marks": out["plain"]["marks"][:1], "btn": "★ Vertrouwen"}, out["plain"]

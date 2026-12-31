@@ -1418,11 +1418,21 @@ $("#block-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e
 
 // ---------- Externe black- en whitelists (sinds 10.1b3, zie extlists.py) ----------
 // open: van welke lijst je ziet wie erop staat, met die spotters erbij; edit: van welke lijst je het adres wijzigt, en
-// wat je tot nu toe typte (de regels worden opnieuw getekend zolang er iets loopt).
-const ext = { data: null, timer: null, open: 0, people: null, edit: 0, url: "" };
+// wat je tot nu toe typte (de regels worden opnieuw getekend zolang er iets loopt). asked en shown: een antwoord dat
+// onderweg werd ingehaald door een nieuwer antwoord of door een wijziging, telt niet meer; anders verdween een lijst die
+// je net toevoegde weer van het scherm.
+const ext = { data: null, timer: null, open: 0, people: null, edit: 0, url: "", asked: 0, shown: 0 };
 async function loadLists(data) {
-  const was = ext.data?.busy;
-  try { ext.data = data || await api("/api/lists", { background: true }); } catch (err) {
+  const nr = ++ext.asked;
+  let was = false;
+  try {
+    data ||= await api("/api/lists", { background: true });
+    if (nr < ext.shown) return;
+    ext.shown = nr;
+    was = ext.data?.busy;
+    ext.data = data;
+  } catch (err) {
+    if (nr < ext.shown) return;
     $("#ext-lists").innerHTML = `<p class="err-text">${esc(err.message)}</p>`;
     return;
   }
@@ -1466,7 +1476,11 @@ async function showPeople(id) {
   ext.open = id;
   ext.people = null;
   renderLists();
-  try { ext.people = await api(`/api/lists/${id}/spotters`); } catch (err) { ext.open = 0; toastError(err); }
+  let people = null;
+  try { people = await api(`/api/lists/${id}/spotters`); } catch (err) { toastError(err); }
+  if (ext.open !== id) return;  // intussen dicht, of een andere lijst geopend
+  ext.people = people;
+  if (!people) ext.open = 0;
   renderLists();
 }
 async function listDo(path, body, method = "POST") {
