@@ -9,6 +9,9 @@ services:
   spotvervanger:
     image: ghcr.io/rvdbee/spotvervanger:latest   # of :beta voor bètaversies, of een vaste versie zoals :10.0
     container_name: spotvervanger
+    # Draait als gebruiker 1000:1000. Is de map ./data van een ander nummer (Synology vaak 1026:100, Unraid 99:100),
+    # zet dat dan hier, op dezelfde hoogte als image: en niet onder environment:. PUID en PGID doen niets.
+    # user: "1026:100"
     restart: unless-stopped
     ports:
       - "8765:8765"
@@ -28,9 +31,6 @@ services:
       # SPOTAPP_HTTPS_NAMES: nas.local,192.168.1.10
       # Adres of netwerk van je reverse proxy, als je die gebruikt (anders weglaten)
       # SPOTAPP_TRUSTED_PROXIES: 172.20.0.0/16
-    # Draait als gebruiker 1000:1000. Is de map ./data van een ander nummer (Synology vaak 1026:100,
-    # Unraid 99:100), zet dat dan hier:
-    # user: "1026:100"
     stop_grace_period: 30s   # tijd om ophalen, indexeren en de databases netjes af te sluiten
     read_only: true
     tmpfs:

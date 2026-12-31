@@ -396,6 +396,10 @@ class CommentReq(BaseModel):
     name: str
 
 
+class JobReq(BaseModel):
+    id: str = Field("", max_length=100)            # het nummer van een download in SABnzbd; leeg = de hele wachtrij
+
+
 class ClearReq(BaseModel):
     category: str = ""
 
@@ -2005,26 +2009,62 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             tip = login_tip(e)  # inloggen geweigerd: een korte tip erbij (sinds 9.5)
             return {"ok": False, "error": tr_msg(e) + (" " + tr(tip) if tip else "")}
 
-    @app.get("/api/queue")
-    def queue():
-        """De wachtrij van het gekozen downloadprogramma, voor bovenin. Een map heeft er geen ('none')."""
-        s = db.settings()
-        kind = dl.client_of(s)
-        if kind == dl.FOLDER:
-            return {"ok": True, "client": kind, "none": True}
-        embedded = emb.enabled(s)
+    def ask_downloader(s: dict, ask) -> dict:
+        """Iets vragen aan het gekozen downloadprogramma. Lukt dat niet, dan een antwoord dat zegt waarom."""
+        kind, embedded = dl.client_of(s), emb.enabled(s)
         if embedded and not emb.listening():
             # De ingebouwde SABnzbd staat uit, start nog of is nog niet opgehaald: zeggen wat er aan de hand is.
             # Sinds 10.0b3 zonder hem eerst apart iets te vragen: de wachtrij hieronder is zelf al de vraag.
             return {"ok": False, "client": kind, "error": tr_msg(emb.waiting_text()), "down": True}
         try:
-            return {"ok": True, "client": kind, **svc.queue()}
+            return {"ok": True, "client": kind, **ask()}
         except Exception as e:  # noqa: BLE001
             down = isinstance(e, dl.NotRunning)
             if embedded and (down or not emb.running()):
                 # De ingebouwde luistert al maar antwoordt nog niet (hij start), of stopte net: dezelfde uitleg
                 return {"ok": False, "client": kind, "error": tr_msg(emb.waiting_text()), "down": True}
             return {"ok": False, "client": kind, "error": tr_msg(e), "down": down}
+
+    @app.get("/api/queue")
+    def queue():
+        """De wachtrij van het gekozen downloadprogramma, voor bovenin. Een map heeft er geen ('none')."""
+        s = db.settings()
+        if dl.client_of(s) == dl.FOLDER:
+            return {"ok": True, "client": dl.FOLDER, "none": True}
+        return ask_downloader(s, svc.queue)
+
+    # --- downloads volgen (sinds 10.1): alleen met SABnzbd ---
+    @app.get("/api/downloads")
+    def downloads():
+        s = db.settings()
+        if dl.client_of(s) != dl.SABNZBD:
+            return {"ok": True, "client": dl.client_of(s), "none": True}
+        out = ask_downloader(s, svc.downloads)
+        for row in out.get("queue", []) + out.get("history", []):
+            row["label"] = tr(row["label"])
+        return out
+
+    def steer(what: str, job: str) -> dict:
+        if dl.client_of(db.settings()) != dl.SABNZBD:
+            raise HTTPException(409, tr("Downloads volgen kan alleen met SABnzbd"))
+        try:
+            svc.steer(what, job)
+        except dl.DownloadError as e:
+            raise HTTPException(409, tr_msg(e))
+        return {"ok": True}
+
+    @app.post("/api/downloads/pause")
+    def downloads_pause(req: JobReq):
+        return steer("pause", req.id)
+
+    @app.post("/api/downloads/resume")
+    def downloads_resume(req: JobReq):
+        return steer("resume", req.id)
+
+    @app.post("/api/downloads/cancel")
+    def downloads_cancel(req: JobReq):
+        """Altijd één download: de hele wachtrij weggooien kan niet vanuit de app."""
+        return steer("cancel", req.id)
 
     @app.get("/api/history")
     def history():

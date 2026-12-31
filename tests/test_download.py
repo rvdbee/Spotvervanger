@@ -37,6 +37,7 @@ from spotapp.service import SpotService
 from spotapp.spotnet import special_zip
 
 from fake_nntp import FakeNNTPServer
+from fake_sab_jobs import KEY, SECOND, JobsSab
 
 os.environ.setdefault("SPOTAPP_ALLOW_HOSTS", "testserver")
 
@@ -445,6 +446,102 @@ def test_sabnzbd_stays_the_default(env):
     assert q["ok"] and q["client"] == "sabnzbd" and q["speed"] == "10 M"
 
 
+@pytest.fixture
+def jobs(tmp_path):
+    """De app met een nagemaakte SABnzbd waar downloads in staan (zie fake_sab_jobs)."""
+    sab = JobsSab()
+    db = DB(tmp_path / "t.db")
+    db.save_settings({"sab_apikey": KEY, "sab_url": "http://sab.local:8080"})
+    svc = SpotService(db, tmp_path / "cache", sab_transport=httpx.MockTransport(sab))
+    app = create_app(db_path=str(tmp_path / "t.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    yield TestClient(app), svc, sab
+
+
+def test_downloads_of_sabnzbd(jobs):
+    """Sinds 10.1: de wachtrij met voortgang, en wat er klaar is of misging."""
+    client, svc, sab = jobs
+    d = client.get("/api/downloads").json()
+    assert d["ok"] and d["client"] == "sabnzbd" and d["count"] == 3 and d["speed"] == "10.5 M" and d["paused"] is False
+    assert d["left"] == 950 << 20 and d["timeleft"] == "0:02:30"
+    assert d["queue"][0] == {"id": "SABnzbd_nzo_aaa", "name": "Eerste download", "status": "Downloading",
+                             "label": "Wordt gedownload", "paused": False, "percentage": 60, "size": 1000 << 20,
+                             "left": 400 << 20, "timeleft": "0:01:40"}
+    # SABnzbd noemt de tweede ook Downloading, maar die is nog niet aan de beurt
+    assert [(j["label"], j["paused"]) for j in d["queue"][1:]] == [("Wacht", False), ("Gepauzeerd", True)]
+    assert [(h["label"], h["busy"], h["failed"], h["error"]) for h in d["history"]] == [
+        ("Uitpakken", True, False, ""), ("Mislukt", False, True, "Aborted, cannot be completed"), ("Klaar", False, False, "")]
+    assert "geheim-wachtwoord" not in json.dumps(d) and KEY not in json.dumps(d)
+    en = client.get("/api/downloads", headers={"Accept-Language": "en"}).json()
+    assert [j["label"] for j in en["queue"]] == ["Downloading", "Waiting", "Paused"]
+    # De hele wachtrij gepauzeerd: dan gaat alleen iets met voorrang door
+    sab.paused = True
+    sab.jobs[1].update(priority="Force", status="Downloading")
+    d = client.get("/api/downloads").json()
+    assert d["paused"] is True and [j["label"] for j in d["queue"]] == ["Wacht", "Wordt gedownload", "Gepauzeerd"]
+
+
+def test_downloads_long_queue_and_strange_answers(jobs):
+    client, svc, sab = jobs
+    sab.jobs = [sab.job(f"n{i}", f"Download {i}", 100, 100) for i in range(130)]
+    d = client.get("/api/downloads").json()
+    assert d["count"] == 130 and len(d["queue"]) == 100
+    q = client.get("/api/queue").json()     # bovenin stond hooguit 20 (zoveel vragen we er)
+    assert q["count"] == 130 and len(q["slots"]) == 20
+    # Een nieuwere SABnzbd met een andere stand, en een antwoord waar van alles aan ontbreekt
+    slots = [{"status": "Iets nieuws", "mb": "geen getal", "mbleft": None, "percentage": "nan"}, {}]
+    done = [{"status": "Failed", "fail_message": f"Fout met apikey={KEY} " + "x" * 900}, {}]
+    sab.answer = lambda p: {"queue": {"slots": slots}} if p["mode"] == "queue" else {"history": {"slots": done}}
+    d = client.get("/api/downloads").json()
+    assert d["ok"] and d["queue"][0]["name"] == "?" and d["queue"][0]["percentage"] == 0 and d["queue"][0]["size"] == 0
+    assert len(d["history"][0]["error"]) <= 300 and KEY not in json.dumps(d), d["history"]
+
+
+def test_steering_downloads(jobs):
+    client, svc, sab = jobs
+    job = lambda i: client.get("/api/downloads").json()["queue"][i]
+    post = lambda what, ident="": client.post(f"/api/downloads/{what}", json={"id": ident})
+    client.get("/api/queue")
+    assert post("pause", "SABnzbd_nzo_aaa").json() == {"ok": True} and job(0)["paused"] is True
+    assert post("resume", "SABnzbd_nzo_aaa").json() == {"ok": True} and job(0)["paused"] is False
+    assert post("cancel", SECOND).status_code == 200
+    assert [j["name"] for j in client.get("/api/downloads").json()["queue"]] == ["Eerste download", "Derde download"]
+    assert client.get("/api/queue").json()["count"] == 2    # bovenin meteen goed, niet pas na een paar seconden
+    assert post("pause").status_code == 200 and sab.paused is True
+    assert post("resume").status_code == 200 and sab.paused is False
+    assert sab.steered()[2] == ("queue", "delete", SECOND, "1")
+    # Intussen klaar of al weg: een gewone melding
+    r = post("cancel", SECOND)
+    assert r.status_code == 409 and r.json()["detail"] == "Deze download staat niet meer in de wachtrij van SABnzbd"
+    # Nooit meer dan één download tegelijk weg: all, komma's en andere dingen gaan niet naar SABnzbd
+    before = len(sab.calls)
+    for bad in ("", "all", "ALL", "SABnzbd_nzo_aaa,SABnzbd_nzo_ccc", f"{SECOND},all", "SABnzbd_nzo_aaa ", "SABnzbd_nzo_aaa\n", "../x",
+                "SABnzbd_nzo_é"):
+        assert post("cancel", bad).status_code == 409, bad
+    assert client.post("/api/downloads/cancel", json={"id": "SABnzbd_nzo_" + "a" * 200}).status_code == 422
+    assert len(sab.calls) == before and len(sab.jobs) == 2
+    # SABnzbd staat uit of weigert de sleutel: zeggen wat er is
+    sab.off = True
+    out = client.get("/api/downloads").json()
+    assert out["ok"] is False and out["down"] is True and "SABnzbd draait niet" in out["error"]
+    r = post("pause")
+    assert r.status_code == 409 and "SABnzbd draait niet" in r.json()["detail"]
+    sab.off = False
+    client.post("/api/settings", json={"sab_apikey": "andere"})
+    out = client.get("/api/downloads").json()
+    assert out["ok"] is False and out["down"] is False and "andere" not in json.dumps(out), out
+
+
+@pytest.mark.parametrize("kind", ["nzbget", "folder"])
+def test_downloads_only_with_sabnzbd(jobs, kind):
+    client, svc, sab = jobs
+    _choose(client, kind)
+    before = len(sab.calls)
+    assert client.get("/api/downloads").json() == {"ok": True, "client": kind, "none": True}
+    for what in ("pause", "resume", "cancel"):
+        assert client.post(f"/api/downloads/{what}", json={"id": "SABnzbd_nzo_aaa"}).status_code == 409
+    assert len(sab.calls) == before
+
+
 def test_send_to_nzbget(env):
     client, svc, fake, sab_calls = env
     assert _choose(client, "NZBGet")["download_client"] == "nzbget"  # hoofdletters maken niet uit
@@ -720,6 +817,41 @@ def test_docker_finds_files_of_another_user(tmp_path, monkeypatch, dutch):
     # ...en een eigen certificaat in data/https dat alleen te lezen is, ook niet
     blocked.update({data / "notities.txt", data / "https", data / "https" / "key.pem"})
     assert main.data_problem(data) is None
+
+
+@needs_uid
+def test_docker_says_which_user_it_runs_as(dutch):
+    """Sinds 10.1: altijd één regel met de gebruiker, en een uitleg als PUID, PGID of een verkeerd geplaatste user:
+    iets anders vraagt. De container kan dat zelf niet doen: hij start nooit als root."""
+    uid, gid = os.getuid(), os.getgid()
+    here = f"De container draait als gebruiker {uid}:{gid}."
+    assert main.user_lines({}) == [here]
+    # Zelfde nummer, een naam (zet een computer zelf), root of onzin: niets te melden
+    for env in ({"PUID": str(uid), "PGID": str(gid)}, {"USER": "richard", "GID": "users"}, {"PUID": "0", "PGID": "0"},
+                {"user": "1026:users", "PUID": ""}, {"UID": f" {uid} "}):
+        assert main.user_lines(env) == [here], env
+    a, b = uid + 26, gid + 27
+    for env, want, names in (({"PUID": str(a), "PGID": str(b)}, f"{a}:{b}", "PGID, PUID"), ({"PUID": str(a)}, f"{a}:{gid}", "PUID"),
+                             ({"user": f"{a}:{b}"}, f"{a}:{b}", "user"), ({"GID": str(b)}, f"{uid}:{b}", "GID"),
+                             ({"TZ": "Europe/Amsterdam", "USER": str(a)}, f"{a}:{gid}", "USER")):
+        first, text = main.user_lines(env)
+        assert first == here and text.startswith(f"Let op: {names} als omgevingsvariabele"), text
+        assert f'user: "{want}"' in text and f"--user {want} " in text and "environment:" in text, text
+
+
+@needs_uid
+def test_docker_start_puts_the_user_in_the_log(tmp_path, monkeypatch, capsys, dutch):
+    # (dutch zet na afloop de taal terug: main() kiest die van de computer, en dat gold anders ook voor de tests erna)
+    monkeypatch.setenv(runtime.ENV, "docker")
+    monkeypatch.setenv("PUID", str(os.getuid() + 5))
+    monkeypatch.setattr(main, "data_problem", lambda data: "kan niet schrijven")
+    monkeypatch.setenv("SPOTAPP_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(main.sys, "argv", ["spotapp"])
+    with pytest.raises(SystemExit) as stop:
+        main.main()
+    out, err = capsys.readouterr()
+    assert stop.value.code == 1 and "kan niet schrijven" in err
+    assert f"{os.getuid()}:{os.getgid()}" in out and "PUID" in out   # ook als starten mislukt: daar zoek je het
 
 
 @needs_uid

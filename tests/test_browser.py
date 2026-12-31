@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 
+import httpx
 import pytest
 import uvicorn
 
@@ -27,6 +28,7 @@ from spotapp.db import DB
 from spotapp.service import SpotService
 
 from fake_nntp import FakeNNTPServer
+from fake_sab_jobs import KEY, SECOND, JobsSab
 
 # Op een pc (breed scherm) en op een telefoon, daar ook alsof het een iPhone is: dan loopt ook de code die alleen op
 # iOS meet (fitView en keepField) mee.
@@ -51,14 +53,14 @@ const screens = [
     await page.goto(url);
     await page.waitForSelector('#cats a[data-view="own"]', { state: "attached" });
     const steps = [];
-    for (const v of ["series", "history", "own", "list"]) {
+    for (const v of ["series", "history", "own", "downloads", "list"]) {
       if (await page.isVisible("#btn-menu")) {
         await page.click("#btn-menu");
         await page.waitForTimeout(400);                       // het menu schuift in beeld
       }
       await page.click(`#cats a[data-view="${v}"]`);
       await page.waitForTimeout(300);
-      steps.push({ view: v, shown: await page.evaluate(() => ["list", "series", "history", "own"]
+      steps.push({ view: v, shown: await page.evaluate(() => ["list", "series", "history", "own", "downloads"]
         .filter((id) => !document.querySelector("#view-" + id).classList.contains("hidden"))) });
     }
     const ios = await page.evaluate(() => CSS.supports("-webkit-touch-callout", "none"));
@@ -2072,3 +2074,220 @@ def test_columns_of_the_list_and_details_of_a_spot(demo_url, tmp_path):
     assert list(details["real"]).index("Formaat") < list(details["real"]).index("Genre"), details
     assert details["odd"]["Taal"] == 'Engels gesproken, <img src=x onerror="window.hacked=1">' and details["hacked"] is None, details
     assert "Genre" not in details["odd"], details
+
+
+# Sinds 10.1: downloads volgen in SABnzbd. De stand komt elke 3 seconden binnen; een klik precies op dat moment en de
+# vraag 'Zeker weten?' moeten dat overleven, en een antwoord van voor je klik mag de rij niet terugzetten.
+DOWNLOADS_JS = r"""
+(async () => {
+  const browser = await launch();
+  const out = {};
+  for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+    const page = await (await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" })).newPage();
+    const errors = [], o = out[s.name] = { errors };
+    page.on("pageerror", (e) => errors.push(String(e)));
+    let polls = 0, hold = null;
+    await page.route("**/api/downloads", async (route) => {
+      polls++;
+      const res = await route.fetch();
+      if (hold) { const h = hold; hold = null; h.got(); await h.go; }
+      await route.fulfill({ response: res }).catch(() => {});
+    });
+    const look = () => page.evaluate(() => ({ view: state.view, state: document.querySelector("#dls-state").textContent,
+      all: document.querySelector("#dls-all").textContent, off: document.querySelector("#dls-off").textContent,
+      shown: ["dls-off", "dls-body", "dls-none", "dls-all", "dls-rest"].filter((id) => !document.getElementById(id).classList.contains("hidden")),
+      wide: document.documentElement.scrollWidth - innerWidth,
+      rows: [...document.querySelectorAll("#dls-queue .dl, #dls-history .dl")].map((el) => ({
+        name: el.querySelector(".dl-name").textContent, info: el.querySelector(".dl-info").textContent,
+        bar: el.querySelector(".dl-bar").classList.contains("hidden") ? null : el.querySelector(".dl-bar span").style.width,
+        buttons: [...el.querySelectorAll("button")].map((b) => b.textContent),
+        err: el.querySelector(".dl-err").textContent })) }));
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForFunction(() => /3 in wachtrij/.test(document.querySelector("#queue").textContent));
+    const phone = s.name === "telefoon";
+    if (phone) { await page.click("#btn-menu"); await page.waitForTimeout(400); }
+    await page.click(phone ? "#queue-m" : "#queue");          // de tekst over de wachtrij opent het scherm
+    await page.waitForSelector("#dls-queue .dl");
+    o.open = await look();
+    // Vanzelf bijgewerkt, zonder dat de rijen vervangen worden
+    await page.evaluate(() => { window.first = document.querySelector("#dls-queue .dl"); });
+    const n = polls;
+    await page.waitForFunction(() => performance.now() > 0);
+    while (polls < n + 2) await page.waitForTimeout(100);
+    o.same = await page.evaluate(() => window.first === document.querySelector("#dls-queue .dl"));
+    // Pauzeren, met een verversing tussen het indrukken en loslaten
+    const first = page.locator("#dls-queue .dl").nth(0), second = page.locator("#dls-queue .dl").nth(1);
+    const box = await first.locator("button").nth(0).boundingBox();
+    await page.mouse.move(box.x + 10, box.y + 10);
+    await page.mouse.down();
+    await page.evaluate(() => loadDownloads());
+    // Een oud antwoord dat pas na de klik binnenkomt (de download liep toen nog) telt niet meer
+    let got, go;
+    const old = new Promise((r) => { got = r; });
+    hold = { got, go: new Promise((r) => { go = r; }) };
+    await page.evaluate(() => { window.late = loadDownloads(); });
+    await old;
+    await page.mouse.up();
+    await page.waitForFunction(() => /^Gepauzeerd/.test(document.querySelector("#dls-queue .dl .dl-info").textContent));
+    go();
+    await page.evaluate(() => window.late);
+    o.paused = await look();
+    await first.locator("button").nth(0).click();
+    await page.waitForFunction(() => /^Wordt gedownload/.test(document.querySelector("#dls-queue .dl .dl-info").textContent));
+    // Annuleren vraagt eerst of je het zeker weet, ook als de stand intussen binnenkomt
+    await second.locator("button").nth(1).click();
+    await page.evaluate(() => loadDownloads());
+    o.sure = await look();
+    await second.locator("button").nth(1).click();
+    await page.waitForFunction(() => document.querySelectorAll("#dls-queue .dl").length === 2);
+    o.cancelled = await look();
+    await page.click("#dls-all");
+    await page.waitForFunction(() => document.querySelector("#dls-all").textContent === "Alles hervatten");
+    o.allPaused = await look();
+    await page.click("#dls-all");
+    await page.waitForFunction(() => document.querySelector("#dls-all").textContent === "Alles pauzeren");
+    o.back = await look();
+    // Ander scherm: dan vraagt hij niets meer
+    await page.evaluate(() => openView("list"));
+    await page.waitForTimeout(300);
+    const m = polls;
+    await page.waitForTimeout(3500);
+    o.quiet = polls === m;
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    if (!phone) await (await fetch(url + "test/reset")).text();
+  }
+  // Kiest iemand een ander downloadprogramma, dan is het scherm weg, ook als het openstond
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" })).newPage();
+  await page.goto(url);
+  await page.waitForSelector('#cats a[data-view="downloads"]');
+  await page.click('#cats a[data-view="downloads"]');
+  await page.waitForSelector("#dls-queue .dl");
+  await page.evaluate(() => api("/api/settings", { method: "POST", body: { download_client: "nzbget" } }));
+  await page.waitForFunction(() => state.view === "list");
+  out.nzbget = await page.evaluate(() => ({ menu: document.querySelectorAll('#cats a[data-view="downloads"]').length,
+    go: document.querySelector("#queue").classList.contains("go") }));
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_follow_and_steer_downloads(tmp_path):
+    sab = JobsSab()
+    data = tmp_path / "data"
+    data.mkdir()
+    path = str(data / "spots.db")
+    create_app(db_path=path, data_dir=str(data), start_scheduler=False, demo=True)   # voorbeeldspots
+    db = DB(path)
+    db.save_settings({"sab_apikey": KEY, "sab_url": "http://sab.local:8080"})
+    svc = SpotService(db, data / "cache", sab_transport=httpx.MockTransport(sab))
+    app = create_app(db_path=path, data_dir=str(data), service=svc, start_scheduler=False)
+
+    @app.get("/test/reset")
+    def reset():
+        sab.__init__()
+        return {}
+    app.router.routes.insert(0, app.router.routes.pop())
+    with _serve(app) as url:
+        out = _run_js(tmp_path, "downloads.js", DOWNLOADS_JS, url)
+    for name in ("pc", "telefoon"):
+        o = out[name]
+        assert not o["errors"], o["errors"]
+        assert o["open"]["view"] == "downloads" and o["open"]["shown"] == ["dls-body", "dls-all"], o["open"]
+        assert o["open"]["state"] == "10.5 MB/s · nog 950 MB · nog 0:02:30" and o["open"]["all"] == "Alles pauzeren"
+        rows = o["open"]["rows"]
+        assert [r["name"] for r in rows] == ["Eerste download", "Tweede download", "Derde download",
+                                             "Wordt uitgepakt", "Ging mis", "Is klaar"], rows
+        assert rows[0]["info"] == "Wordt gedownload · 60% · 600 MB van 1000 MB · nog 0:01:40" and rows[0]["bar"] == "60%"
+        assert rows[1]["info"] == "Wacht · 500 MB" and rows[1]["buttons"] == ["Pauzeren", "Annuleren"], rows[1]
+        assert rows[2]["info"] == "Gepauzeerd · 75% · 150 MB van 200 MB", rows[2]
+        assert rows[2]["buttons"] == ["Hervatten", "Annuleren"]
+        assert rows[3]["info"] == "Uitpakken · 3.0 GB" and rows[3]["bar"] is None and rows[3]["buttons"] == []
+        assert rows[4]["info"].startswith("Mislukt · ") and rows[4]["err"] == "Aborted, cannot be completed", rows[4]
+        assert rows[5]["info"].startswith("Klaar · 5.0 GB · ") and rows[5]["err"] == "", rows[5]
+        assert o["same"] is True and o["quiet"] is True
+        assert all(o[k]["wide"] <= 0 for k in ("open", "paused", "sure", "cancelled")), o
+        assert o["paused"]["rows"][0]["info"].startswith("Gepauzeerd · 60%"), o["paused"]
+        assert o["paused"]["rows"][0]["buttons"] == ["Hervatten", "Annuleren"], o["paused"]
+        assert o["sure"]["rows"][1]["buttons"] == ["Pauzeren", "Zeker weten? Klik nogmaals"], o["sure"]
+        assert [r["name"] for r in o["cancelled"]["rows"]][:2] == ["Eerste download", "Derde download"], o["cancelled"]
+        assert o["allPaused"]["state"] == "Alles is gepauzeerd · nog 450 MB", o["allPaused"]
+        assert o["allPaused"]["rows"][0]["info"] == "Wacht · 60% · 600 MB van 1000 MB", o["allPaused"]
+        assert o["back"]["state"].startswith("10.5 MB/s"), o["back"]
+    assert out["nzbget"] == {"menu": 0, "go": False}, out["nzbget"]
+    # Precies deze opdrachten kwamen bij SABnzbd aan (die van de telefoon; na de pc begon de wachtrij opnieuw)
+    assert sab.steered() == [("queue", "pause", "SABnzbd_nzo_aaa", None), ("queue", "resume", "SABnzbd_nzo_aaa", None),
+                             ("queue", "delete", SECOND, "1"), ("pause", None, None, None),
+                             ("resume", None, None, None)], sab.steered()
+
+
+# Sinds 10.1: een icoontje per categorie voor de titel, zelf aan te zetten en per apparaat.
+ICONS_JS = r"""
+(async () => {
+  const browser = await launch();
+  const out = {};
+  for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+    const page = await (await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" })).newPage();
+    const errors = [], o = out[s.name] = { errors };
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    const look = () => page.evaluate(() => {
+      const rows = [...document.querySelectorAll("#rows tr:not(.variant)")], icons = [...document.querySelectorAll("#rows .ci")];
+      return { rows: rows.length, icons: icons.length, first: rows.every((r) => !r.querySelector(".ci") || r.querySelector(".t-title").firstElementChild.classList.contains("ci")),
+        kinds: [...new Set(icons.map((i) => i.className + "|" + i.getAttribute("aria-label")))].sort(),
+        drawn: icons.every((i) => i.offsetWidth === 18 && i.offsetHeight === 18 && getComputedStyle(i).backgroundImage.startsWith("url(\"data:image/svg+xml,")),
+        wide: document.documentElement.scrollWidth - innerWidth };
+    });
+    const choose = async (on) => {
+      await page.click("#btn-settings");
+      await page.waitForSelector("#settings:not(.hidden)");
+      const was = await page.evaluate(() => ({ on: document.querySelector("#cat-icons").checked,
+        shown: !!document.querySelector("#icons-box").offsetHeight, legend: document.querySelectorAll("#cat-legend .ci").length }));
+      await page.setChecked("#cat-icons", on);
+      await page.click("#settings-form .modal-actions button");
+      await page.waitForSelector("#settings", { state: "hidden" });
+      await page.waitForTimeout(500);
+      return was;
+    };
+    const go = async (cat) => {
+      await page.evaluate((c) => openView("list", c), cat);
+      await page.waitForFunction((c) => state.category === c && document.querySelector("#list-title").textContent === (c ? "Films" : "Alles"), cat);
+      await page.waitForTimeout(400);
+    };
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.waitForTimeout(300);
+    o.plain = await look();
+    o.box = await choose(true);
+    o.on = await look();
+    await go("films");
+    o.films = await look();
+    await go("");
+    o.back = await look();
+    await page.reload();                                       // onthouden
+    await page.waitForSelector("#rows tr .ci");
+    o.again = await look();
+    o.boxAgain = await choose(false);
+    o.off = await look();
+    o.saved = await page.evaluate(() => localStorage.getItem("spotapp-cat-icons"));
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_icon_per_category_in_the_mixed_list(demo_url, tmp_path):
+    out = _run_js(tmp_path, "icoontjes.js", ICONS_JS, demo_url)
+    for name in ("pc", "telefoon"):
+        o = out[name]
+        assert not o["errors"], o["errors"]
+        assert o["plain"]["rows"] >= 50 and o["plain"]["icons"] == 0, o["plain"]          # standaard uit
+        assert o["box"] == {"on": False, "shown": True, "legend": 7}, o["box"]
+        for step in ("on", "back", "again"):
+            assert o[step]["icons"] == o[step]["rows"] >= 50 and o[step]["first"] and o[step]["drawn"], (name, step, o[step])
+            assert o[step]["wide"] <= 0, (name, step, o[step])
+        assert {"ci ci-films|Films", "ci ci-series|Series"} <= set(o["on"]["kinds"]), o["on"]
+        assert o["films"]["rows"] > 0 and o["films"]["icons"] == 0, o["films"]   # daar is alles een film
+        assert o["boxAgain"]["on"] is True and o["off"]["icons"] == 0 and o["saved"] is None, o

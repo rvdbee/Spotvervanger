@@ -81,7 +81,11 @@ a { color: var(--link); }  /* geldt ook voor bezochte links */
 .desc-state { font-size: 13px; margin: 8px 0 2px; }
 .desc-state.err { color: var(--bad); }
 .top-right { display: flex; gap: 8px; align-items: center; margin-left: auto; }
-.queue { font-size: 12px; color: var(--muted); white-space: nowrap; }
+/* Een knop sinds 10.1: met SABnzbd (.go) opent hij het scherm Downloads */
+.queue { font-size: 12px; color: var(--muted); white-space: nowrap; padding: 0; border: 0; background: none; text-align: left;
+  cursor: default; }
+.queue.go { cursor: pointer; }
+.queue.go:hover { text-decoration: underline; }
 .queue b { color: var(--ok); }
 .ver { border: 1px solid transparent; background: none; color: var(--muted); font-size: 12px; padding: 4px 6px;
   border-radius: 6px; white-space: nowrap; }
@@ -243,6 +247,19 @@ table.spots { width: 100%; border-collapse: collapse; background: var(--panel); 
 }
 td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--muted); }
 .t-title { cursor: pointer; }
+/* Icoontje van de categorie voor de titel (sinds 10.1, zelf aan te zetten): een gekleurd vakje met een witte tekening.
+   De kleuren zijn in het lichte en het donkere thema gelijk; wit erop is overal goed te zien. */
+.ci { display: inline-block; width: 18px; height: 18px; margin-right: 7px; border-radius: 4px; vertical-align: -4px;
+  background: var(--muted) center / 14px no-repeat; }
+.ci-films { background-color: #2f6fdb; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 3.2v9.6L12.6 8z' fill='white'/%3E%3C/svg%3E"); }
+.ci-series { background-color: #7c4ddb; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.4' y='5' width='11.2' height='7.6' rx='1'/%3E%3Cpath d='M5.6 2.4 8 5l2.4-2.6'/%3E%3C/g%3E%3C/svg%3E"); }
+.ci-boeken { background-color: #a8621a; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M8 4.4C6.4 3.3 4.4 3.1 2.4 3.3v8.6c2-.2 4 0 5.6 1.1 1.6-1.1 3.6-1.3 5.6-1.1V3.3C11.6 3.1 9.6 3.3 8 4.4zM8 4.4V13'/%3E%3C/svg%3E"); }
+.ci-muziek { background-color: #c2367f; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.2 11.6V3.8l6-1.3v7.7'/%3E%3C/g%3E%3Cg fill='white'%3E%3Ccircle cx='4.6' cy='11.7' r='2'/%3E%3Ccircle cx='10.6' cy='10.3' r='2'/%3E%3C/g%3E%3C/svg%3E"); }
+.ci-spellen { background-color: #2a8a48; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1.8' y='4.4' width='12.4' height='7.4' rx='3.6'/%3E%3Cpath d='M5.4 6.7v2.8M4 8.1h2.8'/%3E%3C/g%3E%3Cg fill='white'%3E%3Ccircle cx='10' cy='9.1' r='.9'/%3E%3Ccircle cx='11.8' cy='7.2' r='.9'/%3E%3C/g%3E%3C/svg%3E"); }
+.ci-applicaties { background-color: #0f7f8c; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M8 2.2l5.2 2.9v5.8L8 13.8l-5.2-2.9V5.1zM2.8 5.1 8 8l5.2-2.9M8 8v5.8'/%3E%3C/svg%3E"); }
+.ci-erotiek { background-color: #c53030; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 13.4S2 9.8 2 6.1a3 3 0 0 1 6-1 3 3 0 0 1 6 1c0 3.7-6 7.3-6 7.3z' fill='white'/%3E%3C/svg%3E"); }
+.cat-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 6px 0; font-size: 13px; }
+.cat-legend .ci { margin-right: 3px; }
 .t-name { font-weight: 400; }
 /* Nieuw sinds de vorige keer: dikgedrukt (zoals in Spotnet). Sinds 10.0 ook een gekleurd streepje links en een iets
    andere achtergrond (--new-bg): alleen dikgedrukt viel in het donkere thema te weinig op. De muis erboven en een
@@ -278,6 +295,22 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .send { padding: 3px 10px; font-size: 12px; }
 .icon-btn { border: 0; background: transparent; color: var(--muted); padding: 2px 5px; font-size: 13px; }
 .icon-btn:hover { color: var(--link); }
+/* Downloads volgen in SABnzbd (sinds 10.1) */
+#view-downloads h3 { margin: 18px 0 8px; font-size: 14px; }
+.dls { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.dls:empty { display: none; }
+#dls-body .empty { padding: 18px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.dl { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.dl:last-child { border-bottom: 0; }
+.dl-top { display: flex; align-items: center; gap: 10px; }
+.dl-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dl-acts { display: flex; gap: 6px; flex: none; }
+.dl-bar { height: 6px; margin: 8px 0 6px; border-radius: 3px; background: var(--chip); overflow: hidden; }
+.dl-bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
+.dl.paused .dl-bar span { background: var(--muted); }
+.dl-info { font-size: 12px; font-variant-numeric: tabular-nums; }
+#dls-body > .hint { margin-top: 10px; }
+.dl-err { margin-top: 2px; font-size: 13px; overflow-wrap: anywhere; }
 .empty { padding: 40px; text-align: center; color: var(--muted); }
 
 .bulkbar { position: fixed; bottom: calc(16px + var(--vb)); left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 10px;
@@ -488,7 +521,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   #btn-settings .lbl { display: none; }
   #btn-settings .ico-gear { display: inline; }
   .side-top { display: block; margin: 0 4px 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-  .side-top .queue { white-space: normal; margin-bottom: 8px; }
+  .side-top .queue { display: block; white-space: normal; margin-bottom: 8px; }
   .side-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .cats a { padding: 10px; }
   .seg button { padding: 9px 0; font-size: 13px; }
@@ -526,6 +559,9 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .c-act { width: 92px; }
   .c-ep { width: 46px; }
   .head-tools { margin-left: 0; }
+  .dl-top { flex-wrap: wrap; }
+  .dl-name { flex-basis: 100%; }
+  .dl-acts .btn { padding: 8px 12px; }  /* groot genoeg voor een vinger */
   .modal { padding: 0; }
   .modal:not(.center) .modal-card { border-radius: 0; min-height: 100%; padding: 16px 14px calc(24px + var(--vb)); }
   .row2, .post-subs { grid-template-columns: 1fr; gap: 0; }

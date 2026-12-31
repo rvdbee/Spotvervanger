@@ -186,6 +186,38 @@ def categories(ini: Path, said) -> None:
     wait_for(lambda: not sab(ini, mode="queue")["queue"]["slots"], "de wachtrij van SABnzbd is weer leeg", 30)
 
 
+def follow(ini: Path) -> None:
+    """Sinds 10.1: downloads volgen en sturen vanuit de app, met de echte SABnzbd. Er staat al een gepauzeerde download
+    in de wachtrij. De hele wachtrij staat stil zolang de proefdownload loopt, dus er wordt niets opgehaald."""
+    def rows() -> dict:
+        d = call("GET", "/downloads")
+        if not d.get("ok"):
+            raise Failed(f"De app krijgt geen downloads: {d}")
+        return d
+
+    def proef() -> dict | None:
+        return next((j for j in rows()["queue"] if j["id"] == job), None)
+
+    call("POST", "/downloads/pause", {})
+    job = add_nzb(ini, "Volgproef")
+    d = wait_for(lambda: (lambda x: x if len(x["queue"]) == 2 else None)(rows()), "beide downloads staan in de app", 30)
+    if not d["paused"] or d["count"] != 2 or proef()["name"] != "Volgproef" or not proef()["paused"]:
+        raise Failed(f"De app ziet de wachtrij anders dan verwacht: {d}")
+    call("POST", "/downloads/resume", {"id": job})
+    if proef()["paused"] or proef()["status"] != "Queued":
+        raise Failed(f"Hervatten van één download werkt niet: {proef()}")
+    call("POST", "/downloads/pause", {"id": job})
+    if not proef()["paused"]:
+        raise Failed(f"Pauzeren van één download werkt niet: {proef()}")
+    call("POST", "/downloads/cancel", {"id": job})
+    wait_for(lambda: proef() is None, "de geannuleerde download is weg", 30)
+    call("POST", "/downloads/resume", {})
+    d = rows()
+    if d["paused"] or [j["name"] for j in d["queue"]] != ["Proef van Spotvervanger"]:
+        raise Failed(f"Na het annuleren klopt de wachtrij niet: {d}")
+    print("volgen, pauzeren, hervatten en annuleren werken met deze SABnzbd", flush=True)
+
+
 def sab_pids() -> list[int]:
     out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq SABnzbd.exe", "/FO", "CSV", "/NH"],
                          capture_output=True, text=True).stdout
@@ -461,6 +493,7 @@ def run(built: Path) -> None:
                          "de NZB staat in de wachtrij van de app", 30)
         if [s["name"] for s in queue["slots"]] != ["Proef van Spotvervanger"]:
             raise Failed(f"Onverwachte wachtrij: {queue}")
+        follow(ini)
         pid = sab_pids()
         if len(pid) != 1:
             raise Failed(f"Verwacht één SABnzbd.exe, gevonden: {pid}")

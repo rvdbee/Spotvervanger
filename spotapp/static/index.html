@@ -18,7 +18,7 @@
     <label id="q-desc-box" class="q-desc hidden" title="Ook in de omschrijvingen uit de zoekdatabase zoeken (Instellingen). Hele woorden; seizoen* vindt ook seizoenen."><input type="checkbox" id="q-desc"> Ook zoeken in omschrijvingen</label>
   </div>
   <div class="top-right">
-    <div id="queue" class="queue"></div>
+    <button type="button" id="queue" class="queue"></button>
     <button id="btn-sync" class="btn">Vernieuwen</button>
     <button id="btn-settings" class="btn ghost" title="Instellingen"><span class="ico-gear" aria-hidden="true"></span><span class="lbl">Instellingen</span></button>
     <button id="btn-version" class="ver" title="Versie en updates"></button>
@@ -32,7 +32,7 @@
   <aside class="side" id="side">
     <div class="side-head"><div class="brand">Spot<span>vervanger</span></div><button type="button" class="close" id="menu-close" title="Sluiten">×</button></div>
     <div class="side-top">
-      <div id="queue-m" class="queue"></div>
+      <button type="button" id="queue-m" class="queue"></button>
       <div class="side-actions"><button type="button" class="btn small" data-open-settings>Instellingen</button>
         <button type="button" class="btn small ver-m" id="btn-version-m" data-open-update>Versie en updates…</button>
         <button type="button" class="btn small hidden" id="btn-logout-m">Uitloggen</button></div>
@@ -91,6 +91,22 @@
         <button type="button" id="hist-clear" class="btn small">Geschiedenis wissen</button></span></div>
       <p class="hint">Wissen haalt deze geschiedenis uit Spotvervanger, samen met de bewaarde NZB-bestanden. Daarna weet de app niet meer wat je verstuurde: geen vinkje meer, en iets kan opnieuw worden verstuurd. <span id="hist-hint-app"></span></p>
       <table class="spots"><tbody id="history"></tbody></table>
+    </section>
+
+    <section id="view-downloads" class="hidden">
+      <div class="list-head"><h2>Downloads</h2><span id="dls-state" class="muted"></span>
+        <span class="head-tools"><button type="button" id="dls-all" class="btn small hidden"></button></span></div>
+      <div id="dls-off" class="empty hidden"></div>
+      <div id="dls-body" class="hidden">
+        <h3>In de wachtrij</h3>
+        <div id="dls-queue" class="dls"></div>
+        <div id="dls-none" class="empty hidden">De wachtrij is leeg.</div>
+        <p id="dls-rest" class="hint hidden"></p>
+        <h3>Laatste downloads</h3>
+        <div id="dls-history" class="dls"></div>
+        <div id="dls-hnone" class="empty hidden">Nog niets gedownload.</div>
+        <p class="hint">Dit staat er in SABnzbd, ook wat je niet met Spotvervanger hebt verstuurd. De volgorde veranderen, een mislukte download opnieuw proberen en de geschiedenis wissen doe je in SABnzbd zelf.</p>
+      </div>
     </section>
 
     <section id="view-own" class="hidden">
@@ -242,6 +258,11 @@
           <p><button type="button" class="btn small" id="cols-reset">Standaardbreedtes terugzetten</button> <span id="cols-reset-res" class="muted small"></span></p>
         </div>
         <p class="hint">Dit geldt alleen voor dit apparaat, zodat je op een tablet iets anders kunt kiezen dan op je pc. Op een telefoon heeft de lijst een eigen indeling zonder kolommen.</p>
+      </fieldset>
+      <fieldset id="icons-box"><legend>Icoontjes in de lijst</legend>
+        <label class="chk"><input id="cat-icons" type="checkbox"> Icoontje van de categorie voor de titel</label>
+        <p id="cat-legend" class="cat-legend"></p>
+        <p class="hint">Je ziet het in Alles en in filters zonder eigen categorie: daar staan films, series en de rest door elkaar. Dit geldt alleen voor dit apparaat.</p>
       </fieldset>
       <fieldset id="desc-box"><legend>Zoeken in omschrijvingen</legend>
         <label class="chk"><input name="desc_search" type="checkbox"> Zoeken in omschrijvingen inschakelen</label>

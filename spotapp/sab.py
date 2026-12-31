@@ -18,6 +18,37 @@ class SabNotRunning(SabError, NotRunning):
     """De verbinding werd geweigerd: SABnzbd draait (waarschijnlijk) niet."""
 
 
+class SabGone(SabError):
+    """SABnzbd kent deze download niet (meer): intussen klaar, of al weggehaald."""
+
+
+# Het nummer van een download in SABnzbd: SABnzbd_nzo_p86tgx, en sinds SABnzbd 5 een UUID. Alleen iets wat precies één
+# nummer kan zijn gaat door naar SABnzbd: bij het woord all, of bij meer nummers met een komma ertussen, zou hij alles
+# in één keer pauzeren of weggooien.
+JOB_ID = re.compile(r"[A-Za-z0-9_-]{8,80}")
+QUEUE_SHOWN, HISTORY_SHOWN = 100, 30   # zoveel downloads komen er hooguit op de pagina
+_MB = 1 << 20
+
+# Hoe SABnzbd de stand van een download noemt, en wat er op de pagina staat. Een stand die hier niet staat (uit een
+# nieuwere SABnzbd) komt er zoals SABnzbd hem noemt.
+STATUS_NAMES = {
+    "Downloading": N_("Wordt gedownload"), "Queued": N_("Wacht"), "Paused": N_("Gepauzeerd"), "Idle": N_("Wacht"),
+    "Grabbing": N_("NZB ophalen"), "Fetching": N_("Herstelbestanden ophalen"), "Checking": N_("Controleren"),
+    "Propagating": N_("Wacht tot de spot overal staat"), "QuickCheck": N_("Controleren"),
+    "Verifying": N_("Controleren"), "Repairing": N_("Repareren"), "Extracting": N_("Uitpakken"),
+    "Moving": N_("Verplaatsen"), "Running": N_("Script uitvoeren"), "Completed": N_("Klaar"), "Failed": N_("Mislukt"),
+}
+
+
+def _number(value) -> float:
+    """Een getal uit een antwoord van SABnzbd (vaak als tekst); iets anders telt als 0."""
+    try:
+        n = float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return n if 0 <= n < 1e18 else 0.0
+
+
 class Sab(HttpTarget):
     """Eén Sab per ingesteld adres en API-key: de verbinding wordt hergebruikt (zie SpotService.downloader)."""
     label = "SABnzbd"
@@ -30,13 +61,13 @@ class Sab(HttpTarget):
         self.apikey = apikey
         super().__init__(url, transport, **client_options)
 
-    def _get(self, **params) -> dict:
+    def _get(self, _job: bool = False, **params) -> dict:
         params.update(apikey=self.apikey, output="json")
         try:
             r = self._request("GET", params=params)
         except httpx.HTTPError as e:
             raise self._unreachable(e) from None
-        return self._check(r)
+        return self._check(r, _job)
 
     def _mask(self, text: str) -> str:
         """De API-key hoort nooit in een melding: die komt in beeld en mensen delen hem bij een vraag."""
@@ -52,7 +83,7 @@ class Sab(HttpTarget):
                                     "opnieuw, of kijk bij Instellingen of het adres klopt.").replace("{url}", self.url))
         return SabError(N_("SABnzbd niet bereikbaar op {url}").replace("{url}", self.url) + ": " + self._mask(str(e)))
 
-    def _check(self, r: httpx.Response) -> dict:
+    def _check(self, r: httpx.Response, job: bool = False) -> dict:
         if r.status_code in (401, 403):
             raise SabError(N_("SABnzbd weigert de API-key"))
         if r.status_code >= 400:  # niet raise_for_status(): die melding bevat het hele adres, met de API-key
@@ -63,7 +94,12 @@ class Sab(HttpTarget):
             # Alleen de statuscode, niet wat er terugkwam: op dit adres kan ook iets anders dan SABnzbd staan
             raise SabError(N_("Onverwacht antwoord van SABnzbd (HTTP {status}). Klopt het adres?")
                            .replace("{status}", str(r.status_code))) from None
-        if isinstance(data, dict) and data.get("status") is False:
+        if not isinstance(data, dict):
+            raise SabError(N_("Onverwacht antwoord van SABnzbd (HTTP {status}). Klopt het adres?")
+                           .replace("{status}", str(r.status_code)))
+        if job and data.get("status") is False and "error" not in data:
+            raise SabGone(N_("Deze download staat niet meer in de wachtrij van SABnzbd"))
+        if data.get("status") is False:
             raise SabError("SABnzbd: " + self._mask(str(data.get("error", N_("onbekende fout")))))
         return data
 
@@ -80,10 +116,76 @@ class Sab(HttpTarget):
             "timeleft": q.get("timeleft", ""),
             "paused": q.get("paused", False),
             "status": q.get("status", ""),   # Downloading, Paused of Idle (zoeken in omschrijvingen wacht dan)
+            "count": self._count(q),
             "slots": [{"name": s.get("filename"), "percentage": s.get("percentage"),
                        "timeleft": s.get("timeleft"), "status": s.get("status"),
                        "size": s.get("size")} for s in q.get("slots", [])],
         }
+
+    @staticmethod
+    def _count(q: dict) -> int:
+        """Hoeveel downloads er in de wachtrij staan. SABnzbd geeft er per keer hooguit zoveel als we vragen, en zegt
+        erbij hoeveel het er zijn (noofslots). In noofslots_total zitten, anders dan de naam zegt, geen downloads die
+        je zelf hebt gepauzeerd."""
+        total = q.get("noofslots")
+        return total if isinstance(total, int) and total >= 0 else len(q.get("slots") or [])
+
+    def downloads(self) -> dict:
+        """Voor de pagina Downloads (sinds 10.1): de wachtrij met de voortgang per download, en de laatste downloads
+        uit de geschiedenis van SABnzbd (klaar, mislukt, of nog bezig met uitpakken). Groottes in bytes."""
+        q = self._get(mode="queue", limit=QUEUE_SHOWN).get("queue") or {}
+        h = self._get(mode="history", limit=HISTORY_SHOWN).get("history") or {}
+        queue, busy = [], False
+        for s in q.get("slots") or []:
+            status = str(s.get("status") or "")
+            # SABnzbd noemt alles wat niet gepauzeerd is Downloading, ook wat nog op zijn beurt wacht. Staat de hele
+            # wachtrij stil, dan gaat alleen een download met voorrang (Force) door.
+            if status == "Downloading" and ((busy and not _number(s.get("percentage")))
+                                            or (q.get("paused") and s.get("priority") != "Force")):
+                status = "Queued"
+            busy = busy or status == "Downloading"
+            queue.append({"id": str(s.get("nzo_id") or ""), "name": str(s.get("filename") or "?"), "status": status,
+                          "label": STATUS_NAMES.get(status, status), "paused": status == "Paused",
+                          "percentage": min(100, int(_number(s.get("percentage")))),
+                          "size": int(_number(s.get("mb")) * _MB), "left": int(_number(s.get("mbleft")) * _MB),
+                          "timeleft": str(s.get("timeleft") or "")})
+        history = []
+        for s in h.get("slots") or []:
+            status = str(s.get("status") or "")
+            history.append({"id": str(s.get("nzo_id") or ""), "name": str(s.get("name") or "?"), "status": status,
+                            "label": STATUS_NAMES.get(status, status), "failed": status == "Failed",
+                            "busy": status not in ("Completed", "Failed"),
+                            "error": self._reason(s.get("fail_message")) if status == "Failed" else "",
+                            "size": int(_number(s.get("bytes"))), "when": int(_number(s.get("completed")))})
+        return {"speed": str(q.get("speed") or ""), "timeleft": str(q.get("timeleft") or ""),
+                "paused": bool(q.get("paused")), "count": self._count(q),
+                "left": int(_number(q.get("mbleft")) * _MB), "queue": queue, "history": history}
+
+    def _reason(self, text) -> str:
+        """Waarom een download mislukte, in de woorden van SABnzbd, zonder het adres van zijn uitleg erachter."""
+        return re.sub(r"[\s-]*https?://\S+\s*$", "", self._mask(str(text or ""))[:1000])[:300].strip()
+
+    def _steer(self, name: str, job: str, **more) -> None:
+        if not JOB_ID.fullmatch(job):
+            raise SabGone(N_("Deze download staat niet meer in de wachtrij van SABnzbd"))
+        self._get(True, mode="queue", name=name, value=job, **more)
+
+    def pause(self, job: str = "") -> None:
+        """Eén download pauzeren, of zonder nummer de hele wachtrij."""
+        if job:
+            self._steer("pause", job)
+        else:
+            self._get(mode="pause")
+
+    def resume(self, job: str = "") -> None:
+        if job:
+            self._steer("resume", job)
+        else:
+            self._get(mode="resume")
+
+    def cancel(self, job: str) -> None:
+        """Eén download uit de wachtrij halen, met wat er al van binnen is."""
+        self._steer("delete", job, del_files=1)
 
     def add_nzb(self, nzb: bytes, name: str, category: str = "", priority: int | None = None) -> str:
         safe = re.sub(r'[\\/:*?"<>|]+', " ", name).strip()[:200] or "spot"
