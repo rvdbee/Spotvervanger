@@ -404,16 +404,35 @@ def test_after_using_an_older_version(tmp_path):
     assert again.catch_up() == 3 and seen(again) == ["Goed"] and again.catch_up() == 0
 
 
+# De tabel precies zoals 10.1b2 en ouder hem maakten, met de opmerking achter de laatste kolom. Niet via DROP COLUMN: dat
+# gaat in oudere SQLite-versies (3.46, 3.50) mis op die opmerkingen, zie ook test_migration_from_9_3b4.
+SPOT_KEYS_10_1B2 = """CREATE TABLE spot_keys (
+    id          INTEGER PRIMARY KEY,
+    fingerprint TEXT NOT NULL UNIQUE,         -- SHA-256 van de modulus (spotnet.key_fingerprint)
+    spotter     TEXT NOT NULL,                -- spotter-ID zoals Spotweb en Spotnet het tonen (CRC32, kort)
+    modulus     TEXT NOT NULL,                -- de publieke sleutel (base64); exponent is altijd 65537
+    first       INTEGER NOT NULL DEFAULT 0,   -- oudste en nieuwste spot (tijdstempel)
+    last        INTEGER NOT NULL DEFAULT 0,
+    name        TEXT NOT NULL DEFAULT '',     -- afzender bij de nieuwste spot
+    n           INTEGER NOT NULL DEFAULT 0,   -- aantal spots (via triggers)
+    blocked     INTEGER NOT NULL DEFAULT 0    -- 0, of wanneer je deze spotter blokkeerde
+)"""
+
+
 def test_database_of_an_older_version_gets_the_lists_once(tmp_path):
     x, db = make(tmp_path, spot("Fout", "Boef", 1))
     c = db.conn()
-    for sql in ("DROP TABLE ext_lists", "DROP TABLE ext_keys", "ALTER TABLE spot_keys DROP COLUMN trusted",
-                "ALTER TABLE spot_keys DROP COLUMN listed"):
-        c.execute(sql)
+    c.execute("CREATE TEMP TABLE old AS SELECT * FROM spot_keys")
+    for table in ("ext_lists", "ext_keys", "spot_keys"):
+        c.execute(f"DROP TABLE {table}")
+    c.execute(SPOT_KEYS_10_1B2)
+    cols = ", ".join(r[1] for r in c.execute("PRAGMA table_info(spot_keys)"))
+    c.execute(f"INSERT INTO spot_keys({cols}) SELECT {cols} FROM temp.old")
     c.commit()
     c.close()
     db = DB(tmp_path / "s.db")
     assert db.conn().execute("SELECT COUNT(*) FROM ext_lists WHERE enabled = 1").fetchone()[0] == 2
+    assert {"trusted", "listed"} <= {r[1] for r in db.conn().execute("PRAGMA table_info(spot_keys)")}
     x = ExtLists(db)
     x.fetch = Web()
     x._run(x._due)
