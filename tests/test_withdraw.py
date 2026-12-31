@@ -210,7 +210,7 @@ def test_sync_hides_withdrawn_spots(tmp_path, modkey):
     svc, db = _svc(tmp_path, srv)
     svc.sync()
     assert _visible(db) == ["b@spot.net", "d@spot.net"]  # geen DISPOSE-regels, geen ingetrokken spots
-    assert db.hidden_counts() == {"total": 0, "blocked": 0, "new": 0, "withdrawn": 3, "keys": 0}
+    assert db.hidden_counts() == {"total": 0, "blocked": 0, "new": 0, "withdrawn": 3, "keys": 0, "lists": 0, "bare": 0}
     assert db.get_spot("a@spot.net")["hidden"] == HIDE_WITHDRAWN and db.count() == 2
     assert db.shows_list() == [] and (db.runtime_get(SWEEP_KEY) or {}).get("done")
 

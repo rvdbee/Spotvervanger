@@ -593,6 +593,41 @@ def test_spotter_identity_and_blocked_spotters_move_along(tmp_path, source):
     assert new.hidden_counts()["keys"] == hidden and [k["name"] for k in new.blocked_keys()] == ["Spammer"]
 
 
+def test_external_lists_and_trusted_spotters_move_along(tmp_path, source):
+    """Sinds 10.1b3: welke lijsten je gebruikt en wie je vertrouwt, niet de sleutels op de lijsten. Wat door een lijst
+    verborgen was, is dat op het andere apparaat pas als dat de lijst zelf heeft opgehaald."""
+    a, _ = source
+    db = a.state.db
+    keys = [r[0] for r in db.conn().execute("SELECT fingerprint FROM spot_keys ORDER BY n DESC LIMIT 2")]
+    db.change_lists(lambda c: c.execute("INSERT INTO ext_keys VALUES (?, 1)", (keys[0],)))
+    assert db.apply_lists() > 0
+    db.trust_key(keys[1])
+    with db.conn() as c:
+        c.execute("UPDATE ext_lists SET enabled = 0 WHERE kind = 'white'")
+    b = make_app(tmp_path / "b")
+    b.state.lists.seen()  # de melding al gezien op dit apparaat
+    data = export_zip(a)
+    assert upload(b, data)["job"]["state"] == "done"
+    TestClient(b).post("/api/transfer/import", json={})
+    wait(b)
+    new = restart(b, tmp_path / "b").state
+    assert [k["fingerprint"] for k in new.db.trusted_keys()] == [keys[1]] and not new.lists.notice()
+    assert [(x["kind"], x["enabled"], x["keys"]) for x in new.lists.view()["lists"]] == [("black", True, 0), ("white", False, 0)]
+    assert new.db.hidden_counts()["lists"] == 0
+    new.lists.fetch = lambda url: (_ for _ in ()).throw(OSError("geen internet in de test"))
+    new.lists._run(new.lists._apply)  # wat er na de herstart nog moest: niets te doen, en daarna klaar
+    assert new.db.runtime_get(db_mod.LISTS_TODO) is None
+    # Een export van een oudere versie (zonder deze gegevens): dan blijft wat dit apparaat had
+    old = rezip(data, db=lambda c: c.execute("DELETE FROM state WHERE key = 'lists'"))
+    d = make_app(tmp_path / "d")
+    d.state.lists.seen(off=True)
+    assert upload(d, old)["job"]["state"] == "done"
+    TestClient(d).post("/api/transfer/import", json={})
+    wait(d)
+    new = restart(d, tmp_path / "d").state
+    assert [x["enabled"] for x in new.lists.view()["lists"]] == [False, False] and new.db.trusted_keys() == []
+
+
 def test_import_export_from_9_3b4(tmp_path, source):
     """Een export van 9.3b3/9.3b4 (formaat 1, zonder spotteridentiteit) blijft te importeren."""
     a, spot = source

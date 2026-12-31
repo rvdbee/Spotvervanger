@@ -32,6 +32,7 @@ from .auth import COOKIE, IDLE_CHOICES, SESSION_DAYS, Auth, AuthError
 from .compress import Compress
 from .db import DB, DEFAULT_SETTINGS, SECRET_KEYS, SearchError, sort_rows
 from .descindex import DescIndexer, norm_connections, norm_days
+from .extlists import ExtLists, ListError
 from . import filterimport
 from . import filters as myfilters
 from . import newznab
@@ -404,6 +405,22 @@ class ClearReq(BaseModel):
     category: str = ""
 
 
+class ListReq(BaseModel):
+    kind: str = Field("", max_length=10)           # black of white
+    name: str = Field("", max_length=200)
+    url: str = Field("", max_length=1000)
+
+
+class ListChangeReq(BaseModel):
+    enabled: bool | None = None
+    name: str | None = Field(None, max_length=200)
+    url: str | None = Field(None, max_length=1000)
+
+
+class ListNoticeReq(BaseModel):
+    off: bool = False
+
+
 class NoticeReq(BaseModel):
     kind: str
 
@@ -540,6 +557,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     xfer = Transfer(db, data, svc)     # database en spotteridentiteit overzetten (zie transfer.py)
     emb = SabEmbed(db, data, demo=demo)  # de ingebouwde SABnzbd (sinds 10.0, alleen Windows; zie sabembed.py)
     svc.embedded = emb
+    lists = ExtLists(db)               # externe black- en whitelists (sinds 10.1b3, zie extlists.py)
+    lists.demo = demo
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -547,15 +566,18 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             threading.Thread(target=svc.drop_old_cache_files, name="cache-opruimen", daemon=True).start()
             # Eenmalig na het bijwerken (sinds 9.6.4): op de achtergrond, de app werkt intussen gewoon
             threading.Thread(target=_quietly, args=(db.rederive, 0.05), name="categorie-bijwerken", daemon=True).start()
+            threading.Thread(target=_quietly, args=(db.catch_up,), name="regels-bijwerken", daemon=True).start()
             svc.start_scheduler()
             desc.start()
             if not demo:
                 upd.start()
+                lists.start()
             emb.app_started()  # de ingebouwde SABnzbd start mee (op de achtergrond)
         yield
         # Stopt de app alleen om opnieuw te starten (bijwerken, systeemvak), dan draait SABnzbd gewoon door
         emb.app_stopping(restart=getattr(_app.state, "exit_code", 0) == RESTART_CODE)
         upd.stop()
+        lists.stop()
         desc.stop()
         svc.stop()
         if runtime.docker():  # in het log van de container: gestopt zonder iets af te breken
@@ -565,6 +587,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
     app.add_middleware(BodyLimit)  # als eerste: binnen 'guard' en 'language', zodat die ook hierbij werken
     app.state.db, app.state.svc, app.state.demo_added, app.state.updater = db, svc, demo_added, upd
     app.state.desc, app.state.auth, app.state.transfer, app.state.sabembed = desc, authz, xfer, emb
+    app.state.lists = lists
     # HTTPS en waarop de app luistert: ingevuld door __main__ (zie tlscert.py), voor Instellingen > Beveiliging
     app.state.https = {"on": False}
     app.state.listen = "local"
@@ -995,6 +1018,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             "update": upd.brief(),
             # Merkje 'update' bij Downloads in het menu (sinds 10.1): alleen voor wie de ingebouwde SABnzbd mag bijwerken
             "sab_update": emb.update_ready(s) and may_install(request),
+            "lists_notice": lists.notice(),  # eenmalige melding: de externe lijsten staan aan (sinds 10.1b3)
             "build": assets.build(),  # kenmerk van pagina, script en opmaak: anders dan in de pagina = herladen
             "login": bool(request.state.sid),  # knop Uitloggen
             "imported": xfer.last_result(),   # na een herstart: de database is geïmporteerd (of niet)
@@ -1350,6 +1374,8 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise HTTPException(404, tr("Spot niet gevonden"))
         out = slim(s, svc.prefs())
         out.update(db.spot_identity(s))  # spotter-ID en of de handtekening klopt (sinds 9.3b5)
+        if out.get("fingerprint"):       # op welke whitelist hij staat (sinds 10.1b3)
+            out["white"] = [tr(name) for name in lists.white_names(out["fingerprint"])]
         # Alle kenmerken die de afzender aanvinkte (sinds 10.1), vertaald voor deze aanvraag. Uit de database: er wordt
         # niets extra voor opgehaald, en ze staan er dus ook als de server het bericht zelf niet (meer) heeft.
         if isinstance(s.get("subcats"), dict):
@@ -1503,6 +1529,75 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             raise busy(e)
         cache.clear()
         return {"fingerprint": req.fingerprint.strip().lower(), "shown": shown}
+
+    # --- je eigen whitelist en de externe black- en whitelists (sinds 10.1b3, zie extlists.py) ---
+    def trust(req: KeyReq, on: bool) -> dict:
+        fp = req.fingerprint.strip().lower()
+        try:
+            changed = db.trust_key(fp, on) if re.fullmatch(r"[0-9a-f]{64}", fp) else -1
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        if changed < 0:
+            raise HTTPException(404, tr("Onbekende spotter"))
+        cache.clear()
+        return {"fingerprint": fp, "changed": changed}
+
+    @app.post("/api/trusted")
+    def trust_key(req: KeyReq):
+        return trust(req, True)
+
+    @app.post("/api/untrust")
+    def untrust_key(req: KeyReq):
+        return trust(req, False)
+
+    def list_view() -> dict:
+        out = lists.view()
+        for x in out["lists"]:
+            x["name"], x["error"] = tr(x["name"]) if x["builtin"] else x["name"], tr_msg(x["error"])
+        return out
+
+    def list_do(action, *args, **kw) -> dict:
+        try:
+            action(*args, **kw)
+        except ListError as e:
+            raise HTTPException(400, tr_msg(e))
+        except sqlite3.OperationalError as e:
+            raise busy(e)
+        cache.clear()
+        return list_view()
+
+    lists.on_change = cache.clear  # de spots volgden op de achtergrond: tellers en lijst opnieuw
+
+    @app.get("/api/lists")
+    def ext_lists():
+        return list_view()
+
+    @app.post("/api/lists")
+    def ext_list_add(req: ListReq):
+        return list_do(lists.add, req.kind, req.name, req.url)
+
+    @app.post("/api/lists/refresh")
+    def ext_list_refresh():
+        return list_do(lists.refresh)
+
+    @app.post("/api/lists/notice")
+    def ext_list_notice(req: ListNoticeReq):
+        return list_do(lists.seen, req.off)
+
+    @app.post("/api/lists/{lid:int}")
+    def ext_list_change(lid: int, req: ListChangeReq):
+        return list_do(lists.change, lid, enabled=req.enabled, name=req.name, url=req.url)
+
+    @app.delete("/api/lists/{lid:int}")
+    def ext_list_remove(lid: int):
+        return list_do(lists.remove, lid)
+
+    @app.get("/api/lists/{lid:int}/spotters")
+    def ext_list_spotters(lid: int):
+        try:
+            return lists.spotters(lid)
+        except ListError as e:
+            raise HTTPException(404, tr_msg(e))
 
     # --- spotteridentiteit van oudere spots aanvullen (sinds 9.3b5, zie SpotService._backfill) ---
     @app.get("/api/identity")

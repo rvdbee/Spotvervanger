@@ -305,6 +305,22 @@
         <label class="chk"><input name="hide_new_posters" type="checkbox"> Spots van nieuwe afzenders verbergen (minder dan 10 spots of korter dan een maand actief)</label>
         <p class="hint" id="hidden-info"></p>
       </fieldset>
+      <fieldset id="ext-box"><legend>Black- en whitelists</legend>
+        <p class="hint">Spots van spotters op een blacklist zie je niet meer. Van een spotter op een whitelist zie je bij zijn spots dat hij vertrouwd is. Wat je zelf kiest (blokkeren of vertrouwen, bij een spot) gaat altijd voor.</p>
+        <p class="hint">Van elke lijst die aan staat haalt Spotvervanger één keer per dag een nieuwe versie op, bij het adres van die lijst. Er gaat niets over jou mee. Lukt het een keer niet, dan blijft de vorige versie gelden.</p>
+        <div id="ext-lists" class="ext-lists"></div>
+        <button type="button" class="btn small" id="ext-refresh">Lijsten nu bijwerken</button> <span id="ext-res" class="muted"></span>
+        <details class="more-cats" id="ext-more">
+          <summary>Een andere lijst toevoegen</summary>
+          <p class="hint">De lijst moet dezelfde vorm hebben als die van Spotnet. Een nieuwe lijst staat eerst uit: je zet hem zelf aan.</p>
+          <label>Soort <select id="ext-kind"><option value="black">Blacklist: spots verbergen</option><option value="white">Whitelist: vertrouwde spotters</option></select></label>
+          <label>Naam <input id="ext-name" maxlength="60" autocomplete="off"></label>
+          <label>Adres <input id="ext-url" placeholder="https://" autocomplete="off" inputmode="url"></label>
+          <button type="button" class="btn small" id="ext-add">Lijst toevoegen</button>
+        </details>
+        <h4 class="ext-own">Spotters die jij vertrouwt</h4>
+        <div id="trusted-list" class="blocked-list"></div>
+      </fieldset>
       <fieldset><legend>Mijn filters</legend>
         <p class="hint">Je eigen filters staan links onder de categorieën. Maak er een met + of met "Bewaar als filter…", en zet ze desgewenst in mappen (📁). Hier kun je ze bewaren in een bestand, of filters uit een bestand toevoegen (bijvoorbeeld van een andere pc).</p>
         <p class="hint">Filters overnemen uit Spotweb of Spotnet kan ook: kies bij Filters importeren het XML-bestand. Spotweb: Download your filters (bij je filters). Spotnet: het bestand filters.xml, meestal in C:\ProgramData\Spotnet. Je ziet eerst per filter wat er overkomt.</p>

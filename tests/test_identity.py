@@ -141,7 +141,7 @@ def test_block_spotter_on_key(tmp_path):
     r = client.post("/api/blocked/key", json={"fingerprint": fp, "name": "Bart"})
     assert r.status_code == 200 and r.json()["hidden"] == 2  # ook onder de andere naam
     assert sorted(s["title"] for s in db.query_spots()) == ["Film.C.2026.1080p", "Film.D.2020.720p"]
-    assert db.hidden_counts() == {"total": 2, "blocked": 2, "new": 0, "withdrawn": 0, "keys": 2}
+    assert db.hidden_counts() == {"total": 2, "blocked": 2, "new": 0, "withdrawn": 0, "keys": 2, "lists": 0, "bare": 0}
     lst = client.get("/api/blocked").json()
     assert lst["items"] == [] and [(k["spotter"], k["name"], k["spots"]) for k in lst["keys"]] == [
         (spotter_id(mod_bytes(key("bart"))), "Bart", 2)]

@@ -965,10 +965,19 @@ function spotterRow(s) {
     const mark = s.sig === 2 || s.signed === 2 ? `<span class="sig bad" title="${esc(t("De handtekening klopt niet: iemand kan zich als deze spotter voordoen"))}">⚠ ${esc(t("handtekening klopt niet"))}</span>`
       : s.sig === 1 && s.signed === 1 ? `<span class="sig ok" title="${esc(t("De handtekening klopt: dit bericht is ondertekend met de sleutel van deze spotter"))}">✓</span>`
       : s.sig === 1 && s.signed === 3 ? `<span class="muted" title="${esc(t("Niet na te kijken of dit bericht van deze spotter komt: de handtekening over het bericht ontbreekt"))}">${esc(t("handtekening niet na te kijken"))}</span>` : "";
+    // Vertrouwd (sinds 10.1b3): door jou, of op een whitelist die aan staat. Alleen als de handtekening klopt: anders kan
+    // iemand zich als deze spotter voordoen.
+    const good = s.sig === 1 && s.signed !== 2;
+    const star = (text, why) => ` <span class="sig ok" title="${esc(why)}">★ ${esc(text)}</span>`;
+    const trust = !good ? "" : s.spotter_trusted ? star(t("door jou vertrouwd"), t("Deze spotter staat op je eigen whitelist"))
+      : s.white?.length ? star(t("vertrouwde spotter"), t("Staat op: {lists}", { lists: s.white.join(", ") })) : "";
     const n = s.spotter_spots ? ` <span class="muted">· ${esc(t(s.spotter_spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(s.spotter_spots) }))}</span>` : "";
     const btn = s.spotter_blocked ? ` <span class="muted">${esc(t("geblokkeerd"))}</span>`
       : ` <button class="btn small ghost" data-block-key="${esc(s.fingerprint)}" data-name="${esc(s.poster || "")}" title="${esc(t("Al zijn spots verbergen, ook onder een andere naam"))}">🚫 ${esc(t("Blokkeren"))}</button>`;
-    txt = `<code title="${esc(t("Vingerafdruk (SHA-256): {fp}", { fp: s.fingerprint }))}">${esc(s.spotter)}</code> ${mark}${n}${btn}`;
+    const own = !good || s.spotter_blocked ? "" : s.spotter_trusted
+      ? ` <button class="btn small ghost" data-trust-key="${esc(s.fingerprint)}" data-name="${esc(s.poster || "")}">${esc(t("Niet meer vertrouwen"))}</button>`
+      : ` <button class="btn small ghost" data-trust-key="${esc(s.fingerprint)}" data-on="1" data-name="${esc(s.poster || "")}" title="${esc(t("Op je eigen whitelist zetten: een externe blacklist verbergt zijn spots dan niet"))}">★ ${esc(t("Vertrouwen"))}</button>`;
+    txt = `<code title="${esc(t("Vingerafdruk (SHA-256): {fp}", { fp: s.fingerprint }))}">${esc(s.spotter)}</code> ${mark}${trust}${n}${btn}${own}`;
   } else {
     txt = esc({ 0: t("Nog niet nagekeken"), 1: t("Geen eigen sleutel (oudere spot), handtekening klopt"),
       2: t("Handtekening klopt niet"), 3: t("Niet na te kijken") }[s.sig] || "");
@@ -1295,6 +1304,7 @@ $("#drawer").addEventListener("click", (e) => {
   if (e.target.dataset.showD) { $("#drawer").classList.add("hidden"); openShowFromSpot(e.target.dataset.showD); }
   if (e.target.dataset.blockD) { $("#drawer").classList.add("hidden"); blockPoster(e.target.dataset.blockD); }
   if (e.target.dataset.blockKey) { $("#drawer").classList.add("hidden"); blockKey(e.target.dataset.blockKey, e.target.dataset.name); }
+  if (e.target.dataset.trustKey) trustKey(e.target.dataset.trustKey, !!e.target.dataset.on, e.target.dataset.name);
 });
 $("#drawer").addEventListener("input", (e) => {
   if (e.target.name === "body" && e.target.closest("#d-post")) {
@@ -1355,7 +1365,16 @@ async function blockKey(fingerprint, name) {
 }
 function afterBlockChange() {
   refreshCurrent();
-  if (!$("#settings").classList.contains("hidden")) loadBlocked();
+  if (!$("#settings").classList.contains("hidden")) { loadBlocked(); loadLists(); }
+}
+// Je eigen whitelist (sinds 10.1b3): een spotter die je vertrouwt, wordt niet verborgen door een externe blacklist
+async function trustKey(fingerprint, on, name) {
+  try {
+    await api(on ? "/api/trusted" : "/api/untrust", { method: "POST", body: { fingerprint, name } });
+  } catch (err) { return toastError(err); }
+  toast(t(on ? "{name} staat op je eigen whitelist." : "{name} staat niet meer op je eigen whitelist.", { name: `<b>${esc(name || t("Spotter"))}</b>` }), "ok");
+  if (openMid()) openDetail(openMid());
+  afterBlockChange();
 }
 
 async function loadBlocked() {
@@ -1373,6 +1392,8 @@ async function loadBlocked() {
         : h.new ? t("Nu verborgen: {n} spots, waarvan {new} van nieuwe afzenders.", { n: fmtNum(h.total), new: fmtNum(h.new) })
         : t("Nu verborgen: {n} spots.", { n: fmtNum(h.total) }),
       h.withdrawn ? t("Ingetrokken door de spotter of een moderator, en daarom niet getoond: {n}.", { n: fmtNum(h.withdrawn) }) : "",
+      h.lists ? t("Door een externe blacklist: {n}.", { n: fmtNum(h.lists) }) : "",
+      h.bare ? t("Films, series en andere spots in Beeld met maar één kenmerk, die Spotnet ook niet toont: {n}.", { n: fmtNum(h.bare) }) : "",
     ].filter(Boolean).join(" ");
   } catch (err) { box.innerHTML = `<p class="err-text">${esc(err.message)}</p>`; }
 }
@@ -1394,6 +1415,143 @@ async function addBlocked() {
 }
 $("#block-add").onclick = addBlocked;
 $("#block-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addBlocked(); } });
+
+// ---------- Externe black- en whitelists (sinds 10.1b3, zie extlists.py) ----------
+// open: van welke lijst je ziet wie erop staat, met die spotters erbij; edit: van welke lijst je het adres wijzigt, en
+// wat je tot nu toe typte (de regels worden opnieuw getekend zolang er iets loopt).
+const ext = { data: null, timer: null, open: 0, people: null, edit: 0, url: "" };
+async function loadLists(data) {
+  const was = ext.data?.busy;
+  try { ext.data = data || await api("/api/lists", { background: true }); } catch (err) {
+    $("#ext-lists").innerHTML = `<p class="err-text">${esc(err.message)}</p>`;
+    return;
+  }
+  renderLists();
+  clearTimeout(ext.timer);
+  if (ext.data.busy) ext.timer = setTimeout(() => loadLists(), 1000);
+  else if (was) { refreshCurrent(); loadBlocked(); if (ext.open) showPeople(ext.open); }  // de spots volgden net
+}
+function renderLists() {
+  const { lists, trusted, busy } = ext.data;
+  const hiddenText = (n) => t(n === 1 ? "{n} spot verborgen" : "{n} spots verborgen", { n: fmtNum(n) });
+  $("#ext-lists").innerHTML = lists.map((x) => {
+    const info = [
+      x.updated ? t(x.keys === 1 ? "{n} spotter" : "{n} spotters", { n: fmtNum(x.keys) }) : t("nog niet opgehaald"),
+      x.updated && x.known ? t("{n} daarvan in jouw database", { n: fmtNum(x.known) }) : "",
+      x.enabled && x.kind === "black" && x.updated ? hiddenText(x.hidden) : "",
+      x.updated ? t("bijgewerkt {when}", { when: fmtAge(x.updated) }) : "",
+    ].filter(Boolean).join(" · ");
+    const people = ext.open !== x.id ? "" : !ext.people ? `<p class="muted">${esc(t("Laden…"))}</p>`
+      : `<div class="blocked-list">${ext.people.items.map((k) => `<div class="blocked-item"><span><b>${esc(k.name || "?")}</b> <code title="${esc(k.fingerprint)}">${esc(k.spotter)}</code><span class="muted">${esc(k.trusted ? t("door jou vertrouwd") : k.blocked ? t("ook door jou geblokkeerd") : hiddenText(k.hidden))}</span></span>
+          ${k.trusted || k.blocked ? "" : `<button type="button" class="btn small ghost" data-trust-key="${esc(k.fingerprint)}" data-name="${esc(k.name)}">★ ${esc(t("Vertrouwen"))}</button>`}</div>`).join("")}</div>`
+        + (ext.people.count > ext.people.items.length ? `<p class="muted">${esc(t("En nog {n}.", { n: fmtNum(ext.people.count - ext.people.items.length) }))}</p>` : "");
+    return `<div class="ext-item" data-list="${x.id}">
+      <label class="chk"><input type="checkbox" data-list-on ${x.enabled ? "checked" : ""}> ${esc(x.name)}</label>
+      <p class="muted">${esc(info)}</p>
+      ${x.error && x.enabled ? `<p class="err-text">${esc(t("Bijwerken lukte niet: {err}.", { err: x.error }) + (x.updated ? " " + t("De vorige versie blijft gelden.") : ""))}</p>` : ""}
+      ${x.kind === "black" && x.known ? `<button type="button" class="btn small ghost" data-list-people>${esc(ext.open === x.id ? t("Sluiten") : t("Wie staat erop?"))}</button>` : ""}
+      <button type="button" class="btn small ghost" data-list-edit>${esc(t("Adres wijzigen"))}</button>
+      ${x.builtin ? "" : `<button type="button" class="btn small ghost" data-list-del>${esc(t("Verwijderen"))}</button>`}
+      ${ext.edit === x.id ? `<div class="row-add"><input data-list-url value="${esc(ext.url)}" autocomplete="off" inputmode="url"><button type="button" class="btn small" data-list-save>${esc(t("Opslaan"))}</button></div>
+        ${x.builtin ? `<p class="muted">${esc(t("Leeg laten = het gewone adres."))}</p>` : ""}` : ""}
+      ${people}</div>`;
+  }).join("");
+  $("#ext-refresh").disabled = busy || !lists.some((x) => x.enabled);
+  put($("#ext-res"), busy ? t("Bezig…") : "");
+  $("#trusted-list").innerHTML = trusted.map((k) => `<div class="blocked-item"><span>★ <b>${esc(k.name || "?")}</b> <code title="${esc(k.fingerprint)}">${esc(k.spotter)}</code><span class="muted">${esc(t(k.spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(k.spots) }))}</span></span>
+      <button type="button" class="btn small ghost" data-untrust-key="${esc(k.fingerprint)}">${esc(t("Verwijderen"))}</button></div>`).join("")
+    || `<p class="hint">${esc(t("Nog niemand. Open een spot en klik bij Spotter-ID op Vertrouwen."))}</p>`;
+}
+async function showPeople(id) {
+  ext.open = id;
+  ext.people = null;
+  renderLists();
+  try { ext.people = await api(`/api/lists/${id}/spotters`); } catch (err) { ext.open = 0; toastError(err); }
+  renderLists();
+}
+async function listDo(path, body, method = "POST") {
+  try { loadLists(await api("/api/lists" + path, { method, body })); } catch (err) { toastError(err); loadLists(); return false; }
+  if (!ext.data.busy) { refreshCurrent(); loadBlocked(); }
+  return true;
+}
+$("#ext-lists").addEventListener("change", (e) => {
+  if (e.target.matches("[data-list-on]")) listDo("/" + e.target.closest("[data-list]").dataset.list, { enabled: e.target.checked });
+});
+$("#ext-lists").addEventListener("input", (e) => { if (e.target.matches("[data-list-url]")) ext.url = e.target.value; });
+$("#ext-lists").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches("[data-list-url]")) { e.preventDefault(); $("[data-list-save]", e.target.closest("[data-list]")).click(); }
+});
+$("#ext-lists").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"), id = +(e.target.closest("[data-list]")?.dataset.list || 0);
+  if (!b || !id) return;
+  if (b.matches("[data-list-people]")) {
+    if (ext.open === id) { ext.open = 0; return renderLists(); }
+    return showPeople(id);
+  }
+  if (b.matches("[data-trust-key]")) return trustKey(b.dataset.trustKey, true, b.dataset.name).then(() => showPeople(id));
+  if (b.matches("[data-list-edit]")) {
+    ext.edit = ext.edit === id ? 0 : id;
+    ext.url = ext.data.lists.find((x) => x.id === id)?.url || "";
+    return renderLists();
+  }
+  if (b.matches("[data-list-save]")) {
+    b.disabled = true;  // de app haalt de lijst op het nieuwe adres eerst op
+    if (await listDo("/" + id, { url: ext.url })) { ext.edit = 0; renderLists(); toast(esc(t("Het adres is gewijzigd")), "ok"); }
+    return;
+  }
+  if (b.matches("[data-list-del]")) {
+    if (b.dataset.sure) return listDo("/" + id, undefined, "DELETE");
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) unsure(b, t("Verwijderen")); }, 5000);
+  }
+});
+$("#trusted-list").addEventListener("click", async (e) => {
+  const fingerprint = e.target.dataset.untrustKey;
+  if (!fingerprint) return;
+  e.target.disabled = true;
+  try { await api("/api/untrust", { method: "POST", body: { fingerprint } }); } catch (err) { toastError(err); }
+  afterBlockChange();
+});
+$("#ext-refresh").onclick = () => listDo("/refresh");
+async function addList() {
+  const b = $("#ext-add");
+  b.disabled = true;
+  b.textContent = t("Lijst ophalen…");
+  const ok = await listDo("", { kind: $("#ext-kind").value, name: $("#ext-name").value, url: $("#ext-url").value });
+  b.disabled = false;
+  b.textContent = t("Lijst toevoegen");
+  if (!ok) return;
+  $("#ext-name").value = $("#ext-url").value = "";
+  $("#ext-more").open = false;
+  toast(esc(t("De lijst is toegevoegd. Zet hem aan als je hem wilt gebruiken.")), "ok", 8000);
+}
+$("#ext-add").onclick = addList;
+for (const id of ["#ext-name", "#ext-url"]) {
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addList(); } });
+}
+// Eenmalige melding dat de lijsten van Spotnet aan staan: na het bijwerken en bij de eerste start. Hij blijft staan tot
+// je iets kiest.
+let listsToast = null;
+function listsNotice() {
+  if (!state.status?.lists_notice) { listsToast?.remove(); listsToast = null; return; }
+  if (listsToast) return;
+  listsToast = toast(`<b>${esc(t("Spotvervanger gebruikt nu de blacklist en de whitelist van Spotnet"))}</b><br>
+    ${esc(t("Spots van spotters op de blacklist zie je niet meer. Ze zijn alleen verborgen. De lijsten komen één keer per dag van spotlist.store; er gaat niets over jou mee."))}
+    <div class="actions"><button class="btn small primary" data-lists-ok>${esc(t("Prima"))}</button>
+      <button class="btn small" data-lists-off>${esc(t("Uitzetten"))}</button> <a href="#" data-open-settings>${esc(t("Instellingen"))}</a></div>`, "", 0);
+  const answer = async (off) => {
+    listsToast?.remove();
+    listsToast = null;
+    if (state.status) state.status.lists_notice = false;
+    try { await api("/api/lists/notice", { method: "POST", body: { off } }); } catch (err) { return toastError(err); }
+    if (off) { toast(esc(t("De lijsten staan uit. Aanzetten kan bij Instellingen.")), "ok"); refreshCurrent(); }
+  };
+  $("[data-lists-ok]", listsToast).onclick = () => answer(false);
+  $("[data-lists-off]", listsToast).onclick = () => answer(true);
+  $("[data-open-settings]", listsToast).addEventListener("click", () => answer(false));  // daar kun je alles uitzetten
+}
 
 // ---------- Series ----------
 async function loadShows() {
@@ -2811,6 +2969,8 @@ async function openSettings() {
   $("#purge-res").textContent = "";
   $("#block-name").value = "";
   loadBlocked();
+  ext.open = ext.edit = 0;
+  loadLists();
   loadWindows();
   loadEmbedded();
   loadSecurity();
@@ -3943,6 +4103,7 @@ function welcome() {
   await loadList().catch(toastError);
   await booted;
   welcome();
+  listsNotice();
   loadQueue();
   // De status elke 3 seconden en de wachtrij elke 10, maar alleen zolang het tabblad te zien is (sinds 9.6b2):
   // een tabblad op de achtergrond of een telefoon in je zak vraagt niets op. Kom je terug, dan meteen weer.

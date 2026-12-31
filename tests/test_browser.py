@@ -23,6 +23,7 @@ import httpx
 import pytest
 import uvicorn
 
+from spotapp import spotnet
 from spotapp.app import create_app
 from spotapp.db import DB
 from spotapp.service import SpotService
@@ -30,6 +31,7 @@ from spotapp.spotnet import special_zip
 
 from fake_nntp import FakeNNTPServer
 from fake_sab_jobs import KEY, SECOND, JobsSab
+from test_lists import Web, spot, xml
 
 # Op een pc (breed scherm) en op een telefoon, daar ook alsof het een iPhone is: dan loopt ook de code die alleen op
 # iOS meet (fitView en keepField) mee.
@@ -1362,6 +1364,7 @@ def usenet_app(tmp_path):
     svc = SpotService(db, tmp_path / "nzb-cache")
     svc.sync()
     app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    app.state.lists.seen()  # de melding over de black- en whitelists is al gezien
     with _serve(app) as url:
         yield url, srv, title
     srv.close()
@@ -2202,6 +2205,7 @@ def test_follow_and_steer_downloads(tmp_path):
     db.save_settings({"sab_apikey": KEY, "sab_url": "http://sab.local:8080"})
     svc = SpotService(db, data / "cache", sab_transport=httpx.MockTransport(sab))
     app = create_app(db_path=path, data_dir=str(data), service=svc, start_scheduler=False)
+    app.state.lists.seen()  # de melding over de black- en whitelists is al gezien
 
     @app.get("/test/reset")
     def reset():
@@ -2482,6 +2486,7 @@ def test_nzb_download_fails_with_a_message_and_not_with_a_bare_page(tmp_path):
     svc = SpotService(db, tmp_path / "nzb-cache", sab_transport=httpx.MockTransport(JobsSab()))
     svc.sync()
     app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    app.state.lists.seen()  # de melding over de black- en whitelists is al gezien
     try:
         with _serve(app) as url:
             assert httpx.get(url + "api/nzb/goed@x?check=1").json() == {"ok": True}
@@ -2505,3 +2510,143 @@ def test_nzb_download_fails_with_a_message_and_not_with_a_bare_page(tmp_path):
         assert o["none"] == {"note": "Bij deze spot zit geen NZB: er valt niets te downloaden.", "send": True, "link": False,
                              "off": 2, "wide": 0}, o["none"]
         assert o["asked"] == ["?check=1", "", "?check=1"], o["asked"]
+
+
+# Sinds 10.1b3: de externe black- en whitelists bij Instellingen, de melding erover en vertrouwen bij een spot. Er gaat
+# niets naar buiten: de lijsten komen uit het nep-internet van test_lists.py.
+LISTS_JS = r"""
+(async () => {
+  const browser = await launch();
+  const out = {}, shots = process.argv[3];
+  const phone = process.argv[4] === "telefoon";
+  const page = await (await browser.newContext({ viewport: phone ? { width: 402, height: 874 } : { width: 1280, height: 900 }, locale: "nl-NL",
+    deviceScaleFactor: shots ? 2 : 1, colorScheme: process.argv[5] || "light" })).newPage();
+  const errors = out.errors = [], posts = out.posts = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("400")) errors.push(m.text()); });
+  page.on("request", (r) => { if (r.method() !== "GET") posts.push(r.method() + " " + new URL(r.url()).pathname); });
+  const shot = async (name) => { if (shots) { await frame(page); await page.screenshot({ path: `${shots}/${name}.png` }); } };
+  const list = (names) => page.waitForFunction((n) => [...document.querySelectorAll("#rows tr[data-mid]")].map((x) => x.dataset.mid).sort().join() === n,
+    names.map((x) => x + "@x").sort().join());
+  const item = (name) => page.locator(".ext-item", { hasText: name });
+  const wide = () => page.evaluate(() => [document.documentElement, document.querySelector("#settings"), ...document.querySelectorAll("#ext-box, #ext-box .ext-item, #toasts .toast")]
+    .filter(Boolean).map((x) => x.scrollWidth - x.clientWidth).filter((x) => x > 1).length);
+  await page.goto(url);
+
+  // De melding: hij blijft staan tot je iets kiest
+  await page.waitForSelector(".toast [data-lists-ok]");
+  await list(["Goed", "Gewoon"]);
+  out.notice = (await page.textContent(".toast:has([data-lists-ok])")).replace(/\s+/g, " ").trim();
+  out.wide1 = await wide();
+  await shot("melding");
+  await page.click(".toast [data-open-settings]");
+  await page.waitForSelector("#ext-lists .ext-item");
+  out.toastGone = await page.locator("[data-lists-ok]").count() === 0;
+  out.texts = await page.evaluate(() => [...document.querySelectorAll(".ext-item p.muted")].map((x) => x.textContent));
+  out.wide2 = await wide();
+  await page.locator("#ext-box").scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.querySelector("#ext-box").scrollIntoView());
+  await shot("instellingen");
+
+  // Uit: de spot is er meteen weer. Aan: weer weg.
+  await item("Blacklist van Spotnet").locator("[data-list-on]").uncheck();
+  await list(["Fout", "Goed", "Gewoon"]);
+  await item("Blacklist van Spotnet").locator("[data-list-on]").check();
+  await list(["Goed", "Gewoon"]);
+  out.hiddenInfo = await page.waitForFunction(() => { const x = document.querySelector("#hidden-info").textContent; return x.includes("externe blacklist") && x; }).then((x) => x.jsonValue());
+
+  // Wie staat erop, en iemand daarvan vertrouwen
+  await item("Blacklist van Spotnet").locator("[data-list-people]").click();
+  await page.waitForSelector(".ext-item .blocked-item");
+  out.people = (await page.textContent(".ext-item .blocked-item span")).trim();
+  out.wide3 = await wide();
+  await shot("wie-staat-erop");
+  await page.click(".ext-item [data-trust-key]");
+  await list(["Fout", "Goed", "Gewoon"]);
+  await page.waitForSelector("#trusted-list [data-untrust-key]");
+  out.trusted = await page.textContent("#trusted-list");
+  await page.click("#trusted-list [data-untrust-key]");
+  await list(["Goed", "Gewoon"]);
+
+  // Een eigen lijst: eerst een verkeerd adres, dan met Enter toevoegen; hij staat uit
+  await page.click("#ext-more summary");
+  await page.fill("#ext-name", "Mijn lijst");
+  await page.fill("#ext-url", "http://lijst.example/een.xml");
+  await page.click("#ext-add");
+  await page.waitForSelector(".toast.err");
+  out.wrong = await page.textContent(".toast.err");
+  await page.fill("#ext-url", "https://lijst.example/een.xml");
+  await shot("lijst-toevoegen");
+  await page.press("#ext-url", "Enter");
+  await item("Mijn lijst").waitFor();
+  out.added = await item("Mijn lijst").locator("[data-list-on]").isChecked();
+  out.stillOpen = await page.isVisible("#settings");
+  await item("Mijn lijst").locator("[data-list-on]").check();
+  await list(["Goed"]);
+  // Een ander adres; wat je typt blijft staan als de regels opnieuw worden getekend
+  await item("Mijn lijst").locator("[data-list-edit]").click();
+  await item("Mijn lijst").locator("[data-list-url]").fill("https://lijst.example/twee.xml");
+  await page.evaluate(() => loadLists());
+  out.typed = await item("Mijn lijst").locator("[data-list-url]").inputValue();
+  await shot("adres-wijzigen");
+  await item("Mijn lijst").locator("[data-list-url]").press("Enter");
+  await list(["Goed", "Gewoon"]);
+  await item("Mijn lijst").locator("[data-list-url]").waitFor({ state: "detached" });
+  await item("Mijn lijst").locator("[data-list-del]").click();
+  out.sure = await item("Mijn lijst").locator("[data-list-del]").textContent();
+  await item("Mijn lijst").locator("[data-list-del]").click();
+  await item("Mijn lijst").waitFor({ state: "detached" });
+  await page.click("#ext-refresh");
+  await page.waitForFunction(() => !ext.data.busy && !document.querySelector("#ext-refresh").disabled);
+
+  // In het spotvenster: het merkje van de whitelist, en zelf vertrouwen
+  await page.evaluate(() => document.querySelectorAll(".toast").forEach((x) => x.remove()));
+  await page.evaluate(() => { document.querySelector("#settings").classList.add("hidden"); });
+  const sheet = async (mid) => {
+    await page.evaluate((m) => openDetail(m), mid);
+    await page.waitForFunction(() => document.querySelector("#d-head [data-block-key]") && !document.querySelector("#d-desc").textContent.includes("Beschrijving laden"));
+    return page.evaluate(() => { const x = document.querySelector("#d-head [data-block-key]").parentElement;
+      return { marks: [...x.querySelectorAll(".sig")].map((y) => y.textContent.trim()), btn: x.querySelector("[data-trust-key]")?.textContent || "" }; });
+  };
+  out.good = await sheet("Goed@x");
+  await shot("spot-whitelist");
+  out.plain = await sheet("Gewoon@x");
+  await page.click("#d-head [data-trust-key]");
+  await page.waitForFunction(() => document.querySelector("#d-head [data-trust-key]")?.textContent === "Niet meer vertrouwen");
+  out.mine = await sheet("Gewoon@x");
+  await shot("spot-vertrouwd");
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.parametrize("screen", ["pc", "telefoon"])
+def test_external_lists_in_the_settings_and_trust_at_a_spot(tmp_path, screen):
+    db = DB(tmp_path / "spots.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_user": "u", "nntp_pass": "p", "sab_apikey": KEY})
+    db.add_spots([spot("Fout", "Boef", 1), spot("Goed", "Trouw", 2), spot("Gewoon", "Piet", 3)], spotnet.genre_of)
+    svc = SpotService(db, tmp_path / "nzb-cache", sab_transport=httpx.MockTransport(JobsSab()))
+    svc.spot_full = lambda m: spotnet.SpotFull(description="Tekst")
+    app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    web = app.state.lists.fetch = Web()
+    web.pages |= {"https://lijst.example/een.xml": xml("Piet"), "https://lijst.example/twee.xml": xml("Klaas")}
+    app.state.lists.WAIT = 0  # zo ziet de pagina ook 'Bezig' en vraagt hij het vanzelf nog eens
+    app.state.lists._run(app.state.lists._due)
+    shots = os.environ.get("SPOTAPP_TEST_SHOTS", "")
+    with _serve(app) as url:
+        out = _run_js(tmp_path, "lists.js", LISTS_JS, url, shots, screen, os.environ.get("SPOTAPP_TEST_SCHEME", "light"))
+    assert not out["errors"], out["errors"]
+    assert "blacklist en de whitelist van Spotnet" in out["notice"] and "spotlist.store" in out["notice"], out["notice"]
+    assert out["toastGone"] and out["wide1"] == out["wide2"] == out["wide3"] == 0, out
+    assert out["texts"][0].startswith("1 spotter · 1 daarvan in jouw database · 1 spot verborgen · bijgewerkt"), out["texts"]
+    assert out["texts"][1].startswith("1 spotter · 1 daarvan in jouw database · bijgewerkt"), out["texts"]
+    assert "Door een externe blacklist: 1." in out["hiddenInfo"], out["hiddenInfo"]
+    assert out["people"].startswith("Boef") and "1 spot verborgen" in out["people"], out["people"]
+    assert "Boef" in out["trusted"] and "https://" in out["wrong"], out
+    assert out["added"] is False and out["stillOpen"] and out["typed"].endswith("/twee.xml"), out
+    assert out["sure"] == "Zeker weten? Klik nogmaals", out["sure"]
+    assert "★ vertrouwde spotter" in out["good"]["marks"] and out["good"]["btn"] == "★ Vertrouwen", out["good"]
+    assert out["plain"] == {"marks": out["plain"]["marks"][:1], "btn": "★ Vertrouwen"}, out["plain"]
+    assert "★ door jou vertrouwd" in out["mine"]["marks"] and out["mine"]["btn"] == "Niet meer vertrouwen", out["mine"]
+    assert "/api/settings" not in " ".join(out["posts"]), out["posts"]  # Enter in een vak slaat de instellingen niet op

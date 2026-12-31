@@ -437,6 +437,14 @@ fieldset label input:not([type=checkbox]), fieldset select { display: block; wid
 .block-btn { border: 0; background: transparent; padding: 0 5px 0 0; font-size: 11px; cursor: pointer; opacity: .45; vertical-align: 1px; }
 .spots tbody tr:hover .block-btn { opacity: .85; }
 .block-btn:hover { opacity: 1 !important; }
+/* Externe black- en whitelists (sinds 10.1b3) */
+.ext-lists { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 10px; }
+.ext-item { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.ext-item .chk { margin: 0 0 2px; font-weight: 600; overflow-wrap: anywhere; }
+.ext-item p { margin: 0 0 6px; font-size: 12px; overflow-wrap: anywhere; }
+.ext-item .btn { margin-right: 4px; }
+.ext-item .row-add { margin-top: 8px; }
+.ext-own { margin: 14px 0 4px; font-size: 13px; }
 .blocked-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; max-height: 220px; overflow-y: auto; }
 .blocked-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 4px 4px 10px;
   background: var(--bg); border-radius: 7px; font-size: 13px; }
@@ -456,7 +464,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   padding: 10px 14px; border-radius: 8px; }
 .toast.ok { border-left-color: var(--ok); } .toast.err { border-left-color: var(--bad); }
 .toast.suggest { border-left-color: #6b46c1; }
-.toast .actions { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+.toast .actions { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
 /* Series */
 .series-wrap { display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
