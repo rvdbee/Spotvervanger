@@ -50,6 +50,9 @@ def test_start_bat_is_well_formed():
     assert text.count(back) == 1 and text.count(gone) == 1
     assert text.rindex("goto niet_af", 0, text.index(back)) < text.index(back) < text.index(gone)
     assert text.index(gone) < text.index('python.exe" -m spotapp')
+    # Sinds 10.1: meteen tekst in het venster, vlak voor het starten van Python (die schrijft pas iets als alles geladen is)
+    hello = text.index("echo Spotvervanger wordt gestart.")
+    assert text.index(gone) < hello < text.index("echo Starting Spotvervanger.") < text.index('python.exe" -m spotapp')
     message = text[text.index("\r\n:veranderd\r\n"):text.index("\r\n:zonder_app\r\n")]
     assert "python3xx._pth ontbreekt" in message and "python3xx._pth is missing" in message and "SABnzbd" in message
     assert "https://github.com/rvdbee/Spotvervanger/releases" in message and message.rstrip().endswith("goto einde")
@@ -151,6 +154,8 @@ def test_package_starts(tmp_path):
     system32 = str(Path(os.environ["SystemRoot"]) / "System32")
     out = _run(folder, system32, "--proef")
     assert "NEPPROGRAMMA GESTART ['--proef']" in out and "ontbreekt" not in out, out
+    # Eerst de tekst van start.bat zelf (sinds 10.1), in twee talen, en daarna pas het programma
+    assert out.index("Spotvervanger wordt gestart.") < out.index("Starting Spotvervanger.") < out.index("NEPPROGRAMMA"), out
     pth.rename(pth.with_name("opzij"))
     python = folder / "app" / "10.0" / "python" / "python.exe"
     r = subprocess.run([str(python), "-m", "spotapp"], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

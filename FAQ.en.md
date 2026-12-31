@@ -55,6 +55,9 @@ browser yourself (and bookmark it). Leave the window open: if you close it, Spot
 - If all is well, the window says *Spotvervanger 9.4 is running at http://127.0.0.1:8765* (with your version).
   From 9.5 it also says what to do: *Open in your browser: http://127.0.0.1:8765* and *Keep this window open as
   long as you use Spotvervanger*.
+- Nothing there yet, or only *Starting Spotvervanger* (from 10.1)? The first start on a PC can take a few minutes: a
+  virus scanner often checks all files first. Next time it is faster. It is also better not to keep the folder in
+  OneDrive, because then everything gets uploaded as well.
 - If it says something else, such as *Python was not found*, you have probably downloaded the source code instead of
   the Windows zip: see [Which zip should I download?](#which-zip-should-i-download) From 9.5 `start.bat` says so
   itself, and points to the Windows zip.
