@@ -116,7 +116,7 @@ en stelt hem in met je Usenet-gegevens. Een adres of API-key hoef je niet in te 
   verander dat dan in SABnzbd bij Config → Servers. Wat je zelf in SABnzbd instelt, blijft staan; Spotvervanger past
   alleen de server, de gebruikersnaam en het wachtwoord aan als je die bij Instellingen verandert.
 - **Nieuwe versie van SABnzbd**: die komt mee met een nieuwe versie van Spotvervanger. Je ziet dan in
-  het menu *update* achter *Downloads*, en op dat scherm de knop *SABnzbd bijwerken* (tot en met 10.0 staat die bij
+  het menu *update* achter *Downloads*, en op dat scherm de knop *Bijwerken naar …* (tot en met 10.0 staat die bij
   Instellingen). SABnzbd kijkt zelf niet of er iets nieuws is.
 - **Ik heb al een eigen SABnzbd**: dan verandert er niets. Je eigen adres en API-key blijven bewaard, ook als je de
   ingebouwde probeert. Teruggaan is bij *Spots versturen naar* weer *SABnzbd* kiezen.

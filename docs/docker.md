@@ -194,7 +194,7 @@ installatie. Je gegevens in `data` blijven staan. Welke versie je krijgt, kies j
 
 - `latest`: de nieuwste stabiele versie (standaard);
 - `beta`: ook bètaversies, en de stabiele versie zodra die nieuwer is;
-- een vaste versie, zoals `10.0`: blijft staan tot je hem zelf verandert.
+- een vaste versie, zoals `10.1`: blijft staan tot je hem zelf verandert.
 
 Een nieuwe versie kan de database bij de eerste start ombouwen; dat kan bij een grote database een paar minuten
 duren (de healthcheck geeft daar 5 minuten voor). Van tevoren maakt de app een reservekopie in `data/backup`.
@@ -317,8 +317,8 @@ met [cosign](https://docs.sigstore.dev/) (zonder sleutel, op naam van de workflo
 GitHub, plus een SBOM: een lijst van alles wat erin zit (ook als bestand bij elke release). Controleren:
 
 ```sh
-gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:10.0 -R rvdbee/Spotvervanger
-cosign verify ghcr.io/rvdbee/spotvervanger:10.0 \
+gh attestation verify oci://ghcr.io/rvdbee/spotvervanger:10.1 -R rvdbee/Spotvervanger
+cosign verify ghcr.io/rvdbee/spotvervanger:10.1 \
   --certificate-identity-regexp '^https://github.com/rvdbee/Spotvervanger/.github/workflows/docker-publish.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
