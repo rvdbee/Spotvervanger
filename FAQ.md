@@ -54,6 +54,9 @@ seconden opent je browser vanzelf `http://127.0.0.1:8765`. Gebeurt dat niet, typ
 - Als het goed is, staat in het venster *Spotvervanger 9.4 draait op http://127.0.0.1:8765* (met jouw versie).
   Vanaf 9.5 staat er ook bij wat je moet doen: *Open in je browser: http://127.0.0.1:8765* en *Laat dit venster
   open zolang je Spotvervanger gebruikt*.
+- Staat er nog niets, of alleen *Spotvervanger wordt gestart* (vanaf 10.1)? De eerste keer op een pc kan het starten
+  een paar minuten duren: een virusscanner kijkt dan vaak eerst alle bestanden na. De volgende keer gaat het sneller.
+  Zet de map ook liever niet in OneDrive, want dan wordt alles ook nog geüpload.
 - Staat er iets anders, zoals *Python was not found*, dan heb je waarschijnlijk de broncode gedownload in plaats van
   de Windows-zip: zie [Welke zip moet ik downloaden?](#welke-zip-moet-ik-downloaden) Vanaf 9.5 zegt `start.bat`
   dat zelf, met een verwijzing naar de Windows-zip.
