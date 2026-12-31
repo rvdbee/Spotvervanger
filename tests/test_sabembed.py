@@ -834,6 +834,38 @@ def test_api_install_use_stop_remove(rig, tmp_path):
     assert pc.get("/api/settings").json()["sab_embedded"] is False
 
 
+def test_operated_from_the_downloads_page(rig, tmp_path):
+    """Sinds 10.1b3: bovenaan Downloads staat hoe het met de ingebouwde SABnzbd is, en het menu zegt dat er een
+    nieuwere is, maar alleen tegen wie hem mag bijwerken."""
+    app, emb = _app(tmp_path, rig)
+    pc = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))
+    phone = TestClient(app)
+    pc.post("/api/settings", json={"download_client": "sabnzbd", "sab_embedded": True})
+    d = pc.get("/api/downloads").json()
+    assert d["ok"] is False and d["sab"]["embedded"] and d["sab"]["installed"] == "" and "nog niet opgehaald" in d["error"]
+    assert pc.get("/api/status").json()["sab_update"] is False
+    pc.post("/api/sabnzbd/install")
+    wait(emb)
+    d = pc.get("/api/downloads").json()
+    assert d["ok"] and d["sab"]["running"] and d["sab"]["installed"] == "5.2.0" and d["sab"]["update"] is False
+    assert d["sab"]["url"].startswith("http://127.0.0.1:") and phone.get("/api/downloads").json()["sab"]["url"] == ""
+    rig.zips["5.3.0"] = fake_zip({"SABnzbd/nieuw.txt": "5.3.0"})
+    emb.pinned = pin(rig.zips["5.3.0"], "5.3.0")
+    assert pc.get("/api/status").json()["sab_update"] is True and phone.get("/api/status").json()["sab_update"] is False
+    pc.post("/api/sabnzbd/stop")
+    wait(emb)
+    d = pc.get("/api/downloads").json()
+    assert d["ok"] is False and "start vanzelf" in d["error"] and d["sab"]["running"] is False and d["sab"]["update"] is True
+    pc.post("/api/sabnzbd/update")
+    wait(emb)
+    assert pc.get("/api/status").json()["sab_update"] is False
+    assert pc.get("/api/downloads").json()["sab"]["installed"] == "5.3.0"
+    # Een ander downloadprogramma gekozen: dan gaat een nieuwe SABnzbd je niets aan
+    emb.pinned = pin(rig.zips["5.3.0"], "5.4.0")
+    pc.post("/api/settings", json={"download_client": "folder", "sab_embedded": False, "nzb_dir": str(tmp_path)})
+    assert pc.get("/api/status").json()["sab_update"] is False
+
+
 def test_api_messages_in_english(rig, tmp_path):
     app, emb = _app(tmp_path, rig)
     pc = TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000))

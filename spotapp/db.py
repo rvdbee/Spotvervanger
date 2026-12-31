@@ -24,10 +24,11 @@ import time
 import zlib
 from pathlib import Path
 
+from . import extlists
 from .i18n import N_, tr
 from .releases import clean_rel, parse_release, normalize_key
 from .runtime import keep_private
-from .spotnet import (SpotHeader, CATEGORIES, categorize, Withdrawal, dutch_of, genre_of, key_fingerprint, spotter_id,
+from .spotnet import (SIG_VALID, SpotHeader, CATEGORIES, categorize, Withdrawal, dutch_of, genre_of, key_fingerprint, spotter_id,
                       withdrawal_applies)
 
 SCHEMA_VERSION = 5
@@ -68,7 +69,9 @@ POSTED_ARTNUM = 1 << 62  # eigen reactie die we nog niet op de server zagen (sta
 # Sinds 9.6.4 leidt de app meer af uit de categorie-codes van een spot (Nederlands, genre van spellen en applicaties).
 # Voor de spots die er al waren gebeurt dat één keer, op de achtergrond (DB.rederive); dit onthoudt dat het gedaan is.
 DERIVED_KEY = "derived"     # runtime: het nummer hieronder zodra deze database is doorgerekend
-DERIVED_VERSION = 1
+DERIVED_VERSION = 2         # 1: Nederlands en genre (9.6.4); 2: spots met maar één kenmerk (10.1b3)
+LISTS_TODO = "lists_todo"   # runtime: {"from": tijdstempel of null, "nr": n}: spots moeten de lijsten nog volgen
+RULES_KEY = "rules_upto"    # runtime: tot en met dit artikelnummer zijn BARE en de externe lijsten toegepast
 DERIVED_SPAN = 30 * 86400   # zoveel tijd aan spots per stap: kort, zodat ophalen en de lijst gewoon doorgaan
 LATE_KEY = "late_spots"     # runtime: [[artikelnummer, tijdstip], ...] van alsnog binnengekomen spots (sinds 9.6.2)
 LATE_KEEP = 31 * 86400      # zo lang onthouden (nieuw gaat hooguit een maand terug)
@@ -85,7 +88,14 @@ HIDE_BLOCKED = 1   # afzender geblokkeerd
 HIDE_NEW = 2       # nieuwe afzender (alleen met de optie 'hide_new_posters')
 HIDE_WITHDRAWN = 4  # ingetrokken door de spotter zelf of door een moderator (DISPOSE, zie spotnet.py)
 HIDE_KEY = 8       # spotter geblokkeerd (op zijn sleutel, sinds 9.3b5; anders dan HIDE_BLOCKED gaat dat niet op naam)
-HIDE_MASK = HIDE_BLOCKED | HIDE_NEW | HIDE_WITHDRAWN | HIDE_KEY
+HIDE_LIST = 16      # spotter staat op een externe blacklist die aan staat (sinds 10.1b3, zie extlists.py)
+HIDE_BARE = 32      # film of serie met maar één kenmerk: Spotnet neemt die niet op (sinds 10.1b3, zie BARE)
+HIDE_MASK = HIDE_BLOCKED | HIDE_NEW | HIDE_WITHDRAWN | HIDE_KEY | HIDE_LIST | HIDE_BARE
+# Spots in Beeld (films, series, boeken, erotiek) met precies één subcategorie. Spotnet neemt ze niet op; het zijn
+# testberichten en proeven op andere programma's. Alleen spots met een eigen sleutel: bij spots van voor maart 2011
+# komt het gewoon voor. In de database staat dan één getal, dus geen komma, bijvoorbeeld {"a":[1]}.
+LISTED = "IFNULL(key_id, 0) IN (SELECT id FROM spot_keys WHERE listed != 0)"   # spots waar HIDE_LIST bij hoort
+BARE = "hcat = 0 AND key_id IS NOT NULL AND instr(subcats, ',') = 0 AND subcats GLOB '*[0-9]*'"
 NEW_POSTER_SPOTS = 10   # nieuw = minder spots dan dit...
 NEW_POSTER_DAYS = 30    # ...of korter actief dan dit aantal dagen
 
@@ -115,7 +125,7 @@ CREATE TABLE IF NOT EXISTS spots (
     resolution  INTEGER DEFAULT 0,
     nlsub       INTEGER DEFAULT 0,
     rel         TEXT DEFAULT '{}',
-    hidden      INTEGER NOT NULL DEFAULT 0, -- 0 = zichtbaar, anders HIDE_BLOCKED, HIDE_NEW, HIDE_WITHDRAWN, HIDE_KEY
+    hidden      INTEGER NOT NULL DEFAULT 0, -- 0 = zichtbaar, anders de redenen (HIDE_BLOCKED, HIDE_NEW enz.) opgeteld
     key_id      INTEGER,                    -- sinds 9.3b5: eigen sleutel van de spotter (spot_keys.id), of NULL
     sig         INTEGER NOT NULL DEFAULT 0  -- ...en de handtekening: 0 nog niet nagekeken, 1 klopt, 2 klopt niet,
                                             -- 3 niet na te kijken (spotnet.SIG_*)
@@ -250,7 +260,10 @@ CREATE TABLE IF NOT EXISTS spot_keys (
     last        INTEGER NOT NULL DEFAULT 0,
     name        TEXT NOT NULL DEFAULT '',     -- afzender bij de nieuwste spot
     n           INTEGER NOT NULL DEFAULT 0,   -- aantal spots (via triggers)
-    blocked     INTEGER NOT NULL DEFAULT 0    -- 0, of wanneer je deze spotter blokkeerde
+    blocked     INTEGER NOT NULL DEFAULT 0,   -- 0, of wanneer je deze spotter blokkeerde
+    trusted     INTEGER NOT NULL DEFAULT 0,   -- sinds 10.1b3: 0, of wanneer je zei dat je deze spotter vertrouwt
+    listed      INTEGER NOT NULL DEFAULT 0    -- ...en 1 als hij op een externe blacklist staat die aan staat, en jij
+                                              -- hem niet vertrouwt: zijn spots krijgen dan HIDE_LIST
 );
 CREATE TRIGGER IF NOT EXISTS spots_key_ai AFTER INSERT ON spots WHEN new.key_id IS NOT NULL BEGIN
   UPDATE spot_keys SET n = n + 1 WHERE id = new.key_id;
@@ -274,6 +287,24 @@ CREATE TABLE IF NOT EXISTS filters (
     updated     INTEGER NOT NULL DEFAULT 0,
     folder      INTEGER                       -- sinds 9.6: map (filter_folders.id), NULL = geen map
 );
+-- Sinds 10.1b3: externe black- en whitelists (zie extlists.py). Van de sleutels op zo'n lijst bewaren we alleen de
+-- vingerafdruk (als in spot_keys), niet de naam die erbij staat.
+CREATE TABLE IF NOT EXISTS ext_lists (
+    id          INTEGER PRIMARY KEY,
+    kind        TEXT NOT NULL,                -- 'black' of 'white'
+    builtin     TEXT NOT NULL DEFAULT '',     -- een lijst die de app zelf al kent (extlists.BUILTIN), of ''
+    name        TEXT NOT NULL DEFAULT '',
+    url         TEXT NOT NULL,
+    enabled     INTEGER NOT NULL DEFAULT 0,
+    checked     INTEGER NOT NULL DEFAULT 0,   -- wanneer voor het laatst geprobeerd...
+    updated     INTEGER NOT NULL DEFAULT 0,   -- ...en wanneer het voor het laatst lukte
+    error       TEXT NOT NULL DEFAULT ''      -- waarom het de laatste keer niet lukte
+);
+CREATE TABLE IF NOT EXISTS ext_keys (
+    fingerprint TEXT NOT NULL,
+    list        INTEGER NOT NULL,             -- ext_lists.id
+    PRIMARY KEY (fingerprint, list)
+) WITHOUT ROWID;
 -- Sinds 9.6: mappen voor Mijn filters (één niveau)
 CREATE TABLE IF NOT EXISTS filter_folders (
     id          INTEGER PRIMARY KEY,
@@ -643,8 +674,14 @@ class DB:
                 c.execute("ALTER TABLE spots ADD COLUMN key_id INTEGER")
             if "sig" not in spot_cols:
                 c.execute("ALTER TABLE spots ADD COLUMN sig INTEGER NOT NULL DEFAULT 0")
+            has_lists = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ext_lists'").fetchone()
             for stmt in _split_sql(KEY_SCHEMA):
                 c.execute(stmt)
+            for col in ("trusted", "listed"):
+                if col not in {r[1] for r in c.execute("PRAGMA table_info(spot_keys)")}:  # 10.1b3
+                    c.execute(f"ALTER TABLE spot_keys ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+            if not has_lists:
+                extlists.seed(c)  # de lijsten van Spotnet: die staan standaard aan
             if "folder" not in {r[1] for r in c.execute("PRAGMA table_info(filters)")}:
                 # 9.6: filters in mappen (alleen een kolom erbij: 9.5 kan de database nog gewoon gebruiken)
                 c.execute("ALTER TABLE filters ADD COLUMN folder INTEGER")
@@ -836,11 +873,18 @@ class DB:
         if not rows:
             return 0
         keys = self._key_ids(c, [(s.key, s.stamp, s.poster) for s in spots])
-        blocked = self._blocked_keys(c) if keys else set()
-        flags = [a | b | (HIDE_KEY if keys.get(s.key) in blocked else 0)
-                 for a, b, s in zip(self._hide_flags(c, rows), self._withdrawn_flags(c, spots), spots)]
+        by_key = self._key_flags(c) if keys else {}
+        trusted = self._trusted_keys(c) if keys else set()
+        flags = []
+        for a, b, s in zip(self._hide_flags(c, rows), self._withdrawn_flags(c, spots), spots):
+            kid = keys.get(s.key)
+            if a & HIDE_NEW and s.sig == SIG_VALID and kid in trusted:
+                a &= ~HIDE_NEW  # nieuw, maar jij vertrouwt hem
+            bare = HIDE_BARE if kid is not None and s.hcat == 0 and sum(map(len, s.subcats.values())) == 1 else 0
+            flags.append(a | b | by_key.get(kid, 0) | bare)
         rows = [r + (flag, keys.get(s.key), s.sig) for r, flag, s in zip(rows, flags, spots)]
         added = max(c.executemany(INSERT_SQL, rows).rowcount, 0)
+        self._rules_upto(c, max(s.artnum or 0 for s in spots))
         if added < len(rows):
             # Overgeslagen: al aanwezig (normaal) of, heel zelden, een botsende id -> opnieuw met id+1
             mids = [r[1] for r in rows]
@@ -862,9 +906,11 @@ class DB:
         """Eén keer na het bijwerken naar 9.6.4 (en na het importeren van een database): bij de spots die er al
         waren opnieuw uitrekenen wat de app uit de categorie-codes afleidt en bewaart. Dat is het vinkje voor
         Nederlands (nlsub: nu ook volgens de categorie) en het genre van spellen en applicaties (waarop de lijst
-        sorteert). In korte stappen, zodat het op de achtergrond kan terwijl de app gewoon werkt; alleen spots
-        waar iets verandert worden aangeraakt. Geeft het aantal gewijzigde spots."""
-        if self.runtime_get(DERIVED_KEY) == DERIVED_VERSION:
+        sorteert). Sinds 10.1b3 ook: spots met maar één kenmerk verbergen (BARE). In korte stappen, zodat het op de
+        achtergrond kan terwijl de app gewoon werkt; alleen spots waar iets verandert worden aangeraakt. Geeft het
+        aantal gewijzigde spots."""
+        done = self.runtime_get(DERIVED_KEY)
+        if done == DERIVED_VERSION:
             return 0
         c = self.conn()
 
@@ -882,10 +928,12 @@ class DB:
         while lo is not None:
             hi = lo + (DERIVED_SPAN << ID_BITS)
             with c:
-                changed += c.execute("UPDATE spots SET nlsub = 1 WHERE id >= ? AND id < ? AND nlsub = 0 AND hcat = 0 "
-                                     "AND spot_dutch(subcats)", (lo, hi)).rowcount
-                changed += c.execute("UPDATE spots SET genre = spot_genre(hcat, subcats) WHERE id >= ? AND id < ? "
-                                     "AND hcat IN (2, 3) AND genre IS NOT spot_genre(hcat, subcats)", (lo, hi)).rowcount
+                if done != 1:  # van voor 9.6.4, of net geïmporteerd
+                    changed += c.execute("UPDATE spots SET nlsub = 1 WHERE id >= ? AND id < ? AND nlsub = 0 AND hcat = 0 "
+                                         "AND spot_dutch(subcats)", (lo, hi)).rowcount
+                    changed += c.execute("UPDATE spots SET genre = spot_genre(hcat, subcats) WHERE id >= ? AND id < ? "
+                                         "AND hcat IN (2, 3) AND genre IS NOT spot_genre(hcat, subcats)", (lo, hi)).rowcount
+                changed += self._set_hidden(c, HIDE_BARE, True, f"id >= ? AND id < ? AND {BARE}", (lo, hi))
             lo = c.execute("SELECT MIN(id) FROM spots WHERE id >= ?", (hi,)).fetchone()[0]
             if pause:
                 time.sleep(pause)
@@ -918,7 +966,8 @@ class DB:
         if not found:
             return {}
         c.executemany(
-            "INSERT INTO spot_keys(fingerprint, spotter, modulus, first, last, name) VALUES (?, ?, ?, ?, ?, ?) "
+            "INSERT INTO spot_keys(fingerprint, spotter, modulus, first, last, name, listed) "
+            f"VALUES (?1, ?2, ?3, ?4, ?5, ?6, {extlists.ON_BLACKLIST.format('?1')}) "
             "ON CONFLICT(fingerprint) DO UPDATE SET first = MIN(first, excluded.first), "
             "name = CASE WHEN excluded.last >= last THEN excluded.name ELSE name END, last = MAX(last, excluded.last)",
             [(fp, spotter_id(key), base64.b64encode(key).decode("ascii"), first, last, name)
@@ -934,8 +983,37 @@ class DB:
         return out
 
     @staticmethod
-    def _blocked_keys(c: sqlite3.Connection) -> set[int]:
-        return {r[0] for r in c.execute("SELECT id FROM spot_keys WHERE blocked != 0")}
+    def _key_flags(c: sqlite3.Connection) -> dict[int, int]:
+        """{spot_keys.id: verberg-redenen}: door jou geblokkeerd (HIDE_KEY), op een externe blacklist (HIDE_LIST)."""
+        return {r[0]: (HIDE_KEY if r[1] else 0) | (HIDE_LIST if r[2] else 0) for r in c.execute(
+            "SELECT id, blocked, listed FROM spot_keys WHERE blocked != 0 OR listed != 0")}
+
+    @staticmethod
+    def _trusted_keys(c: sqlite3.Connection) -> set[int]:
+        return {r[0] for r in c.execute("SELECT id FROM spot_keys WHERE trusted != 0")}
+
+    def _rules_upto(self, c: sqlite3.Connection, artnum: int) -> None:
+        """Onthoudt tot welk artikelnummer deze versie zelf spots heeft opgeslagen (zie catch_up)."""
+        row = c.execute("SELECT CAST(value AS INTEGER) FROM runtime WHERE key = ?", (RULES_KEY,)).fetchone()
+        if artnum > (row[0] if row else 0):
+            c.execute("INSERT OR REPLACE INTO runtime(key, value) VALUES (?, ?)", (RULES_KEY, json.dumps(artnum)))
+
+    def catch_up(self) -> int:
+        """Ben je tussendoor teruggegaan naar een versie van voor 10.1b3, dan heeft die spots opgeslagen zonder te
+        letten op de externe lijsten en op spots met maar één kenmerk. Dat hier alsnog, bij het starten. Snel: alleen
+        de spots van na wat deze versie zelf opsloeg."""
+        upto = self.runtime_get(RULES_KEY)
+        if not isinstance(upto, int):
+            return 0  # nog nooit iets opgeslagen met deze versie: dan doet rederive alles
+        c = self.conn()
+        if not c.execute("SELECT 1 FROM spots INDEXED BY ix_spots_art WHERE artnum > ? LIMIT 1", (upto,)).fetchone():
+            return 0
+        with c:
+            extlists.mark(c)  # ook spotters die nieuw waren
+            n = self._set_hidden(c, HIDE_BARE, True, f"artnum > ? AND {BARE}", (upto,))
+            n += self._set_hidden(c, HIDE_LIST, True, f"artnum > ? AND {LISTED}", (upto,))
+            self._rules_upto(c, c.execute("SELECT MAX(artnum) FROM spots").fetchone()[0] or 0)
+        return n
 
     def set_identity(self, found: dict[str, tuple[bytes, int, int, str]]) -> int:
         """Aanvullen (zie SpotService._backfill): {message-id: (sleutel, status, tijdstempel, afzender)} bij spots
@@ -948,14 +1026,22 @@ class DB:
             keys = self._key_ids(c, [(k, stamp, poster) for k, _, stamp, poster in found.values()])
             n = c.executemany("UPDATE spots SET key_id = ?, sig = ? WHERE messageid = ? AND sig = 0",
                               [(keys.get(k), sig, mid) for mid, (k, sig, _, _) in found.items()]).rowcount
-            blocked = self._blocked_keys(c) if keys else set()
-            hide = [mid for mid, (k, _, _, _) in found.items() if keys.get(k) in blocked]
-            if hide:
-                c.execute("CREATE TEMP TABLE IF NOT EXISTS id_mids(m TEXT PRIMARY KEY) WITHOUT ROWID")
-                c.execute("DELETE FROM temp.id_mids")
-                c.executemany("INSERT OR IGNORE INTO temp.id_mids VALUES (?)", [(m,) for m in hide])
-                self._set_hidden(c, HIDE_KEY, True, "messageid IN (SELECT m FROM temp.id_mids)")
+            by_key = self._key_flags(c) if keys else {}
+            for bit in (HIDE_KEY, HIDE_LIST):
+                self._hide_mids(c, bit, [mid for mid, (k, _, _, _) in found.items() if by_key.get(keys.get(k), 0) & bit])
+            own = [mid for mid, (k, _, _, _) in found.items() if k]
+            for i in range(0, len(own), 500):
+                part = own[i:i + 500]
+                self._hide_mids(c, HIDE_BARE, [r[0] for r in c.execute(
+                    f"SELECT messageid FROM spots WHERE messageid IN ({','.join('?' * len(part))}) AND {BARE}", part)])
             return max(n, 0)
+
+    def _hide_mids(self, c: sqlite3.Connection, bit: int, mids: list[str]) -> None:
+        if mids:
+            c.execute("CREATE TEMP TABLE IF NOT EXISTS id_mids(m TEXT PRIMARY KEY) WITHOUT ROWID")
+            c.execute("DELETE FROM temp.id_mids")
+            c.executemany("INSERT OR IGNORE INTO temp.id_mids VALUES (?)", [(m,) for m in mids])
+            self._set_hidden(c, bit, True, "messageid IN (SELECT m FROM temp.id_mids)")
 
     def identity_todo(self, messageids: list[str]) -> set[str]:
         """Welke van deze spots zijn er en nog niet nagekeken (sig = 0)?"""
@@ -996,11 +1082,11 @@ class DB:
         """Spotter-ID, vingerafdruk en status van een spot voor de interface."""
         out = {"sig": int(spot.get("sig") or 0)}
         if spot.get("key_id") is not None:
-            row = self.conn().execute("SELECT fingerprint, spotter, n, blocked FROM spot_keys WHERE id = ?",
+            row = self.conn().execute("SELECT fingerprint, spotter, n, blocked, trusted FROM spot_keys WHERE id = ?",
                                       (spot["key_id"],)).fetchone()
             if row:
                 out.update(fingerprint=row["fingerprint"], spotter=row["spotter"], spotter_spots=row["n"],
-                           spotter_blocked=bool(row["blocked"]))
+                           spotter_blocked=bool(row["blocked"]), spotter_trusted=bool(row["trusted"]))
         return out
 
     def block_key(self, fingerprint: str, name: str = "") -> int:
@@ -1013,6 +1099,8 @@ class DB:
                 return -1
             c.execute("UPDATE spot_keys SET blocked = ?, name = CASE WHEN ? != '' THEN ? ELSE name END "
                       "WHERE id = ? AND blocked = 0", (int(time.time()), name, name, row[0]))
+            if c.execute("UPDATE spot_keys SET trusted = 0 WHERE id = ? AND trusted != 0", (row[0],)).rowcount:
+                self._relist(c, row[0])  # hij stond op je eigen whitelist: een externe blacklist geldt nu weer
             return self._set_hidden(c, HIDE_KEY, True, "key_id = ?", (row[0],))
 
     def unblock_key(self, fingerprint: str) -> int:
@@ -1024,6 +1112,84 @@ class DB:
                 return 0
             c.execute("UPDATE spot_keys SET blocked = 0 WHERE id = ?", (row[0],))
             return self._set_hidden(c, HIDE_KEY, False, "key_id = ?", (row[0],))
+
+    # --- externe black- en whitelists (sinds 10.1b3, zie extlists.py) ---
+    def change_lists(self, change) -> None:
+        """Voert change(verbinding) uit: een wijziging van de lijsten. In dezelfde transactie komt bij elke spotter te
+        staan of er nu een blacklist voor hem geldt, en dat de spots nog moeten volgen (apply_lists)."""
+        c = self.conn()
+        with c:
+            change(c)
+            n, first = extlists.mark(c)
+            if n:
+                row = c.execute("SELECT value FROM runtime WHERE key = ?", (LISTS_TODO,)).fetchone()
+                had = json.loads(row[0]) if row else {"from": None, "nr": 0}
+                # nr: zo ziet apply_lists dat er onder het werk nog iets bij kwam, ook als "from" gelijk blijft
+                todo = {"from": min((x for x in (first, had["from"]) if x is not None), default=None), "nr": had.get("nr", 0) + 1}
+                c.execute("INSERT OR REPLACE INTO runtime(key, value) VALUES (?, ?)", (LISTS_TODO, json.dumps(todo)))
+
+    def apply_lists(self, pause: float = 0.0) -> int:
+        """De spots laten volgen na change_lists: van wie niet meer op een blacklist staat, komen ze meteen terug
+        (die staan in een index); die van wie er net op staat verdwijnen in korte stappen, vanaf zijn eerste spot.
+        Geeft het aantal spots dat veranderde."""
+        todo = self.runtime_get(LISTS_TODO)
+        if not isinstance(todo, dict):
+            return 0
+        c = self.conn()
+        with c:
+            n = self._set_hidden(c, HIDE_LIST, False, f"NOT {LISTED}")
+        first = todo.get("from")
+        lo = (first << ID_BITS) if isinstance(first, int) else None
+        while lo is not None:
+            lo = c.execute("SELECT MIN(id) FROM spots WHERE id >= ?", (lo,)).fetchone()[0]
+            if lo is None:
+                break
+            hi = lo + (DERIVED_SPAN << ID_BITS)
+            with c:
+                n += self._set_hidden(c, HIDE_LIST, True, f"id >= ? AND id < ? AND {LISTED}", (lo, hi))
+            lo = hi
+            if pause:
+                time.sleep(pause)
+        with c:  # intussen nog iets gewijzigd: dan blijft staan wat er nog moet
+            c.execute("DELETE FROM runtime WHERE key = ? AND value = ?", (LISTS_TODO, json.dumps(todo)))
+        return n
+
+    def hidden_by_key(self) -> dict[int, int]:
+        """{spot_keys.id: aantal spots} dat door een externe blacklist verborgen is (zonder de ingetrokken spots)."""
+        return {r[0]: r[1] for r in self.conn().execute(
+            f"SELECT key_id, COUNT(*) FROM spots WHERE hidden != 0 AND hidden & {HIDE_LIST | HIDE_WITHDRAWN} = {HIDE_LIST} "
+            "GROUP BY key_id")}
+
+    # --- je eigen whitelist (sinds 10.1b3): spotters die je vertrouwt. Gaat voor een externe blacklist, en hun spots
+    # vallen niet onder 'nieuwe afzenders verbergen'. Net als blokkeren op de sleutel, want een naam kan iedereen nemen.
+    def _relist(self, c: sqlite3.Connection, kid: int) -> int:
+        """Opnieuw bepalen of de externe blacklists voor deze spotter gelden. Geeft hoeveel spots erdoor veranderen."""
+        extlists.mark(c, "id = ?", (kid,))
+        on = bool(c.execute("SELECT listed FROM spot_keys WHERE id = ?", (kid,)).fetchone()[0])
+        return self._set_hidden(c, HIDE_LIST, on, "key_id = ?", (kid,))
+
+    def trust_key(self, fingerprint: str, on: bool = True) -> int:
+        """Zet een spotter op je eigen whitelist, of haalt hem eraf. Had je hem geblokkeerd, dan is dat voorbij. Geeft
+        het aantal spots dat erdoor zichtbaar werd of juist verdween (-1 als de sleutel onbekend is)."""
+        c = self.conn()
+        with c:
+            row = c.execute("SELECT id FROM spot_keys WHERE fingerprint = ?", (fingerprint,)).fetchone()
+            if not row:
+                return -1
+            c.execute("UPDATE spot_keys SET trusted = ? WHERE id = ?", (int(time.time()) if on else 0, row[0]))
+            n = self._relist(c, row[0])
+            if on:
+                c.execute("UPDATE spot_keys SET blocked = 0 WHERE id = ?", (row[0],))
+                n += self._set_hidden(c, HIDE_KEY, False, "key_id = ?", (row[0],))
+                n += self._set_hidden(c, HIDE_NEW, False, f"key_id = ? AND sig = {SIG_VALID}", (row[0],))
+        if not on and self.settings().get("hide_new_posters"):
+            n += self.refresh_new_posters(True)
+        return n
+
+    def trusted_keys(self) -> list[dict]:
+        return [dict(r) for r in self.conn().execute(
+            "SELECT fingerprint, spotter, name, n AS spots, trusted AS at FROM spot_keys WHERE trusted != 0 "
+            "ORDER BY name COLLATE NOCASE, spotter")]
 
     def blocked_keys(self) -> list[dict]:
         return [dict(r) for r in self.conn().execute(
@@ -1198,14 +1364,18 @@ class DB:
 
     def hidden_counts(self) -> dict:
         """Aantal verborgen spots: door blokkeren (op naam of op sleutel) of als nieuwe afzender (total, blocked,
-        new, keys), en apart de ingetrokken spots (withdrawn), die je in Spotnet ook niet ziet."""
+        new, keys), en apart de ingetrokken spots (withdrawn), die je in Spotnet ook niet ziet. Sinds 10.1b3 ook apart:
+        door een externe blacklist (lists) en films en series met maar één kenmerk (bare). Wat ingetrokken is, telt
+        daar niet nog eens in mee."""
         row = self.conn().execute(
             f"SELECT TOTAL(hidden & {HIDE_BLOCKED | HIDE_NEW | HIDE_KEY} != 0), "
             f"TOTAL(hidden & {HIDE_BLOCKED | HIDE_KEY} != 0), TOTAL(hidden & {HIDE_NEW} != 0), "
-            f"TOTAL(hidden & {HIDE_WITHDRAWN} != 0), TOTAL(hidden & {HIDE_KEY} != 0) "
+            f"TOTAL(hidden & {HIDE_WITHDRAWN} != 0), TOTAL(hidden & {HIDE_KEY} != 0), "
+            f"TOTAL(hidden & {HIDE_LIST | HIDE_WITHDRAWN} = {HIDE_LIST}), "
+            f"TOTAL(hidden & {HIDE_BARE | HIDE_WITHDRAWN} = {HIDE_BARE}) "
             f"FROM spots WHERE hidden != 0").fetchone()
         return {"total": int(row[0]), "blocked": int(row[1]), "new": int(row[2]), "withdrawn": int(row[3]),
-                "keys": int(row[4])}
+                "keys": int(row[4]), "lists": int(row[5]), "bare": int(row[6])}
 
     def refresh_new_posters(self, on: bool | None = None) -> int:
         """Spots van nieuwe afzenders verbergen, en weer tonen zodra een afzender niet meer nieuw is of
@@ -1220,8 +1390,12 @@ class DB:
             c.execute("DELETE FROM temp.new_posters")
             c.execute("INSERT INTO temp.new_posters SELECT name FROM posters WHERE n < ? OR first > ?",
                       (NEW_POSTER_SPOTS, self._new_cutoff(c)))
-            n = self._set_hidden(c, HIDE_NEW, False, "poster COLLATE NOCASE NOT IN (SELECT name FROM temp.new_posters)")
-            return n + self._set_hidden(c, HIDE_NEW, True, "poster COLLATE NOCASE IN (SELECT name FROM temp.new_posters)")
+            # Wie je vertrouwt (en alleen met een kloppende handtekening), valt er niet onder
+            mine = f"(sig = {SIG_VALID} AND IFNULL(key_id, 0) IN (SELECT id FROM spot_keys WHERE trusted != 0))"
+            n = self._set_hidden(c, HIDE_NEW, False,
+                                 f"poster COLLATE NOCASE NOT IN (SELECT name FROM temp.new_posters) OR {mine}")
+            return n + self._set_hidden(c, HIDE_NEW, True, "poster COLLATE NOCASE IN (SELECT name FROM temp.new_posters) "
+                                                           f"AND NOT {mine}")
 
     def oldest(self) -> tuple[int, int]:
         """(laagste artikelnummer, oudste tijdstempel) in de database."""

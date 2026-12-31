@@ -82,7 +82,8 @@ function applyDownload() {
   $("#bulk-send").textContent = folder ? t("Opslaan in map") : t("Verstuur naar {app}", { app });
   $("#hist-title").textContent = folder ? t("Opgeslagen in de map") : t("Verstuurd naar {app}", { app });
   $("#hist-hint-app").textContent = folder ? t("De NZB-bestanden in je map blijven staan.")
-    : t("De geschiedenis in {app} zelf wis je in {app}.", { app });
+    : dlFollow() ? t("De lijst met laatste downloads van SABnzbd maak je leeg bij Downloads.")
+      : t("De geschiedenis in {app} zelf wis je in {app}.", { app });
   if (state.view === "downloads" && !dlFollow()) setView("list");  // alleen SABnzbd kun je hier volgen
   else renderCats();                                               // Downloads erbij in het menu, of juist weg
   for (const box of [$("#queue"), $("#queue-m")]) {
@@ -964,10 +965,19 @@ function spotterRow(s) {
     const mark = s.sig === 2 || s.signed === 2 ? `<span class="sig bad" title="${esc(t("De handtekening klopt niet: iemand kan zich als deze spotter voordoen"))}">⚠ ${esc(t("handtekening klopt niet"))}</span>`
       : s.sig === 1 && s.signed === 1 ? `<span class="sig ok" title="${esc(t("De handtekening klopt: dit bericht is ondertekend met de sleutel van deze spotter"))}">✓</span>`
       : s.sig === 1 && s.signed === 3 ? `<span class="muted" title="${esc(t("Niet na te kijken of dit bericht van deze spotter komt: de handtekening over het bericht ontbreekt"))}">${esc(t("handtekening niet na te kijken"))}</span>` : "";
+    // Vertrouwd (sinds 10.1b3): door jou, of op een whitelist die aan staat. Alleen als de handtekening klopt: anders kan
+    // iemand zich als deze spotter voordoen.
+    const good = s.sig === 1 && s.signed !== 2;
+    const star = (text, why) => ` <span class="sig ok" title="${esc(why)}">★ ${esc(text)}</span>`;
+    const trust = !good ? "" : s.spotter_trusted ? star(t("door jou vertrouwd"), t("Deze spotter staat op je eigen whitelist"))
+      : s.white?.length ? star(t("vertrouwde spotter"), t("Staat op: {lists}", { lists: s.white.join(", ") })) : "";
     const n = s.spotter_spots ? ` <span class="muted">· ${esc(t(s.spotter_spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(s.spotter_spots) }))}</span>` : "";
     const btn = s.spotter_blocked ? ` <span class="muted">${esc(t("geblokkeerd"))}</span>`
       : ` <button class="btn small ghost" data-block-key="${esc(s.fingerprint)}" data-name="${esc(s.poster || "")}" title="${esc(t("Al zijn spots verbergen, ook onder een andere naam"))}">🚫 ${esc(t("Blokkeren"))}</button>`;
-    txt = `<code title="${esc(t("Vingerafdruk (SHA-256): {fp}", { fp: s.fingerprint }))}">${esc(s.spotter)}</code> ${mark}${n}${btn}`;
+    const own = !good || s.spotter_blocked ? "" : s.spotter_trusted
+      ? ` <button class="btn small ghost" data-trust-key="${esc(s.fingerprint)}" data-name="${esc(s.poster || "")}">${esc(t("Niet meer vertrouwen"))}</button>`
+      : ` <button class="btn small ghost" data-trust-key="${esc(s.fingerprint)}" data-on="1" data-name="${esc(s.poster || "")}" title="${esc(t("Op je eigen whitelist zetten: een externe blacklist verbergt zijn spots dan niet"))}">★ ${esc(t("Vertrouwen"))}</button>`;
+    txt = `<code title="${esc(t("Vingerafdruk (SHA-256): {fp}", { fp: s.fingerprint }))}">${esc(s.spotter)}</code> ${mark}${trust}${n}${btn}${own}`;
   } else {
     txt = esc({ 0: t("Nog niet nagekeken"), 1: t("Geen eigen sleutel (oudere spot), handtekening klopt"),
       2: t("Handtekening klopt niet"), 3: t("Niet na te kijken") }[s.sig] || "");
@@ -995,8 +1005,10 @@ function detailHead(s, image, external = "") {
       <div class="kv"><div>${esc(t("Afzender"))}</div><div>${esc(s.poster)}${s.poster ? ` <button class="btn small ghost" data-block-d="${esc(s.poster)}" title="${esc(t("Al zijn spots verbergen"))}">🚫 ${esc(t("Blokkeren"))}</button>` : ""}</div>${spotterRow(s)}${featureRows(s)}
       <div>${esc(t("Grootte"))}</div><div>${fmtSize(s.size) || "-"}</div><div>${esc(t("Geplaatst"))}</div><div>${fmtFull(s.stamp)}</div>
       ${s.tag ? `<div>${esc(t("Tag"))}</div><div>${esc(s.tag)}</div>` : ""}</div>
-      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}">⬇ ${esc(dlTo())}</button>
-      <a class="btn ghost" href="/api/nzb/${encodeURIComponent(s.messageid)}">${esc(t("NZB downloaden"))}</a>
+      ${s.nzb === false ? `<p class="d-nonzb">${esc(t("Bij deze spot zit geen NZB: er valt niets te downloaden."))}</p>` : ""}
+      <p class="d-actions"><button class="btn primary" data-send-d="${esc(s.messageid)}" ${s.nzb === false ? "disabled" : ""}>⬇ ${esc(dlTo())}</button>
+      ${s.nzb === false ? `<button class="btn ghost" disabled>${esc(t("NZB downloaden"))}</button>`
+    : `<a class="btn ghost" data-nzb href="/api/nzb/${encodeURIComponent(s.messageid)}">${esc(t("NZB downloaden"))}</a>`}
       ${s.kind === "serie" ? `<button class="btn ghost" data-show-d="${esc(s.messageid)}">${esc(t("Hele serie"))}</button>` : ""}</p>
       ${note}
     </div></div>`;
@@ -1210,6 +1222,20 @@ async function postComment(form) {
   $("#d-cmts").innerHTML = commentsHtml(info);
 }
 
+// NZB downloaden (sinds 10.1b3): eerst laten ophalen, en pas de link volgen als dat gelukt is. Lukt het niet, dan staat
+// er een melding. Eerder opende de browser het foutantwoord als een kale pagina, en was je zoekopdracht weg.
+async function downloadNzb(a) {
+  if (a.dataset.busy) return;
+  a.dataset.busy = "1";
+  a.textContent = t("Bezig…");
+  try {
+    await api(a.getAttribute("href") + "?check=1");
+    location.assign(a.href);  // een bestand (Content-Disposition): de pagina blijft staan
+  } catch (err) { toastError(err); }
+  delete a.dataset.busy;
+  a.textContent = t("NZB downloaden");
+}
+
 let detailSeq = 0;
 async function openDetail(mid, { toComments = false } = {}) {
   closeImage();
@@ -1274,9 +1300,11 @@ $("#drawer").addEventListener("click", (e) => {
   const act = e.target.closest("[data-reply], [data-quote]");
   if (act) return replyTo(+(act.dataset.reply ?? act.dataset.quote), act.dataset.quote !== undefined);
   if (e.target.dataset.sendD) sendSpots([e.target.dataset.sendD]);
+  if (e.target.matches("[data-nzb]") && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); downloadNzb(e.target); }
   if (e.target.dataset.showD) { $("#drawer").classList.add("hidden"); openShowFromSpot(e.target.dataset.showD); }
   if (e.target.dataset.blockD) { $("#drawer").classList.add("hidden"); blockPoster(e.target.dataset.blockD); }
   if (e.target.dataset.blockKey) { $("#drawer").classList.add("hidden"); blockKey(e.target.dataset.blockKey, e.target.dataset.name); }
+  if (e.target.dataset.trustKey) trustKey(e.target.dataset.trustKey, !!e.target.dataset.on, e.target.dataset.name);
 });
 $("#drawer").addEventListener("input", (e) => {
   if (e.target.name === "body" && e.target.closest("#d-post")) {
@@ -1337,7 +1365,16 @@ async function blockKey(fingerprint, name) {
 }
 function afterBlockChange() {
   refreshCurrent();
-  if (!$("#settings").classList.contains("hidden")) loadBlocked();
+  if (!$("#settings").classList.contains("hidden")) { loadBlocked(); loadLists(); }
+}
+// Je eigen whitelist (sinds 10.1b3): een spotter die je vertrouwt, wordt niet verborgen door een externe blacklist
+async function trustKey(fingerprint, on, name) {
+  try {
+    await api(on ? "/api/trusted" : "/api/untrust", { method: "POST", body: { fingerprint, name } });
+  } catch (err) { return toastError(err); }
+  toast(t(on ? "{name} staat op je eigen whitelist." : "{name} staat niet meer op je eigen whitelist.", { name: `<b>${esc(name || t("Spotter"))}</b>` }), "ok");
+  if (openMid()) openDetail(openMid());
+  afterBlockChange();
 }
 
 async function loadBlocked() {
@@ -1355,6 +1392,8 @@ async function loadBlocked() {
         : h.new ? t("Nu verborgen: {n} spots, waarvan {new} van nieuwe afzenders.", { n: fmtNum(h.total), new: fmtNum(h.new) })
         : t("Nu verborgen: {n} spots.", { n: fmtNum(h.total) }),
       h.withdrawn ? t("Ingetrokken door de spotter of een moderator, en daarom niet getoond: {n}.", { n: fmtNum(h.withdrawn) }) : "",
+      h.lists ? t("Door een externe blacklist: {n}.", { n: fmtNum(h.lists) }) : "",
+      h.bare ? t("Films, series en andere spots in Beeld met maar één kenmerk, die Spotnet ook niet toont: {n}.", { n: fmtNum(h.bare) }) : "",
     ].filter(Boolean).join(" ");
   } catch (err) { box.innerHTML = `<p class="err-text">${esc(err.message)}</p>`; }
 }
@@ -1376,6 +1415,143 @@ async function addBlocked() {
 }
 $("#block-add").onclick = addBlocked;
 $("#block-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addBlocked(); } });
+
+// ---------- Externe black- en whitelists (sinds 10.1b3, zie extlists.py) ----------
+// open: van welke lijst je ziet wie erop staat, met die spotters erbij; edit: van welke lijst je het adres wijzigt, en
+// wat je tot nu toe typte (de regels worden opnieuw getekend zolang er iets loopt).
+const ext = { data: null, timer: null, open: 0, people: null, edit: 0, url: "" };
+async function loadLists(data) {
+  const was = ext.data?.busy;
+  try { ext.data = data || await api("/api/lists", { background: true }); } catch (err) {
+    $("#ext-lists").innerHTML = `<p class="err-text">${esc(err.message)}</p>`;
+    return;
+  }
+  renderLists();
+  clearTimeout(ext.timer);
+  if (ext.data.busy) ext.timer = setTimeout(() => loadLists(), 1000);
+  else if (was) { refreshCurrent(); loadBlocked(); if (ext.open) showPeople(ext.open); }  // de spots volgden net
+}
+function renderLists() {
+  const { lists, trusted, busy } = ext.data;
+  const hiddenText = (n) => t(n === 1 ? "{n} spot verborgen" : "{n} spots verborgen", { n: fmtNum(n) });
+  $("#ext-lists").innerHTML = lists.map((x) => {
+    const info = [
+      x.updated ? t(x.keys === 1 ? "{n} spotter" : "{n} spotters", { n: fmtNum(x.keys) }) : t("nog niet opgehaald"),
+      x.updated && x.known ? t("{n} daarvan in jouw database", { n: fmtNum(x.known) }) : "",
+      x.enabled && x.kind === "black" && x.updated ? hiddenText(x.hidden) : "",
+      x.updated ? t("bijgewerkt {when}", { when: fmtAge(x.updated) }) : "",
+    ].filter(Boolean).join(" · ");
+    const people = ext.open !== x.id ? "" : !ext.people ? `<p class="muted">${esc(t("Laden…"))}</p>`
+      : `<div class="blocked-list">${ext.people.items.map((k) => `<div class="blocked-item"><span><b>${esc(k.name || "?")}</b> <code title="${esc(k.fingerprint)}">${esc(k.spotter)}</code><span class="muted">${esc(k.trusted ? t("door jou vertrouwd") : k.blocked ? t("ook door jou geblokkeerd") : hiddenText(k.hidden))}</span></span>
+          ${k.trusted || k.blocked ? "" : `<button type="button" class="btn small ghost" data-trust-key="${esc(k.fingerprint)}" data-name="${esc(k.name)}">★ ${esc(t("Vertrouwen"))}</button>`}</div>`).join("")}</div>`
+        + (ext.people.count > ext.people.items.length ? `<p class="muted">${esc(t("En nog {n}.", { n: fmtNum(ext.people.count - ext.people.items.length) }))}</p>` : "");
+    return `<div class="ext-item" data-list="${x.id}">
+      <label class="chk"><input type="checkbox" data-list-on ${x.enabled ? "checked" : ""}> ${esc(x.name)}</label>
+      <p class="muted">${esc(info)}</p>
+      ${x.error && x.enabled ? `<p class="err-text">${esc(t("Bijwerken lukte niet: {err}.", { err: x.error }) + (x.updated ? " " + t("De vorige versie blijft gelden.") : ""))}</p>` : ""}
+      ${x.kind === "black" && x.known ? `<button type="button" class="btn small ghost" data-list-people>${esc(ext.open === x.id ? t("Sluiten") : t("Wie staat erop?"))}</button>` : ""}
+      <button type="button" class="btn small ghost" data-list-edit>${esc(t("Adres wijzigen"))}</button>
+      ${x.builtin ? "" : `<button type="button" class="btn small ghost" data-list-del>${esc(t("Verwijderen"))}</button>`}
+      ${ext.edit === x.id ? `<div class="row-add"><input data-list-url value="${esc(ext.url)}" autocomplete="off" inputmode="url"><button type="button" class="btn small" data-list-save>${esc(t("Opslaan"))}</button></div>
+        ${x.builtin ? `<p class="muted">${esc(t("Leeg laten = het gewone adres."))}</p>` : ""}` : ""}
+      ${people}</div>`;
+  }).join("");
+  $("#ext-refresh").disabled = busy || !lists.some((x) => x.enabled);
+  put($("#ext-res"), busy ? t("Bezig…") : "");
+  $("#trusted-list").innerHTML = trusted.map((k) => `<div class="blocked-item"><span>★ <b>${esc(k.name || "?")}</b> <code title="${esc(k.fingerprint)}">${esc(k.spotter)}</code><span class="muted">${esc(t(k.spots === 1 ? "{n} spot" : "{n} spots", { n: fmtNum(k.spots) }))}</span></span>
+      <button type="button" class="btn small ghost" data-untrust-key="${esc(k.fingerprint)}">${esc(t("Verwijderen"))}</button></div>`).join("")
+    || `<p class="hint">${esc(t("Nog niemand. Open een spot en klik bij Spotter-ID op Vertrouwen."))}</p>`;
+}
+async function showPeople(id) {
+  ext.open = id;
+  ext.people = null;
+  renderLists();
+  try { ext.people = await api(`/api/lists/${id}/spotters`); } catch (err) { ext.open = 0; toastError(err); }
+  renderLists();
+}
+async function listDo(path, body, method = "POST") {
+  try { loadLists(await api("/api/lists" + path, { method, body })); } catch (err) { toastError(err); loadLists(); return false; }
+  if (!ext.data.busy) { refreshCurrent(); loadBlocked(); }
+  return true;
+}
+$("#ext-lists").addEventListener("change", (e) => {
+  if (e.target.matches("[data-list-on]")) listDo("/" + e.target.closest("[data-list]").dataset.list, { enabled: e.target.checked });
+});
+$("#ext-lists").addEventListener("input", (e) => { if (e.target.matches("[data-list-url]")) ext.url = e.target.value; });
+$("#ext-lists").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.matches("[data-list-url]")) { e.preventDefault(); $("[data-list-save]", e.target.closest("[data-list]")).click(); }
+});
+$("#ext-lists").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"), id = +(e.target.closest("[data-list]")?.dataset.list || 0);
+  if (!b || !id) return;
+  if (b.matches("[data-list-people]")) {
+    if (ext.open === id) { ext.open = 0; return renderLists(); }
+    return showPeople(id);
+  }
+  if (b.matches("[data-trust-key]")) return trustKey(b.dataset.trustKey, true, b.dataset.name).then(() => showPeople(id));
+  if (b.matches("[data-list-edit]")) {
+    ext.edit = ext.edit === id ? 0 : id;
+    ext.url = ext.data.lists.find((x) => x.id === id)?.url || "";
+    return renderLists();
+  }
+  if (b.matches("[data-list-save]")) {
+    b.disabled = true;  // de app haalt de lijst op het nieuwe adres eerst op
+    if (await listDo("/" + id, { url: ext.url })) { ext.edit = 0; renderLists(); toast(esc(t("Het adres is gewijzigd")), "ok"); }
+    return;
+  }
+  if (b.matches("[data-list-del]")) {
+    if (b.dataset.sure) return listDo("/" + id, undefined, "DELETE");
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) unsure(b, t("Verwijderen")); }, 5000);
+  }
+});
+$("#trusted-list").addEventListener("click", async (e) => {
+  const fingerprint = e.target.dataset.untrustKey;
+  if (!fingerprint) return;
+  e.target.disabled = true;
+  try { await api("/api/untrust", { method: "POST", body: { fingerprint } }); } catch (err) { toastError(err); }
+  afterBlockChange();
+});
+$("#ext-refresh").onclick = () => listDo("/refresh");
+async function addList() {
+  const b = $("#ext-add");
+  b.disabled = true;
+  b.textContent = t("Lijst ophalen…");
+  const ok = await listDo("", { kind: $("#ext-kind").value, name: $("#ext-name").value, url: $("#ext-url").value });
+  b.disabled = false;
+  b.textContent = t("Lijst toevoegen");
+  if (!ok) return;
+  $("#ext-name").value = $("#ext-url").value = "";
+  $("#ext-more").open = false;
+  toast(esc(t("De lijst is toegevoegd. Zet hem aan als je hem wilt gebruiken.")), "ok", 8000);
+}
+$("#ext-add").onclick = addList;
+for (const id of ["#ext-name", "#ext-url"]) {
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addList(); } });
+}
+// Eenmalige melding dat de lijsten van Spotnet aan staan: na het bijwerken en bij de eerste start. Hij blijft staan tot
+// je iets kiest.
+let listsToast = null;
+function listsNotice() {
+  if (!state.status?.lists_notice) { listsToast?.remove(); listsToast = null; return; }
+  if (listsToast) return;
+  listsToast = toast(`<b>${esc(t("Spotvervanger gebruikt nu de blacklist en de whitelist van Spotnet"))}</b><br>
+    ${esc(t("Spots van spotters op de blacklist zie je niet meer. Ze zijn alleen verborgen. De lijsten komen één keer per dag van spotlist.store; er gaat niets over jou mee."))}
+    <div class="actions"><button class="btn small primary" data-lists-ok>${esc(t("Prima"))}</button>
+      <button class="btn small" data-lists-off>${esc(t("Uitzetten"))}</button> <a href="#" data-open-settings>${esc(t("Instellingen"))}</a></div>`, "", 0);
+  const answer = async (off) => {
+    listsToast?.remove();
+    listsToast = null;
+    if (state.status) state.status.lists_notice = false;
+    try { await api("/api/lists/notice", { method: "POST", body: { off } }); } catch (err) { return toastError(err); }
+    if (off) { toast(esc(t("De lijsten staan uit. Aanzetten kan bij Instellingen.")), "ok"); refreshCurrent(); }
+  };
+  $("[data-lists-ok]", listsToast).onclick = () => answer(false);
+  $("[data-lists-off]", listsToast).onclick = () => answer(true);
+  $("[data-open-settings]", listsToast).addEventListener("click", () => answer(false));  // daar kun je alles uitzetten
+}
 
 // ---------- Series ----------
 async function loadShows() {
@@ -1552,6 +1728,8 @@ async function loadDownloads(background = true) {
   }
   if (n < dls.from || n < dls.seen || d.none || !dlFollow()) return;
   dls.seen = n;
+  if (d.sab?.embedded) loadEmbedded(d.sab);
+  else if (d.sab) renderOwnSab(d);
   showEl($("#dls-off"), !d.ok);
   showEl($("#dls-body"), d.ok);
   showEl($("#dls-all"), d.ok && (d.queue.length > 0 || d.paused));
@@ -1568,6 +1746,8 @@ async function loadDownloads(background = true) {
   syncJobs($("#dls-history"), d.history, doneJob);
   showEl($("#dls-none"), !d.queue.length);
   showEl($("#dls-hnone"), !d.history.length);
+  // Leegmaken kan alleen wat klaar of mislukt is; wat nog wordt uitgepakt, blijft staan
+  showEl($("#dls-clear"), d.history.some((job) => !job.busy));
   const rest = d.count - d.queue.length;
   showEl($("#dls-rest"), rest > 0);
   put($("#dls-rest"), rest > 0 ? t("En nog {n} in de wachtrij van SABnzbd.", { n: fmtNum(rest) }) : "");
@@ -1648,6 +1828,59 @@ $("#dls-queue").addEventListener("click", (e) => {
   if (what === "cancel") unsure(b, t("Annuleren"));
   steer(what, id, b);
 });
+const clearListLabel = () => t("Lijst leegmaken");
+$("#dls-clear").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  if (!b.dataset.sure) {
+    b.dataset.sure = "1";
+    b.textContent = t("Zeker weten? Klik nogmaals");
+    b.classList.add("danger");
+    setTimeout(() => { if (b.dataset.sure) unsure(b, clearListLabel()); }, 5000);
+    return;
+  }
+  unsure(b, clearListLabel());
+  b.disabled = true;
+  try {
+    await api("/api/downloads/clear", { method: "POST" });
+    toast(esc(t("De lijst is leeggemaakt. Je bestanden staan er nog.")), "ok");
+  } catch (err) { toastError(err); }
+  b.disabled = false;
+  dls.from = dls.asked + 1;
+  loadDownloads(false);
+});
+
+// SABnzbd zelf (sinds 10.1b3): draait hij, en de knoppen om hem te bedienen. Kiezen, ophalen en verwijderen blijft bij
+// Instellingen. Een eigen SABnzbd kan de app niet starten of stoppen: daar staat alleen hoe het ermee is, en een link.
+function sabCard({ on, name, info, open = "", update = "", toggle = "", first = "", error = "", pct = null }) {
+  showEl($("#dls-sab"), true);
+  $("#dls-sab").classList.toggle("on", on);
+  put($("#sab-name"), name);
+  put($("#sab-info"), info);
+  put($("#sab-err"), error);
+  showEl($("#sab-err"), !!error);
+  showEl($("#sab-bar"), pct !== null);
+  $("#sab-bar span").style.width = `${pct || 0}%`;
+  for (const [id, text] of [["update", update], ["toggle", toggle]]) {
+    showEl($("#sab-" + id), !!text);
+    put($("#sab-" + id), text);
+  }
+  showEl($("#sab-open"), !!open);
+  if (open) $("#sab-open").href = open;
+  for (const id of ["update", "toggle", "setup"]) $("#sab-" + id).classList.toggle("primary", id === first);
+}
+function renderOwnSab(d) {
+  sabCard({
+    on: d.ok, info: t("Je eigen SABnzbd op {url}", { url: d.sab.address }), open: d.ok ? d.sab.url : "",
+    name: !d.ok ? (d.down ? t("SABnzbd draait niet") : t("Geen verbinding met SABnzbd"))
+      : d.version ? t("SABnzbd {v} draait", { v: d.version }) : t("SABnzbd draait"),
+  });
+}
+$("#sab-update").onclick = () => embDo("/api/sabnzbd/update");
+$("#sab-toggle").onclick = () => embDo(emb.info?.running ? "/api/sabnzbd/stop" : "/api/sabnzbd/start");
+$("#sab-setup").onclick = async () => {
+  try { await openSettings(); } catch (err) { return toastError(err); }
+  $("#dl-box").scrollIntoView({ block: "start" });
+};
 // De tekst over de wachtrij bovenin (op een telefoon: in het menu) opent dit scherm
 for (const box of [$("#queue"), $("#queue-m")]) {
   box.addEventListener("click", () => { if (dlFollow()) openView("downloads"); });
@@ -1833,9 +2066,10 @@ function renderCats() {
   const st = state.status;
   if (!st) return;
   const nnHtml = (nn, cap = 0) => (nn ? `<b class="nn" title="${esc(t("{n} nieuw", { n: fmtNum(nn) }))}">+${fmtNum(nn)}${cap && nn >= cap ? "+" : ""}</b>` : "");
-  const item = (key, label, n, nn = 0, view = "list") => `<a href="#" data-cat="${key}" data-view="${view}"
+  const item = (key, label, n, nn = 0, view = "list", tag = "") => `<a href="#" data-cat="${key}" data-view="${view}"
       class="${state.view === view && !state.filter && (view !== "list" || state.category === key) ? "on" : ""} ${nn ? "has-new" : ""}">
-    <span class="lbl">${esc(label)}</span><span class="n">${nnHtml(nn)}${n === "" ? "" : fmtNum(n)}</span></a>`;
+    <span class="lbl">${esc(label)}</span><span class="n">${nnHtml(nn)}${n === "" ? "" : fmtNum(n)}${tag}</span></a>`;
+  const sabTag = st.sab_update ? `<span class="nav-tag" title="${esc(t("Er is een nieuwere SABnzbd"))}">${esc(t("update"))}</span>` : "";
   const sum = (obj) => Object.entries(obj || {}).reduce((a, [k, n]) => a + (notInAll(k) ? 0 : n), 0);
   const nc = st.new_counts || {};
   // Mijn filters: alleen het aantal nieuwe spots (een totaal per filter zou bij elke keer verversen te lang duren)
@@ -1856,7 +2090,7 @@ function renderCats() {
     + (state.filters.length || state.folders.length ? state.folders.map(folderItem).join("") + inFolder(0).map(fitem).join("")
       : `<a href="#" class="f-empty muted" data-new-filter>${esc(t("Nog geen filters. Maak er een met +"))}</a>`)
     + "<hr>" + item("", t("Series per seizoen"), "", 0, "series") + item("", t("Verstuurd"), "", 0, "history")
-    + (dlFollow() ? item("", t("Downloads"), "", 0, "downloads") : "")
+    + (dlFollow() ? item("", t("Downloads"), "", 0, "downloads", sabTag) : "")
     + item("", t("Mijn spots"), "", 0, "own");
   // Alleen opnieuw als er iets veranderd is (sinds 10.1, zoals renderFilterBar al deed). De status komt elke 3 seconden:
   // viel dat precies tussen het indrukken en loslaten van de muis, dan was de regel onder de muis vervangen en deed de
@@ -2735,6 +2969,8 @@ async function openSettings() {
   $("#purge-res").textContent = "";
   $("#block-name").value = "";
   loadBlocked();
+  ext.open = ext.edit = 0;
+  loadLists();
   loadWindows();
   loadEmbedded();
   loadSecurity();
@@ -2822,7 +3058,11 @@ async function loadEmbedded(info) {
   const was = emb.info?.phase;
   try { emb.info = info || await api("/api/sabnzbd", { background: true }); } catch { return; }
   renderEmbedded();
-  if (was && !emb.info.phase) loadQueue();  // klaar met ophalen, starten of stoppen: de wachtrij bovenin klopt weer
+  if (was && !emb.info.phase) {  // klaar met ophalen, starten of stoppen: de wachtrij en het merkje in het menu kloppen weer
+    loadQueue();
+    loadStatus();
+    if (state.view === "downloads") loadDownloads();
+  }
   // Zolang er iets loopt (ophalen, starten) of het paneel in beeld is: bijhouden
   const open = !$("#settings").classList.contains("hidden") && !$("#emb-box").classList.contains("hidden");
   clearTimeout(emb.timer);
@@ -2832,6 +3072,17 @@ function renderEmbedded() {
   const i = emb.info;
   if (!i || !i.available) return;
   const busy = !!i.phase, here = !!i.installed;
+  if (i.enabled) {  // bovenaan Downloads
+    sabCard({
+      on: i.running && !busy, name: busy ? EMB_PHASES()[i.phase] || "SABnzbd" : !here ? t("SABnzbd is nog niet opgehaald")
+        : i.running ? t("SABnzbd {v} draait", { v: i.installed }) : t("SABnzbd {v} staat uit", { v: i.installed }),
+      info: i.folder ? t("Ingebouwd · downloads komen in {path}", { path: i.folder }) : t("Ingebouwd"),
+      open: i.running && !busy ? i.url : "", pct: i.phase === "download" ? Math.min(i.progress || 0, 100) : null,
+      update: i.update && i.can_manage && !busy ? t("Bijwerken naar {v}", { v: i.pinned }) : "",
+      toggle: !here || busy ? "" : i.running ? t("Stoppen") : t("Starten"),
+      first: !here ? "setup" : i.running ? "update" : "toggle", error: i.error,
+    });
+  }
   $("#emb-state").textContent = busy ? EMB_PHASES()[i.phase] || ""
     : !here ? t("SABnzbd is nog niet opgehaald (versie {v}, ongeveer {mb} MB).", { v: i.pinned, mb: Math.round(i.size / 1048576) })
       : i.running ? t("SABnzbd {v} draait.", { v: i.installed }) : t("SABnzbd {v} staat klaar, maar draait nu niet.", { v: i.installed });
@@ -2841,13 +3092,7 @@ function renderEmbedded() {
   $("#emb-err").classList.toggle("hidden", !$("#emb-err").textContent);
   $("#emb-install").classList.toggle("hidden", here || busy);
   $("#emb-install").disabled = !i.can_manage;
-  $("#emb-update").classList.toggle("hidden", !i.update || busy);
-  $("#emb-update").textContent = t("SABnzbd bijwerken naar {v}", { v: i.pinned });
-  $("#emb-update").disabled = !i.can_manage;
-  $("#emb-open").classList.toggle("hidden", !i.url || !i.running || busy);
-  if (i.url) $("#emb-open").href = i.url;
-  $("#emb-toggle").classList.toggle("hidden", !here || busy);
-  $("#emb-toggle").textContent = i.running ? t("Stoppen") : t("Starten");
+  $("#emb-daily").classList.toggle("hidden", !here || busy || !i.enabled);
   $("#emb-remove").classList.toggle("hidden", !here || busy);
   $("#emb-remove").disabled = !i.can_manage;
   if (!emb.sure) $("#emb-remove").textContent = t("Verwijderen");
@@ -2871,8 +3116,11 @@ $("#emb-install").onclick = async (e) => {
   await embDo("/api/sabnzbd/install");
   loadQueue();
 };
-$("#emb-update").onclick = () => embDo("/api/sabnzbd/update");
-$("#emb-toggle").onclick = () => embDo(emb.info?.running ? "/api/sabnzbd/stop" : "/api/sabnzbd/start");
+$("#emb-go").onclick = (e) => {
+  e.preventDefault();
+  $("#settings").classList.add("hidden");
+  openView("downloads");
+};
 $("#emb-remove").onclick = (e) => {
   const b = e.currentTarget;
   if (!emb.sure) {  // eerst bevestigen: de wachtrij en geschiedenis van deze SABnzbd verdwijnen ook
@@ -3855,6 +4103,7 @@ function welcome() {
   await loadList().catch(toastError);
   await booted;
   welcome();
+  listsNotice();
   loadQueue();
   // De status elke 3 seconden en de wachtrij elke 10, maar alleen zolang het tabblad te zien is (sinds 9.6b2):
   // een tabblad op de achtergrond of een telefoon in je zak vraagt niets op. Kom je terug, dan meteen weer.

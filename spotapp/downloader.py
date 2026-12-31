@@ -148,6 +148,19 @@ def is_local(url: str) -> bool:
         return False
 
 
+def web_url(url: str) -> str:
+    """Het adres om een downloadprogramma in de browser te openen: zonder /api, en zonder wat er verder in het adres
+    staat (een naam met wachtwoord, een ?). Leeg als het geen gewoon webadres is."""
+    try:
+        u = httpx.URL(url.strip())
+        if u.scheme not in ("http", "https") or not u.host:
+            return ""
+        return str(httpx.URL(scheme=u.scheme, host=u.host, port=u.port,
+                             path=u.path.rstrip("/").removesuffix("/api") or "/"))
+    except (httpx.InvalidURL, ValueError, TypeError):
+        return ""
+
+
 class HttpTarget:
     """Een programma met een API op één vast adres. De verbinding wordt hergebruikt, en bij localhost gaat het
     verzoek meteen naar 127.0.0.1 (zie direct_url), met terugvallen op de naam als het programma alleen op IPv6

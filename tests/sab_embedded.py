@@ -215,7 +215,14 @@ def follow(ini: Path) -> None:
     d = rows()
     if d["paused"] or [j["name"] for j in d["queue"]] != ["Proef van Spotvervanger"]:
         raise Failed(f"Na het annuleren klopt de wachtrij niet: {d}")
-    print("volgen, pauzeren, hervatten en annuleren werken met deze SABnzbd", flush=True)
+    # Sinds 10.1b3: de lijst met laatste downloads leegmaken laat de wachtrij staan, en de balk kent de versie
+    call("POST", "/downloads/clear", {})
+    d = rows()
+    if d["history"] or [j["name"] for j in d["queue"]] != ["Proef van Spotvervanger"]:
+        raise Failed(f"Na het leegmaken van de laatste downloads klopt de lijst niet: {d}")
+    if not d["sab"]["embedded"] or not d["version"]:
+        raise Failed(f"De balk bovenaan Downloads klopt niet: {d['version']} {d['sab']}")
+    print("volgen, pauzeren, hervatten, annuleren en leegmaken werken met deze SABnzbd", flush=True)
 
 
 def sab_pids() -> list[int]:

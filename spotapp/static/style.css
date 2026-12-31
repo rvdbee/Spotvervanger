@@ -129,6 +129,8 @@ a.btn { display: inline-block; text-decoration: none; }
 .cats a .nn { color: var(--link); font-weight: 700; margin-right: 6px; }
 .cats a.on .nn { color: #fff; }
 .cats a.on .n { color: #dfe8ff; }
+.cats .nav-tag { padding: 1px 7px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; }
+.cats a.on .nav-tag { padding: 1px 0; }
 .cats hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 .side-section { margin-top: 14px; }
 .side-section h4 { margin: 12px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
@@ -297,6 +299,18 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .icon-btn:hover { color: var(--link); }
 /* Downloads volgen in SABnzbd (sinds 10.1) */
 #view-downloads h3 { margin: 18px 0 8px; font-size: 14px; }
+#view-downloads h3.with-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 29px; }
+#view-downloads h3 .btn { font-weight: 400; }
+/* SABnzbd zelf, bovenaan Downloads (sinds 10.1b3): draait hij, en de knoppen om hem te bedienen */
+.sab-card { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 12px 14px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 10px; }
+.sab-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.sab-card.on .sab-dot { background: var(--ok); }
+.sab-txt { flex: 1; min-width: 220px; overflow-wrap: anywhere; }
+.sab-txt > b, .sab-txt > span { display: block; }
+.sab-txt > span { font-size: 12px; }
+.sab-txt .desc-bar { max-width: 360px; margin: 6px 0 2px; }
+.sab-acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .dls { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .dls:empty { display: none; }
 #dls-body .empty { padding: 18px; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
@@ -356,6 +370,7 @@ td.c-size { text-align: right; color: var(--muted); } td.c-age { color: var(--mu
 .d-img img { display: block; width: 100%; height: auto; }
 .d-top .kv { margin-top: 0; }
 .d-imgnote { margin: 4px 0 0; font-size: 13px; }
+.d-nonzb { margin: 10px 0 0; padding: 8px 12px; border-radius: 6px; background: var(--warn-soft); font-size: 13px; }
 /* Afbeelding groot, over de spot heen (app.js, openImage). Blijft binnen de app: als app op het beginscherm van de
    iPhone is er geen tabblad om uit terug te komen. Onderaan dezelfde ruimte als de vensters (--vgap), bovenaan
    begint hij waar het beeld begint (--vtop), anders valt het kruisje weg. Knijpen om in te zoomen blijft werken. */
@@ -422,6 +437,14 @@ fieldset label input:not([type=checkbox]), fieldset select { display: block; wid
 .block-btn { border: 0; background: transparent; padding: 0 5px 0 0; font-size: 11px; cursor: pointer; opacity: .45; vertical-align: 1px; }
 .spots tbody tr:hover .block-btn { opacity: .85; }
 .block-btn:hover { opacity: 1 !important; }
+/* Externe black- en whitelists (sinds 10.1b3) */
+.ext-lists { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 10px; }
+.ext-item { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.ext-item .chk { margin: 0 0 2px; font-weight: 600; overflow-wrap: anywhere; }
+.ext-item p { margin: 0 0 6px; font-size: 12px; overflow-wrap: anywhere; }
+.ext-item .btn { margin-right: 4px; }
+.ext-item .row-add { margin-top: 8px; }
+.ext-own { margin: 14px 0 4px; font-size: 13px; }
 .blocked-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; max-height: 220px; overflow-y: auto; }
 .blocked-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 4px 4px 10px;
   background: var(--bg); border-radius: 7px; font-size: 13px; }
@@ -441,7 +464,7 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   padding: 10px 14px; border-radius: 8px; }
 .toast.ok { border-left-color: var(--ok); } .toast.err { border-left-color: var(--bad); }
 .toast.suggest { border-left-color: #6b46c1; }
-.toast .actions { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+.toast .actions { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
 /* Series */
 .series-wrap { display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
@@ -561,7 +584,8 @@ fieldset textarea { display: block; width: 100%; margin-top: 3px; padding: 7px 9
   .head-tools { margin-left: 0; }
   .dl-top { flex-wrap: wrap; }
   .dl-name { flex-basis: 100%; }
-  .dl-acts .btn { padding: 8px 12px; }  /* groot genoeg voor een vinger */
+  .dl-acts .btn, .sab-acts .btn, #dls-clear { padding: 8px 12px; }  /* groot genoeg voor een vinger */
+  .sab-txt { min-width: 0; flex-basis: calc(100% - 22px); }
   .modal { padding: 0; }
   .modal:not(.center) .modal-card { border-radius: 0; min-height: 100%; padding: 16px 14px calc(24px + var(--vb)); }
   .row2, .post-subs { grid-template-columns: 1fr; gap: 0; }

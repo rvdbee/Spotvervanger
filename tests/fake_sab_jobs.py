@@ -9,6 +9,7 @@ de proef met de echte SABnzbd 5.2 (tests/sab_embedded.py). Waar het op aankomt:
   wacht; staat de hele wachtrij stil, dan heet dat Queued;
 - pause, resume en delete zonder resultaat geven status false zonder uitleg; bij delete betekent all: alles, en met
   komma's ertussen gaan er meer tegelijk;
+- history met delete en all haalt weg wat klaar of mislukt is; wat nog wordt uitgepakt staat er wel bij maar blijft;
 - een download heeft ook een wachtwoordveld (dat hoort nooit in de app te komen)."""
 import httpx
 
@@ -56,11 +57,14 @@ class JobsSab:
                 j["status"] = "Paused" if name == "pause" else "Queued"
             return {"status": bool(hit), "nzo_ids": [j["nzo_id"] for j in hit]}
         if mode == "queue":
-            return {"queue": {"paused": self.paused, "speed": "0 " if self.paused else "10.5 M", "timeleft": "0:02:30",
+            return {"queue": {"version": "5.2.1", "paused": self.paused, "speed": "0 " if self.paused else "10.5 M", "timeleft": "0:02:30",
                               "status": "Paused" if self.paused else "Downloading", "noofslots": len(self.jobs),
                               "noofslots_total": sum(j["status"] != "Paused" for j in self.jobs),
                               "mbleft": f"{sum(float(j['mbleft']) for j in self.jobs):.2f}",
                               "slots": [self._slot(j) for j in self.jobs[:int(p.get("limit") or 0) or None]]}}
+        if mode == "history" and name == "delete":
+            self.history = [h for h in self.history if h["status"] not in ("Completed", "Failed") or value != "all"]
+            return {"status": True}
         if mode == "history":
             return {"history": {"slots": self.history[:int(p.get("limit") or 0) or None]}}
         return {"version": "5.2.0"}

@@ -55,9 +55,11 @@ import zipfile
 from pathlib import Path
 
 from . import downloader as dl
+from . import extlists
 from . import filters as myfilters
 from . import signing, spotnet
-from .db import CACHE_MB_BULK, DB, DEFAULT_SETTINGS, HIDE_KEY, HIDE_MASK, SCHEMA_VERSION, SECRET_KEYS, parse_settings
+from .db import (CACHE_MB_BULK, DB, DEFAULT_SETTINGS, HIDE_BARE, HIDE_KEY, HIDE_LIST, HIDE_MASK, LISTS_TODO, SCHEMA_VERSION,
+                 SECRET_KEYS, parse_settings)
 from .i18n import N_
 from .runtime import keep_private
 
@@ -98,7 +100,12 @@ DEVICE_SETTINGS = {"nntp_host", "nntp_port", "nntp_ssl", "nntp_user", "nntp_pass
                    # Sinds 10.0: de ingebouwde SABnzbd staat op één pc (zie sabembed.py)
                    "sab_embedded", "sab_embedded_keep"} | SECRET_KEYS
 IDENTITY_SETTINGS = ("spot_name", "comment_name")   # horen bij de spotteridentiteit
-DEVICE_RUNTIME = ("notice_snooze", "notice_major_seen")
+DEVICE_RUNTIME = ("notice_snooze", "notice_major_seen", extlists.NOTICE_KEY)
+# Sinds 10.1b3 in de tabel state: je externe lijsten en wie je vertrouwt (extlists.export_state). Daar, en niet in een
+# eigen tabel: een oudere versie leest er alleen uit wat hij kent, en kan het bestand dus gewoon blijven importeren.
+LISTS_STATE = "lists"
+# Deze redenen om een spot te verbergen komen niet uit het bestand: de app bepaalt ze na het importeren zelf
+OWN_HIDE = HIDE_KEY | HIDE_LIST | HIDE_BARE
 DATA_RUNTIME = ("withdraw_sweep",)                  # zegt iets over de spots zelf: gaat mee
 SYNC_KEYS = (spotnet.SPOT_GROUP, spotnet.SPOT_GROUP + ":low", spotnet.SPOT_GROUP + ":lowstamp")
 
@@ -393,6 +400,7 @@ def _unlink(*paths: Path) -> None:
 
 
 MAX_SETTING = 4000                     # tekens per voorkeur in een geïmporteerd bestand
+MAX_LISTS_STATE = 4 << 20              # ...en van de lijsten en wie je vertrouwt (LISTS_STATE)
 _PREF_CHOICES = {"theme": ("auto", "light", "dark"), "pref_resolution": (480, 720, 1080, 2160),
                  "pref_max_resolution": (480, 720, 1080, 2160)}
 _PREF_RANGES = {"history_days": (0, 36500), "sync_interval_min": (0, 10080)}
@@ -852,6 +860,8 @@ class Transfer:
                 row = src.execute("SELECT value FROM main.runtime WHERE key = ?", (k,)).fetchone()
                 if row:
                     src.execute("INSERT INTO x.state(key, value) VALUES (?, ?)", (k, row[0]))
+            src.execute("INSERT INTO x.state(key, value) VALUES (?, ?)",
+                        (LISTS_STATE, json.dumps(extlists.export_state(src))))
             for t in tables:
                 counts[t] = src.execute(f"SELECT COUNT(*) FROM x.{t}").fetchone()[0]
             newest, oldest = src.execute("SELECT MAX(stamp), MIN(stamp) FROM main.spots").fetchone()
@@ -1078,12 +1088,12 @@ class Transfer:
                 id_cols = {"key_id": f"CASE WHEN {known} THEN CAST(key_id AS INTEGER) END",
                          "sig": f"CASE WHEN key_id IS NULL OR {known} THEN (CASE WHEN CAST(sig AS INTEGER) BETWEEN 0 AND 3 "
                                 "THEN CAST(sig AS INTEGER) ELSE 0 END) ELSE 0 END",
-                         "hidden": f"(IFNULL(CAST(hidden AS INTEGER), 0) & {HIDE_MASK & ~HIDE_KEY}) | CASE WHEN "
+                         "hidden": f"(IFNULL(CAST(hidden AS INTEGER), 0) & {HIDE_MASK & ~OWN_HIDE}) | CASE WHEN "
                                    "CAST(key_id AS INTEGER) IN (SELECT id FROM main.spot_keys WHERE blocked != 0) "
                                    f"THEN {HIDE_KEY} ELSE 0 END"}
             else:
                 id_cols = {"key_id": "NULL", "sig": "0",
-                         "hidden": f"IFNULL(CAST(hidden AS INTEGER), 0) & {HIDE_MASK & ~HIDE_KEY}"}
+                         "hidden": f"IFNULL(CAST(hidden AS INTEGER), 0) & {HIDE_MASK & ~OWN_HIDE}"}
             # Sinds 9.6.4: de twee kolommen met JSON alleen als het JSON is; anders leeg. De app zoekt erin (filters op
             # subcategorie), en dat mag niet stuklopen op wat er in een bestand staat. Bij het lezen worden ze nog
             # een keer nagekeken (db.row_to_dict).
@@ -1148,6 +1158,16 @@ class Transfer:
                     row = c.execute("SELECT CAST(value AS TEXT) FROM imp.state WHERE key = ?", (k,)).fetchone()
                     if row and row[0]:
                         c.execute("INSERT OR REPLACE INTO main.runtime(key, value) VALUES (?, ?)", (k, row[0]))
+                # Externe lijsten en wie je vertrouwt: uit het bestand, of (van een oudere versie) van dit apparaat. Wat
+                # erdoor verborgen wordt, volgt na de herstart: de lijsten worden dan opnieuw opgehaald.
+                here = extlists.export_state(live)
+                row = c.execute("SELECT CAST(value AS TEXT) FROM imp.state WHERE key = ? AND length(value) <= ?",
+                                (LISTS_STATE, MAX_LISTS_STATE)).fetchone()
+                try:
+                    extlists.import_state(c, json.loads(row[0]) if row else here, here)
+                except (ValueError, RecursionError):
+                    extlists.import_state(c, here, here)
+                c.execute("INSERT OR REPLACE INTO main.runtime(key, value) VALUES (?, '{\"from\": 0}')", (LISTS_TODO,))
                 for k in DEVICE_RUNTIME:
                     row = live.execute("SELECT value FROM runtime WHERE key = ?", (k,)).fetchone()
                     if row:

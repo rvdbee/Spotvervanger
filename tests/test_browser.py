@@ -23,12 +23,15 @@ import httpx
 import pytest
 import uvicorn
 
+from spotapp import spotnet
 from spotapp.app import create_app
 from spotapp.db import DB
 from spotapp.service import SpotService
+from spotapp.spotnet import special_zip
 
 from fake_nntp import FakeNNTPServer
 from fake_sab_jobs import KEY, SECOND, JobsSab
+from test_lists import Web, spot, xml
 
 # Op een pc (breed scherm) en op een telefoon, daar ook alsof het een iPhone is: dan loopt ook de code die alleen op
 # iOS meet (fitView en keepField) mee.
@@ -1361,6 +1364,7 @@ def usenet_app(tmp_path):
     svc = SpotService(db, tmp_path / "nzb-cache")
     svc.sync()
     app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    app.state.lists.seen()  # de melding over de black- en whitelists is al gezien
     with _serve(app) as url:
         yield url, srv, title
     srv.close()
@@ -2078,7 +2082,17 @@ def test_columns_of_the_list_and_details_of_a_spot(demo_url, tmp_path):
 
 # Sinds 10.1: downloads volgen in SABnzbd. De stand komt elke 3 seconden binnen; een klik precies op dat moment en de
 # vraag 'Zeker weten?' moeten dat overleven, en een antwoord van voor je klik mag de rij niet terugzetten.
-DOWNLOADS_JS = r"""
+SAB_CARD_JS = r"""
+const card = () => {
+  const el = (id) => document.getElementById(id), shown = (id) => !el(id).classList.contains("hidden");
+  return { shown: shown("dls-sab"), on: el("dls-sab").classList.contains("on"), name: el("sab-name").textContent, info: el("sab-info").textContent,
+    err: shown("sab-err") ? el("sab-err").textContent : "", bar: shown("sab-bar") ? document.querySelector("#sab-bar span").style.width : null,
+    buttons: ["sab-update", "sab-open", "sab-toggle", "sab-setup"].filter(shown).map((id) => el(id).textContent + (el(id).classList.contains("primary") ? "*" : "")),
+    href: shown("sab-open") ? el("sab-open").getAttribute("href") : "", wide: document.documentElement.scrollWidth - innerWidth,
+    tag: document.querySelector('#cats a[data-view="downloads"] .nav-tag')?.textContent || "" };
+};
+"""
+DOWNLOADS_JS = SAB_CARD_JS + r"""
 (async () => {
   const browser = await launch();
   const out = {};
@@ -2148,6 +2162,14 @@ DOWNLOADS_JS = r"""
     await page.click("#dls-all");
     await page.waitForFunction(() => document.querySelector("#dls-all").textContent === "Alles pauzeren");
     o.back = await look();
+    // Bovenaan staat hoe het met je eigen SABnzbd is; de lijst leegmaken vraagt eerst of je het zeker weet
+    o.card = await page.evaluate(card);
+    await page.click("#dls-clear");
+    o.clearAsk = await page.evaluate(() => [document.querySelector("#dls-clear").textContent, document.querySelectorAll("#dls-history .dl").length]);
+    await page.click("#dls-clear");
+    await page.waitForFunction(() => document.querySelectorAll("#dls-history .dl").length === 1);
+    o.cleared = await look();
+    o.clearGone = await page.evaluate(() => document.querySelector("#dls-clear").classList.contains("hidden"));
     // Ander scherm: dan vraagt hij niets meer
     await page.evaluate(() => openView("list"));
     await page.waitForTimeout(300);
@@ -2183,6 +2205,7 @@ def test_follow_and_steer_downloads(tmp_path):
     db.save_settings({"sab_apikey": KEY, "sab_url": "http://sab.local:8080"})
     svc = SpotService(db, data / "cache", sab_transport=httpx.MockTransport(sab))
     app = create_app(db_path=path, data_dir=str(data), service=svc, start_scheduler=False)
+    app.state.lists.seen()  # de melding over de black- en whitelists is al gezien
 
     @app.get("/test/reset")
     def reset():
@@ -2215,11 +2238,119 @@ def test_follow_and_steer_downloads(tmp_path):
         assert o["allPaused"]["state"] == "Alles is gepauzeerd · nog 450 MB", o["allPaused"]
         assert o["allPaused"]["rows"][0]["info"] == "Wacht · 60% · 600 MB van 1000 MB", o["allPaused"]
         assert o["back"]["state"].startswith("10.5 MB/s"), o["back"]
+        assert o["card"] == {"shown": True, "on": True, "name": "SABnzbd 5.2.1 draait", "bar": None, "err": "", "tag": "",
+                             "info": "Je eigen SABnzbd op http://sab.local:8080", "href": "http://sab.local:8080/",
+                             "buttons": ["SABnzbd openen", "Instellen…"], "wide": o["card"]["wide"]}, o["card"]
+        assert o["card"]["wide"] <= 0 and o["clearAsk"] == ["Zeker weten? Klik nogmaals", 3], o
+        assert [r["name"] for r in o["cleared"]["rows"]][2:] == ["Wordt uitgepakt"] and o["clearGone"], o["cleared"]
     assert out["nzbget"] == {"menu": 0, "go": False}, out["nzbget"]
     # Precies deze opdrachten kwamen bij SABnzbd aan (die van de telefoon; na de pc begon de wachtrij opnieuw)
     assert sab.steered() == [("queue", "pause", "SABnzbd_nzo_aaa", None), ("queue", "resume", "SABnzbd_nzo_aaa", None),
                              ("queue", "delete", SECOND, "1"), ("pause", None, None, None),
-                             ("resume", None, None, None)], sab.steered()
+                             ("resume", None, None, None), ("history", "delete", "all", None)], sab.steered()
+
+
+# Sinds 10.1b3: de ingebouwde SABnzbd bedien je bovenaan Downloads. Hier met nagemaakte antwoorden (de ingebouwde zelf
+# is er alleen onder Windows; de server erachter: tests/test_sabembed.py).
+EMBEDDED_JS = SAB_CARD_JS + r"""
+(async () => {
+  const browser = await launch();
+  const out = {};
+  for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+    const page = await (await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL" })).newPage();
+    const errors = [], posts = [], o = out[s.name] = { errors, posts };
+    page.on("pageerror", (e) => errors.push(String(e)));
+    const sab = { embedded: true, available: true, enabled: true, installed: "5.2.0", pinned: "5.2.1", size: 1 << 25, update: true,
+      running: true, phase: "", progress: 0, error: "", can_manage: true, local: true, server: true, keep: false,
+      folder: "o:\\downloads", url: "http://127.0.0.1:8099" };
+    await page.route("**/api/status", async (r) => {
+      const res = await r.fetch(), j = await res.json();
+      await r.fulfill({ response: res, json: { ...j, sab_embed: true, sab_update: sab.update && sab.can_manage, configured: { nntp: true, download: true } } });
+    });
+    const down = () => (sab.running ? { ok: true, queue: [], history: [], count: 0, paused: false, speed: "", left: 0, version: "5.2.0" }
+      : { ok: false, down: true, error: "De ingebouwde SABnzbd is gestopt. Hij start vanzelf als je een spot verstuurt." });
+    await page.route("**/api/downloads", (r) => r.fulfill({ json: { client: "sabnzbd", ...down(), sab } }));
+    await page.route("**/api/queue", (r) => r.fulfill({ json: { client: "sabnzbd", ...down() } }));
+    await page.route("**/api/sabnzbd**", (r) => r.fulfill({ json: sab }));
+    await page.route("**/api/sabnzbd/*", (r) => {
+      const what = new URL(r.request().url()).pathname.split("/").pop();
+      posts.push(what);
+      if (what === "update") Object.assign(sab, { phase: "download", progress: 40 });
+      else sab.running = what === "start";
+      return r.fulfill({ json: sab });
+    });
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    const phone = s.name === "telefoon";
+    if (phone) { await page.click("#btn-menu"); await page.waitForTimeout(400); }
+    await page.click('#cats a[data-view="downloads"]');
+    const named = (text) => page.waitForFunction((x) => document.querySelector("#sab-name").textContent === x, text);
+    await named("SABnzbd 5.2.0 draait");
+    o.running = await page.evaluate(card);
+    await page.click("#sab-toggle");
+    await named("SABnzbd 5.2.0 staat uit");
+    await page.waitForFunction(() => !document.querySelector("#dls-off").classList.contains("hidden"));
+    o.stopped = await page.evaluate(card);
+    o.off = await page.textContent("#dls-off");
+    await page.click("#sab-toggle");
+    await named("SABnzbd 5.2.0 draait");
+    await page.click("#sab-update");
+    await named("SABnzbd ophalen… 40%");
+    o.busy = await page.evaluate(card);
+    Object.assign(sab, { phase: "", installed: "5.2.1", update: false });
+    await named("SABnzbd 5.2.1 draait");
+    await page.waitForFunction(() => !document.querySelector(".nav-tag"));
+    o.done = await page.evaluate(card);
+    // Instellen… opent Instellingen bij het downloadprogramma; daar staat alleen nog het instellen
+    await page.route("**/api/settings", async (r) => {
+      const res = await r.fetch();
+      await r.fulfill({ response: res, json: { ...(await res.json()), download_client: "sabnzbd", sab_embedded: true } });
+    });
+    await page.click("#sab-setup");
+    await page.waitForFunction(() => !document.querySelector("#emb-daily").classList.contains("hidden"));
+    await page.waitForTimeout(200);
+    o.settings = await page.evaluate(() => ({ top: Math.round(document.querySelector("#dl-box").getBoundingClientRect().top),
+      buttons: [...document.querySelectorAll("#emb-box button, #emb-box a")].filter((b) => b.offsetParent).map((b) => b.textContent) }));
+    await page.click("#emb-go");
+    o.back = await page.evaluate(() => [state.view, document.querySelector("#settings").classList.contains("hidden")]);
+    // Wie hem niet mag bijwerken (netwerk zonder wachtwoord), ziet daar ook geen knop of merkje voor
+    Object.assign(sab, { installed: "5.2.0", update: true, can_manage: false, url: "" });
+    await named("SABnzbd 5.2.0 draait");
+    o.phone = await page.evaluate(card);
+    Object.assign(sab, { installed: "", update: false, running: false, folder: "" });
+    await named("SABnzbd is nog niet opgehaald");
+    o.none = await page.evaluate(card);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_operate_the_embedded_sabnzbd(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    app = create_app(db_path=str(data / "spots.db"), data_dir=str(data), start_scheduler=False, demo=True)
+    with _serve(app) as url:
+        out = _run_js(tmp_path, "embedded.js", EMBEDDED_JS, url)
+    for name in ("pc", "telefoon"):
+        o = out[name]
+        assert not o["errors"], o["errors"]
+        assert all(o[k]["wide"] <= 0 for k in ("running", "stopped", "busy", "done", "phone", "none")), o
+        r = o["running"]
+        assert r["on"] and r["info"] == "Ingebouwd · downloads komen in o:\\downloads" and r["tag"] == "update", r
+        assert r["buttons"] == ["Bijwerken naar 5.2.1*", "SABnzbd openen", "Stoppen", "Instellen…"], r
+        assert r["href"] == "http://127.0.0.1:8099", r
+        assert not o["stopped"]["on"] and o["stopped"]["buttons"] == ["Bijwerken naar 5.2.1", "Starten*", "Instellen…"], o["stopped"]
+        assert "start vanzelf" in o["off"], o["off"]
+        assert o["busy"]["bar"] == "40%" and o["busy"]["buttons"] == ["Instellen…"], o["busy"]
+        assert o["done"]["tag"] == "" and o["done"]["buttons"] == ["SABnzbd openen", "Stoppen", "Instellen…"], o["done"]
+        assert o["posts"] == ["stop", "start", "update"], o["posts"]
+        assert -40 < o["settings"]["top"] < 200 and o["settings"]["buttons"] == ["Verwijderen", "Naar Downloads"], o["settings"]
+        assert o["back"] == ["downloads", True], o["back"]
+        assert o["phone"]["tag"] == "" and o["phone"]["buttons"] == ["Stoppen", "Instellen…"], o["phone"]
+        assert not o["none"]["on"] and o["none"]["info"] == "Ingebouwd" and o["none"]["buttons"] == ["Instellen…*"], o["none"]
 
 
 # Sinds 10.1: een icoontje per categorie voor de titel, zelf aan te zetten en per apparaat.
@@ -2291,3 +2422,231 @@ def test_icon_per_category_in_the_mixed_list(demo_url, tmp_path):
         assert {"ci ci-films|Films", "ci ci-series|Series"} <= set(o["on"]["kinds"]), o["on"]
         assert o["films"]["rows"] > 0 and o["films"]["icons"] == 0, o["films"]   # daar is alles een film
         assert o["boxAgain"]["on"] is True and o["off"]["icons"] == 0 and o["saved"] is None, o
+
+
+# Sinds 10.1b3: NZB downloaden. Ging dat mis, dan opende de browser het foutantwoord als een kale pagina en was je
+# zoekopdracht weg. Nu komt er een melding, en bij een spot zonder NZB staat dat er vooraf.
+NZB_JS = r"""
+(async () => {
+  const browser = await launch();
+  const out = {};
+  for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale: "nl-NL", acceptDownloads: true });
+    const page = await ctx.newPage();
+    const errors = [], asked = [], o = out[s.name] = { errors, asked };
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("request", (r) => { const u = new URL(r.url()); if (u.pathname.startsWith("/api/nzb/")) asked.push(u.search); });
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    await page.fill("#q", "film");
+    await page.waitForFunction(() => state.q === "film" && document.querySelectorAll("#rows tr[data-mid]").length === 4);
+    const open = async (mid) => {
+      await page.evaluate((m) => openDetail(m), mid);
+      await page.waitForFunction(() => !document.querySelector("#d-desc").textContent.includes("Beschrijving laden"));
+      return page.evaluate(() => ({ note: document.querySelector(".d-nonzb")?.textContent || "",
+        send: document.querySelector("#d-head [data-send-d]").disabled, link: !!document.querySelector("#d-head a[data-nzb]"),
+        off: [...document.querySelectorAll("#d-head .d-actions button")].filter((b) => b.disabled).length,
+        wide: document.documentElement.scrollWidth - innerWidth }));
+    };
+    const state_ = () => page.evaluate(() => ({ url: location.pathname, q: state.q, toast: [...document.querySelectorAll(".toast")].map((x) => x.textContent).join("|"),
+      text: document.querySelector("#d-head a[data-nzb]")?.textContent }));
+    o.good = await open("goed@x");
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click("#d-head a[data-nzb]")]);
+    o.file = [file.suggestedFilename(), require("fs").readFileSync(await file.path(), "utf8")];
+    o.after = await state_();
+    o.gone = await open("weg@x");
+    await page.click("#d-head a[data-nzb]");
+    await page.waitForSelector(".toast.err");
+    o.failed = await state_();
+    await page.evaluate(() => document.querySelectorAll(".toast").forEach((x) => x.remove()));
+    o.none = await open("geen@x");
+    o.unknown = await open("bericht-weg@x");
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_nzb_download_fails_with_a_message_and_not_with_a_bare_page(tmp_path):
+    names = {"goed@x": "Goede Film 2026", "weg@x": "Verdwenen Film 2026", "geen@x": "Lege Film 2026",
+             "bericht-weg@x": "Oude Film 2026"}
+    xml = "<Spotnet><Posting><Title>{t}</Title><Description>Tekst</Description>{n}</Posting></Spotnet>"
+    heads = {mid: ["Subject: " + title, "X-XML: " + xml.format(t=title, n="" if mid == "geen@x" else
+                                                               f"<NZB><Segment>nzb-{mid}</Segment></NZB>")]
+             for mid, title in names.items() if mid != "bericht-weg@x"}
+    when = time.strftime("%a, %d %b %Y %H:%M:%S +0000", time.gmtime(time.time() - 3600))
+    srv = FakeNNTPServer("free.pt", [{"num": i, "subject": title, "from": "Bart <k@17a09d07z00.1000.1.1.0.S>", "mid": mid,
+                                      "date": when} for i, (mid, title) in enumerate(names.items(), 1)],
+                         heads, {"nzb-goed@x": special_zip(b"<nzb>goed</nzb>")}, groups={"free.usenet": []})
+    db = DB(tmp_path / "spots.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_port": srv.port, "nntp_ssl": False, "nntp_user": "u",
+                      "nntp_pass": "geheim", "sab_apikey": KEY, "sab_url": "http://sab.local:8080"})
+    svc = SpotService(db, tmp_path / "nzb-cache", sab_transport=httpx.MockTransport(JobsSab()))
+    svc.sync()
+    app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    app.state.lists.seen()  # de melding over de black- en whitelists is al gezien
+    try:
+        with _serve(app) as url:
+            assert httpx.get(url + "api/nzb/goed@x?check=1").json() == {"ok": True}
+            r = httpx.get(url + "api/nzb/geen@x?check=1")
+            assert r.status_code == 400 and r.json()["detail"] == "Spot verwijst niet naar een NZB"
+            assert httpx.get(url + "api/nzb/onbekend@x?check=1").status_code == 404
+            assert [httpx.get(url + "api/spot/" + mid).json().get("nzb") for mid in names] == [True, True, False, None]
+            out = _run_js(tmp_path, "nzb.js", NZB_JS, url)
+    finally:
+        srv.close()
+    for name in ("pc", "telefoon"):
+        o = out[name]
+        assert not o["errors"], o["errors"]
+        fine = {"note": "", "send": False, "link": True, "off": 0, "wide": 0}
+        assert o["good"] == fine and o["gone"] == fine and o["unknown"] == fine, o   # niet te lezen: dan weten we het niet
+        assert o["file"] == ["Goede Film 2026.nzb", "<nzb>goed</nzb>"], o["file"]
+        assert o["after"] == {"url": "/", "q": "film", "toast": "", "text": "NZB downloaden"}, o["after"]
+        # Mislukt: een melding, en de lijst met je zoekopdracht staat er nog
+        assert o["failed"]["url"] == "/" and o["failed"]["q"] == "film" and o["failed"]["text"] == "NZB downloaden", o["failed"]
+        assert "niet (meer) beschikbaar" in o["failed"]["toast"], o["failed"]
+        assert o["none"] == {"note": "Bij deze spot zit geen NZB: er valt niets te downloaden.", "send": True, "link": False,
+                             "off": 2, "wide": 0}, o["none"]
+        assert o["asked"] == ["?check=1", "", "?check=1"], o["asked"]
+
+
+# Sinds 10.1b3: de externe black- en whitelists bij Instellingen, de melding erover en vertrouwen bij een spot. Er gaat
+# niets naar buiten: de lijsten komen uit het nep-internet van test_lists.py.
+LISTS_JS = r"""
+(async () => {
+  const browser = await launch();
+  const out = {}, shots = process.argv[3];
+  const phone = process.argv[4] === "telefoon";
+  const page = await (await browser.newContext({ viewport: phone ? { width: 402, height: 874 } : { width: 1280, height: 900 }, locale: "nl-NL",
+    deviceScaleFactor: shots ? 2 : 1, colorScheme: process.argv[5] || "light" })).newPage();
+  const errors = out.errors = [], posts = out.posts = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error" && !m.text().includes("400")) errors.push(m.text()); });
+  page.on("request", (r) => { if (r.method() !== "GET") posts.push(r.method() + " " + new URL(r.url()).pathname); });
+  const shot = async (name) => { if (shots) { await frame(page); await page.screenshot({ path: `${shots}/${name}.png` }); } };
+  const list = (names) => page.waitForFunction((n) => [...document.querySelectorAll("#rows tr[data-mid]")].map((x) => x.dataset.mid).sort().join() === n,
+    names.map((x) => x + "@x").sort().join());
+  const item = (name) => page.locator(".ext-item", { hasText: name });
+  const wide = () => page.evaluate(() => [document.documentElement, document.querySelector("#settings"), ...document.querySelectorAll("#ext-box, #ext-box .ext-item, #toasts .toast")]
+    .filter(Boolean).map((x) => x.scrollWidth - x.clientWidth).filter((x) => x > 1).length);
+  await page.goto(url);
+
+  // De melding: hij blijft staan tot je iets kiest
+  await page.waitForSelector(".toast [data-lists-ok]");
+  await list(["Goed", "Gewoon"]);
+  out.notice = (await page.textContent(".toast:has([data-lists-ok])")).replace(/\s+/g, " ").trim();
+  out.wide1 = await wide();
+  await shot("melding");
+  await page.click(".toast [data-open-settings]");
+  await page.waitForSelector("#ext-lists .ext-item");
+  out.toastGone = await page.locator("[data-lists-ok]").count() === 0;
+  out.texts = await page.evaluate(() => [...document.querySelectorAll(".ext-item p.muted")].map((x) => x.textContent));
+  out.wide2 = await wide();
+  await page.locator("#ext-box").scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.querySelector("#ext-box").scrollIntoView());
+  await shot("instellingen");
+
+  // Uit: de spot is er meteen weer. Aan: weer weg.
+  await item("Blacklist van Spotnet").locator("[data-list-on]").uncheck();
+  await list(["Fout", "Goed", "Gewoon"]);
+  await item("Blacklist van Spotnet").locator("[data-list-on]").check();
+  await list(["Goed", "Gewoon"]);
+  out.hiddenInfo = await page.waitForFunction(() => { const x = document.querySelector("#hidden-info").textContent; return x.includes("externe blacklist") && x; }).then((x) => x.jsonValue());
+
+  // Wie staat erop, en iemand daarvan vertrouwen
+  await item("Blacklist van Spotnet").locator("[data-list-people]").click();
+  await page.waitForSelector(".ext-item .blocked-item");
+  out.people = (await page.textContent(".ext-item .blocked-item span")).trim();
+  out.wide3 = await wide();
+  await shot("wie-staat-erop");
+  await page.click(".ext-item [data-trust-key]");
+  await list(["Fout", "Goed", "Gewoon"]);
+  await page.waitForSelector("#trusted-list [data-untrust-key]");
+  out.trusted = await page.textContent("#trusted-list");
+  await page.click("#trusted-list [data-untrust-key]");
+  await list(["Goed", "Gewoon"]);
+
+  // Een eigen lijst: eerst een verkeerd adres, dan met Enter toevoegen; hij staat uit
+  await page.click("#ext-more summary");
+  await page.fill("#ext-name", "Mijn lijst");
+  await page.fill("#ext-url", "http://lijst.example/een.xml");
+  await page.click("#ext-add");
+  await page.waitForSelector(".toast.err");
+  out.wrong = await page.textContent(".toast.err");
+  await page.fill("#ext-url", "https://lijst.example/een.xml");
+  await shot("lijst-toevoegen");
+  await page.press("#ext-url", "Enter");
+  await item("Mijn lijst").waitFor();
+  out.added = await item("Mijn lijst").locator("[data-list-on]").isChecked();
+  out.stillOpen = await page.isVisible("#settings");
+  await item("Mijn lijst").locator("[data-list-on]").check();
+  await list(["Goed"]);
+  // Een ander adres; wat je typt blijft staan als de regels opnieuw worden getekend
+  await item("Mijn lijst").locator("[data-list-edit]").click();
+  await item("Mijn lijst").locator("[data-list-url]").fill("https://lijst.example/twee.xml");
+  await page.evaluate(() => loadLists());
+  out.typed = await item("Mijn lijst").locator("[data-list-url]").inputValue();
+  await shot("adres-wijzigen");
+  await item("Mijn lijst").locator("[data-list-url]").press("Enter");
+  await list(["Goed", "Gewoon"]);
+  await item("Mijn lijst").locator("[data-list-url]").waitFor({ state: "detached" });
+  await item("Mijn lijst").locator("[data-list-del]").click();
+  out.sure = await item("Mijn lijst").locator("[data-list-del]").textContent();
+  await item("Mijn lijst").locator("[data-list-del]").click();
+  await item("Mijn lijst").waitFor({ state: "detached" });
+  await page.click("#ext-refresh");
+  await page.waitForFunction(() => !ext.data.busy && !document.querySelector("#ext-refresh").disabled);
+
+  // In het spotvenster: het merkje van de whitelist, en zelf vertrouwen
+  await page.evaluate(() => document.querySelectorAll(".toast").forEach((x) => x.remove()));
+  await page.evaluate(() => { document.querySelector("#settings").classList.add("hidden"); });
+  const sheet = async (mid) => {
+    await page.evaluate((m) => openDetail(m), mid);
+    await page.waitForFunction(() => document.querySelector("#d-head [data-block-key]") && !document.querySelector("#d-desc").textContent.includes("Beschrijving laden"));
+    return page.evaluate(() => { const x = document.querySelector("#d-head [data-block-key]").parentElement;
+      return { marks: [...x.querySelectorAll(".sig")].map((y) => y.textContent.trim()), btn: x.querySelector("[data-trust-key]")?.textContent || "" }; });
+  };
+  out.good = await sheet("Goed@x");
+  await shot("spot-whitelist");
+  out.plain = await sheet("Gewoon@x");
+  await page.click("#d-head [data-trust-key]");
+  await page.waitForFunction(() => document.querySelector("#d-head [data-trust-key]")?.textContent === "Niet meer vertrouwen");
+  out.mine = await sheet("Gewoon@x");
+  await shot("spot-vertrouwd");
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.parametrize("screen", ["pc", "telefoon"])
+def test_external_lists_in_the_settings_and_trust_at_a_spot(tmp_path, screen):
+    db = DB(tmp_path / "spots.db")
+    db.save_settings({"nntp_host": "127.0.0.1", "nntp_user": "u", "nntp_pass": "p", "sab_apikey": KEY})
+    db.add_spots([spot("Fout", "Boef", 1), spot("Goed", "Trouw", 2), spot("Gewoon", "Piet", 3)], spotnet.genre_of)
+    svc = SpotService(db, tmp_path / "nzb-cache", sab_transport=httpx.MockTransport(JobsSab()))
+    svc.spot_full = lambda m: spotnet.SpotFull(description="Tekst")
+    app = create_app(db_path=str(tmp_path / "spots.db"), data_dir=str(tmp_path), service=svc, start_scheduler=False)
+    web = app.state.lists.fetch = Web()
+    web.pages |= {"https://lijst.example/een.xml": xml("Piet"), "https://lijst.example/twee.xml": xml("Klaas")}
+    app.state.lists.WAIT = 0  # zo ziet de pagina ook 'Bezig' en vraagt hij het vanzelf nog eens
+    app.state.lists._run(app.state.lists._due)
+    shots = os.environ.get("SPOTAPP_TEST_SHOTS", "")
+    with _serve(app) as url:
+        out = _run_js(tmp_path, "lists.js", LISTS_JS, url, shots, screen, os.environ.get("SPOTAPP_TEST_SCHEME", "light"))
+    assert not out["errors"], out["errors"]
+    assert "blacklist en de whitelist van Spotnet" in out["notice"] and "spotlist.store" in out["notice"], out["notice"]
+    assert out["toastGone"] and out["wide1"] == out["wide2"] == out["wide3"] == 0, out
+    assert out["texts"][0].startswith("1 spotter · 1 daarvan in jouw database · 1 spot verborgen · bijgewerkt"), out["texts"]
+    assert out["texts"][1].startswith("1 spotter · 1 daarvan in jouw database · bijgewerkt"), out["texts"]
+    assert "Door een externe blacklist: 1." in out["hiddenInfo"], out["hiddenInfo"]
+    assert out["people"].startswith("Boef") and "1 spot verborgen" in out["people"], out["people"]
+    assert "Boef" in out["trusted"] and "https://" in out["wrong"], out
+    assert out["added"] is False and out["stillOpen"] and out["typed"].endswith("/twee.xml"), out
+    assert out["sure"] == "Zeker weten? Klik nogmaals", out["sure"]
+    assert "★ vertrouwde spotter" in out["good"]["marks"] and out["good"]["btn"] == "★ Vertrouwen", out["good"]
+    assert out["plain"] == {"marks": out["plain"]["marks"][:1], "btn": "★ Vertrouwen"}, out["plain"]
+    assert "★ door jou vertrouwd" in out["mine"]["marks"] and out["mine"]["btn"] == "Niet meer vertrouwen", out["mine"]
+    assert "/api/settings" not in " ".join(out["posts"]), out["posts"]  # Enter in een vak slaat de instellingen niet op

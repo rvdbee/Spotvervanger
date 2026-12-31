@@ -21,6 +21,13 @@ REM spotapp). Hier alleen die ene naam terugzetten; de app zet daarna bij het st
 REM (spotapp\filenames.py). Lukt dat niet, dan een melding wat je moet doen. Sinds 10.0.
 if not exist "app\%SPOTAPP_V%\python\python3*._pth" for %%F in (app\%SPOTAPP_V%\python\python3*._pth.*) do ren "%%F" "%%~nF"
 if not exist "app\%SPOTAPP_V%\python\python3*._pth" goto veranderd
+REM Meteen iets laten zien: de app schrijft pas wat als hij helemaal geladen is. Op een pc waar hij nog nooit draaide,
+REM kan een virusscanner eerst elk bestand nakijken, en dan bleef dit venster lang zwart (sinds 10.1).
+echo Spotvervanger wordt gestart. De eerste keer kan dat een paar minuten duren: een virusscanner kijkt
+echo dan vaak eerst alle bestanden na. Laat dit venster open.
+echo.
+echo Starting Spotvervanger. The first time this can take a few minutes: a virus scanner often checks
+echo all files first. Keep this window open.
 "app\%SPOTAPP_V%\python\python.exe" -m spotapp %*
 if errorlevel 76 if not errorlevel 77 goto systeemvak
 if errorlevel 75 if not errorlevel 76 goto opnieuw

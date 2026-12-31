@@ -96,16 +96,26 @@
     <section id="view-downloads" class="hidden">
       <div class="list-head"><h2>Downloads</h2><span id="dls-state" class="muted"></span>
         <span class="head-tools"><button type="button" id="dls-all" class="btn small hidden"></button></span></div>
+      <div id="dls-sab" class="sab-card hidden">
+        <span class="sab-dot" aria-hidden="true"></span>
+        <div class="sab-txt"><b id="sab-name"></b><span id="sab-info" class="muted"></span>
+          <div class="desc-bar hidden" id="sab-bar"><span></span></div>
+          <span id="sab-err" class="err-text hidden"></span></div>
+        <div class="sab-acts"><button type="button" class="btn small hidden" id="sab-update"></button>
+          <a class="btn small hidden" id="sab-open" target="_blank" rel="noopener noreferrer">SABnzbd openen</a>
+          <button type="button" class="btn small hidden" id="sab-toggle"></button>
+          <button type="button" class="btn small" id="sab-setup">Instellen…</button></div>
+      </div>
       <div id="dls-off" class="empty hidden"></div>
       <div id="dls-body" class="hidden">
         <h3>In de wachtrij</h3>
         <div id="dls-queue" class="dls"></div>
         <div id="dls-none" class="empty hidden">De wachtrij is leeg.</div>
         <p id="dls-rest" class="hint hidden"></p>
-        <h3>Laatste downloads</h3>
+        <h3 class="with-btn">Laatste downloads <button type="button" id="dls-clear" class="btn small hidden">Lijst leegmaken</button></h3>
         <div id="dls-history" class="dls"></div>
         <div id="dls-hnone" class="empty hidden">Nog niets gedownload.</div>
-        <p class="hint">Dit staat er in SABnzbd, ook wat je niet met Spotvervanger hebt verstuurd. De volgorde veranderen, een mislukte download opnieuw proberen en de geschiedenis wissen doe je in SABnzbd zelf.</p>
+        <p class="hint">Dit staat er in SABnzbd, ook wat je niet met Spotvervanger hebt verstuurd. Bij het leegmaken van de lijst blijven je bestanden staan. De volgorde veranderen en een mislukte download opnieuw proberen doe je in SABnzbd zelf.</p>
       </div>
     </section>
 
@@ -156,10 +166,8 @@
           <div class="desc-bar hidden" id="emb-bar"><span id="emb-fill"></span></div>
           <p id="emb-err" class="err-text hidden"></p>
           <div class="update-actions"><button type="button" class="btn small primary hidden" id="emb-install">SABnzbd ophalen en instellen</button>
-            <button type="button" class="btn small primary hidden" id="emb-update">SABnzbd bijwerken</button>
-            <a class="btn small hidden" id="emb-open" target="_blank" rel="noopener noreferrer">SABnzbd openen</a>
-            <button type="button" class="btn small hidden" id="emb-toggle">Stoppen</button>
             <button type="button" class="btn small hidden" id="emb-remove">Verwijderen</button></div>
+          <p id="emb-daily" class="hint hidden">Openen, starten, stoppen en bijwerken doe je bovenaan bij Downloads. <a href="#" id="emb-go">Naar Downloads</a></p>
           <p id="emb-folder" class="hint hidden"></p>
           <label class="chk"><input name="sab_embedded_keep" type="checkbox"> SABnzbd laten doordraaien als Spotvervanger stopt</label>
           <p class="hint">Staat dit uit, dan stopt SABnzbd als je Spotvervanger afsluit. Wat nog niet klaar was, gaat verder zodra je Spotvervanger weer start.</p>
@@ -296,6 +304,22 @@
           <button type="button" class="btn small" id="block-add">Blokkeren</button></div>
         <label class="chk"><input name="hide_new_posters" type="checkbox"> Spots van nieuwe afzenders verbergen (minder dan 10 spots of korter dan een maand actief)</label>
         <p class="hint" id="hidden-info"></p>
+      </fieldset>
+      <fieldset id="ext-box"><legend>Black- en whitelists</legend>
+        <p class="hint">Spots van spotters op een blacklist zie je niet meer. Van een spotter op een whitelist zie je bij zijn spots dat hij vertrouwd is. Wat je zelf kiest (blokkeren of vertrouwen, bij een spot) gaat altijd voor.</p>
+        <p class="hint">Van elke lijst die aan staat haalt Spotvervanger één keer per dag een nieuwe versie op, bij het adres van die lijst. Er gaat niets over jou mee. Lukt het een keer niet, dan blijft de vorige versie gelden.</p>
+        <div id="ext-lists" class="ext-lists"></div>
+        <button type="button" class="btn small" id="ext-refresh">Lijsten nu bijwerken</button> <span id="ext-res" class="muted"></span>
+        <details class="more-cats" id="ext-more">
+          <summary>Een andere lijst toevoegen</summary>
+          <p class="hint">De lijst moet dezelfde vorm hebben als die van Spotnet. Een nieuwe lijst staat eerst uit: je zet hem zelf aan.</p>
+          <label>Soort <select id="ext-kind"><option value="black">Blacklist: spots verbergen</option><option value="white">Whitelist: vertrouwde spotters</option></select></label>
+          <label>Naam <input id="ext-name" maxlength="60" autocomplete="off"></label>
+          <label>Adres <input id="ext-url" placeholder="https://" autocomplete="off" inputmode="url"></label>
+          <button type="button" class="btn small" id="ext-add">Lijst toevoegen</button>
+        </details>
+        <h4 class="ext-own">Spotters die jij vertrouwt</h4>
+        <div id="trusted-list" class="blocked-list"></div>
       </fieldset>
       <fieldset><legend>Mijn filters</legend>
         <p class="hint">Je eigen filters staan links onder de categorieën. Maak er een met + of met "Bewaar als filter…", en zet ze desgewenst in mappen (📁). Hier kun je ze bewaren in een bestand, of filters uit een bestand toevoegen (bijvoorbeeld van een andere pc).</p>

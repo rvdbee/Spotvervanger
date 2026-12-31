@@ -26,6 +26,7 @@ class SabGone(SabError):
 # nummer kan zijn gaat door naar SABnzbd: bij het woord all, of bij meer nummers met een komma ertussen, zou hij alles
 # in één keer pauzeren of weggooien.
 JOB_ID = re.compile(r"[A-Za-z0-9_-]{8,80}")
+VERSION = re.compile(r"[0-9][0-9A-Za-z.]{0,30}")
 QUEUE_SHOWN, HISTORY_SHOWN = 100, 30   # zoveel downloads komen er hooguit op de pagina
 _MB = 1 << 20
 
@@ -157,7 +158,9 @@ class Sab(HttpTarget):
                             "busy": status not in ("Completed", "Failed"),
                             "error": self._reason(s.get("fail_message")) if status == "Failed" else "",
                             "size": int(_number(s.get("bytes"))), "when": int(_number(s.get("completed")))})
-        return {"speed": str(q.get("speed") or ""), "timeleft": str(q.get("timeleft") or ""),
+        version = str(q.get("version") or "")
+        return {"version": version if VERSION.fullmatch(version) else "",
+                "speed": str(q.get("speed") or ""), "timeleft": str(q.get("timeleft") or ""),
                 "paused": bool(q.get("paused")), "count": self._count(q),
                 "left": int(_number(q.get("mbleft")) * _MB), "queue": queue, "history": history}
 
@@ -186,6 +189,12 @@ class Sab(HttpTarget):
     def cancel(self, job: str) -> None:
         """Eén download uit de wachtrij halen, met wat er al van binnen is."""
         self._steer("delete", job, del_files=1)
+
+    def clear_history(self) -> None:
+        """De lijst met laatste downloads leegmaken (sinds 10.1): alles wat klaar of mislukt is. De bestanden blijven
+        staan, want del_files gaat niet mee. Wat nog wordt uitgepakt, staat er bij SABnzbd nog niet in en blijft dus
+        in beeld. Sinds SABnzbd 4.3 gaan ze naar zijn archief; daarvoor zijn ze echt uit zijn geschiedenis."""
+        self._get(mode="history", name="delete", value="all")
 
     def add_nzb(self, nzb: bytes, name: str, category: str = "", priority: int | None = None) -> str:
         safe = re.sub(r'[\\/:*?"<>|]+', " ", name).strip()[:200] or "spot"

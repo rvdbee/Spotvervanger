@@ -137,6 +137,13 @@ Alle vragen en antwoorden staan in [FAQ.md](FAQ.md). De meest gestelde:
   Met *Blokkeren* naast het spotter-ID verberg je al zijn spots, ook als hij een andere afzendernaam gebruikt. Voor
   spots die er al stonden, vult de app het spotter-ID één keer op de achtergrond aan (Instellingen → *Spotteridentiteit
   van oudere spots*, uit te zetten en te pauzeren).
+- **Black- en whitelists** (vanaf 10.1): Spotvervanger gebruikt de blacklist en de whitelist die Spotnet ook gebruikt.
+  Spots van spotters op de blacklist zie je niet; bij spotters op de whitelist staat in een geopende spot *vertrouwde
+  spotter*. Bij Instellingen → *Black- en whitelists* zet je elke lijst apart aan of uit, zie je hoeveel spots hij
+  verbergt en voeg je andere lijsten toe. Er wordt niets gewist: zet je een lijst uit, dan staan de spots er meteen weer.
+  Wat je zelf kiest gaat altijd voor: met *Vertrouwen* naast het spotter-ID blijven zijn spots zichtbaar, ook als hij op
+  een blacklist staat. De twee lijsten van Spotnet staan standaard aan. De app haalt ze één keer per dag op bij
+  `spotlist.store` en stuurt niets over jou mee; lukt dat niet, dan blijft de vorige versie gelden.
 - **Nieuwe afzenders verbergen**: een vinkje bij Instellingen → *Afzenders*, standaard uit. Spam komt meestal van
   wegwerpnamen; met het vinkje aan verdwijnen spots van afzenders met minder dan 10 spots of die korter dan een
   maand actief zijn. Zodra iemand dat niet meer is, komen zijn spots vanzelf terug.
@@ -183,7 +190,8 @@ knoppen en meldingen volgen je keuze: **⬇ SAB**, **⬇ NZBGet** of **⬇ Opsla
   *SABnzbd ophalen en instellen*: Spotvervanger haalt de officiële SABnzbd voor Windows op (ruim 40 MB, van het
   SABnzbd-team op GitHub), stelt hem in met je Usenet-gegevens, en start en stopt hem samen met Spotvervanger. Je
   hoeft zelf niets te installeren en geen adres of API-key in te vullen. Je downloads komen in
-  `Downloads\Spotvervanger\complete`. Zie [Hoe werkt de ingebouwde SABnzbd?](FAQ.md#hoe-werkt-de-ingebouwde-sabnzbd)
+  `Downloads\Spotvervanger\complete`. Openen, starten, stoppen en bijwerken doe je vanaf 10.1 bovenaan het scherm
+  *Downloads*. Zie [Hoe werkt de ingebouwde SABnzbd?](FAQ.md#hoe-werkt-de-ingebouwde-sabnzbd)
 - **NZBGet**: vul het adres in (meestal `http://localhost:6789`) en de gebruikersnaam en het wachtwoord waarmee je
   NZBGet opent (NZBGet → Settings → SECURITY: *ControlUsername* en *ControlPassword*). Klik op *Test NZBGet*; je
   ziet dan ook je categorieën. Vul bij *Categorie films/series* de namen in zoals ze in NZBGet heten. De wachtrij

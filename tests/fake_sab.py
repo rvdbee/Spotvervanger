@@ -129,6 +129,8 @@ class Fake:
                                        "slots": [{"filename": job["name"], "cat": job["cat"], "percentage": "0",
                                                   "timeleft": "0:10:00", "status": "Queued", "size": "1 GB"}
                                                  for job in self.queue]}}
+            if mode == "history":
+                return 200, {"history": {"slots": []}}
             if mode == "addfile":
                 cat = p.get("cat", "").lower()
                 if cat in ("", "none", "default") or cat not in self.config["categories"]:
