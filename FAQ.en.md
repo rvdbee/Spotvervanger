@@ -206,7 +206,8 @@ To check: `docker exec spotvervanger id` shows which user the app runs as, and
 
 From 9.5 the app checks this itself when it starts: if the database or other files in `/data` belong to a different
 user, the container stops right away with a message in the log that names the file and gives the `chown` command
-that fixes it.
+that fixes it. Granting permissions in your NAS's own screens is not enough here: the app makes its files
+accessible to the owner only, so the owner itself has to change.
 
 Does the container keep running as `1000:1000`, whatever you set? `PUID` and `PGID` do not work in this image, because it
 never starts as root. Use `user:`, at the same level as `image:` in the compose file and not under `environment:`, and

@@ -285,7 +285,8 @@ Op een Synology, stap voor stap:
 1. Zoek het nummer van je eigen gebruiker op: `id jouwnaam` via SSH, bijvoorbeeld `uid=1026` en `gid=100`.
 2. Zet in het compose-bestand van het project `user: "1026:100"` op de hoogte van `image:`.
 3. Heeft de container al als 1000 gedraaid, maak dan alles in de map van jezelf:
-   `sudo chown -R 1026:100 /volume1/docker/spotvervanger/data`.
+   `sudo chown -R 1026:100 /volume1/docker/spotvervanger/data`. Rechten geven in de schermen van je NAS is niet
+   genoeg: de app maakt zijn bestanden alleen toegankelijk voor de eigenaar, dus de eigenaar zelf moet veranderen.
 4. Bouw het project opnieuw in *Container Manager*.
 
 Vanaf 9.5 kijkt de app bij het starten ook naar wat er al in `data` staat. Heeft de container eerst als een andere

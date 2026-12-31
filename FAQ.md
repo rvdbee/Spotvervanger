@@ -208,7 +208,8 @@ Controleren: `docker exec spotvervanger id` laat zien als welke gebruiker de app
 
 Vanaf 9.5 kijkt de app daar bij het starten zelf naar: zijn de database of andere bestanden in `/data` van een andere
 gebruiker, dan stopt de container meteen met een melding in het log die zegt om welk bestand het gaat en met welk
-`chown`-commando je het oplost.
+`chown`-commando je het oplost. Rechten geven in de schermen van je NAS is daarbij niet genoeg: de app maakt zijn
+bestanden alleen toegankelijk voor de eigenaar, dus de eigenaar zelf moet veranderen.
 
 Blijft de container op `1000:1000` staan, wat je ook instelt? `PUID` en `PGID` werken niet in dit image, omdat het nooit
 als root start. Gebruik `user:`, op dezelfde hoogte als `image:` in het compose-bestand en niet onder `environment:`, en

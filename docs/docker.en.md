@@ -282,7 +282,8 @@ On a Synology, step by step:
 1. Look up the number of your own user: `id yourname` over SSH, for example `uid=1026` and `gid=100`.
 2. In the compose file of the project, put `user: "1026:100"` at the level of `image:`.
 3. If the container has already run as 1000, make everything in the folder yours:
-   `sudo chown -R 1026:100 /volume1/docker/spotvervanger/data`.
+   `sudo chown -R 1026:100 /volume1/docker/spotvervanger/data`. Granting permissions in your NAS's own screens is
+   not enough: the app makes its files accessible to the owner only, so the owner itself has to change.
 4. Build the project again in *Container Manager*.
 
 From 9.5 the app also looks at what is already in `data` when it starts. If the container first ran as a different
