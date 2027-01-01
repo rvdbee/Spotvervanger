@@ -408,6 +408,7 @@ class Worker:
         self.hi = None              # de lopende ronde gaat verder onder dit spot-id (None = geen ronde bezig)
         self.pass_started = 0.0
         self.last_sync = None       # tijdstip van het laatste gewone ophalen: daarna een nieuwe ronde
+        self.recent = (0, 0)        # de nieuwste spots bij het begin van de ronde (zie _recent)
         self.counts: dict[int, int] = {}
         self.total = 0
         self.rate = 0.0
@@ -453,6 +454,14 @@ class Worker:
         gone = c.execute(f"SELECT COUNT(*) FROM m.spots INDEXED BY ix_spots_hidden "
                          f"WHERE hidden != 0 AND hidden & {HIDE_WITHDRAWN} != 0 AND id >= ?", (low,)).fetchone()[0]
         return total - gone
+
+    def _recent(self) -> tuple[int, int]:
+        """Aantal en nieuwste van de spots van de laatste dag voor het begin van de ronde, en later. Is dat in
+        rust anders dan bij het begin van de ronde, dan zijn er spots bijgekomen (zie _idle). Kost bijna niets:
+        alleen de nieuwste spots tellen mee, niet de hele periode."""
+        since = max(int(self.pass_started - FRESH), 0) << ID_BITS
+        n, top = self.store.c.execute("SELECT COUNT(*), MAX(id) FROM m.spots WHERE id >= ?", (since,)).fetchone()
+        return n, top or 0
 
     def _recount(self, low: int):
         self.total = self._count_period(low)
@@ -550,8 +559,8 @@ class Worker:
         if self._sync_run() != self.last_sync:
             self.hi = None  # er is net opgehaald: opnieuw vanaf de nieuwste spot, dan verder waar hij was
             return 0.0
-        if time.monotonic() - self.counted_at > 300:
-            self._recount(low)
+        if time.monotonic() - self.counted_at > 300 and self.state not in ("done", "waiting"):
+            self._recount(low)   # in rust niet: tot de volgende ronde komt er niets bij, en die telt zelf opnieuw
         return self._batch(low)
 
     def _start_pass(self, low: int) -> float:
@@ -572,6 +581,7 @@ class Worker:
         self.hi = 1 << 62
         self.pass_started = time.time()
         self.last_sync = self._sync_run()
+        self.recent = self._recent()
         self._set_state("running")
         return 0.0
 
@@ -861,7 +871,8 @@ class Worker:
 
     def _idle(self, low: int) -> float:
         """Alles in de periode is langs geweest. Nieuwe ronde (vanaf de nieuwste spot) na het gewone ophalen,
-        na RECHECK, als de periode verandert (zie step), of als een spot die apart staat aan de beurt is.
+        na RECHECK, als de periode verandert (zie step), als een spot die apart staat aan de beurt is, of als er
+        tussendoor spots zijn bijgekomen (zie _recent). Tot dan is het rust: er wordt niets nagelopen of geteld.
         Klaar is het pas als er niets meer apart staat; anders "waiting"."""
         self.careful_low = None
         wall = time.time()
@@ -882,7 +893,15 @@ class Worker:
                 or (self.open and wall - self.pass_started >= RETRY[0]):
             self.hi = None
             return 0.0
+        if self._recent() != self.recent:
+            # Spots bijgekomen zonder dat het gewone ophalen klaar is (tijdens het aanvullen haalt het tussendoor
+            # nieuwe spots op): ook dan een nieuwe ronde
+            self.hi = None
+            return 0.0
         self._set_state(state)
+        # Tot de volgende ronde valt er niets meer na te kijken. Zonder dit zocht _batch elke halve minuut
+        # opnieuw alle spots in de periode af, ook als alles al verwerkt was (tot en met 10.1)
+        self.hi = low
         return 30.0
 
     def _trouble(self, e: Exception, down: bool = False) -> float:

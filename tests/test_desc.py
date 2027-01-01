@@ -861,6 +861,100 @@ def test_a_spot_that_leaves_the_period_no_longer_waits(world, monkeypatch):
     w.close()
 
 
+def sqlite_work(w: Worker, steps: int) -> tuple[int, list[float]]:
+    """Zoveel stappen van het ophaalproces. Geeft het rekenwerk in de database (stappen van SQLite) en hoe lang
+    het ophaalproces na elke stap wil wachten."""
+    n, waits = [0], []
+
+    def tick():
+        n[0] += 1
+
+    w.store.c.set_progress_handler(tick, 1)
+    try:
+        for _ in range(steps):
+            waits.append(w.step())
+    finally:
+        w.store.c.set_progress_handler(None, 0)
+    return n[0], waits
+
+
+def kustlijn(db: DB, srv: FakeNNTPServer, mid: str, word: str, age_days: int, art: int):
+    """Een spot erbij in de gewone database, met een omschrijving op de server."""
+    add(db, [(mid, f"Kustlijn {mid}", None, age_days, "films")], art=art)
+    srv.heads[f"{mid}@spot.net"] = ["X-XML: " + _xml(f"Kustlijn {mid}", f"Over een {word} op een eiland.")]
+
+
+def test_at_rest_the_spots_are_not_gone_through_again(world):
+    """Is alles verwerkt, dan loopt het ophaalproces niet elke halve minuut alle spots opnieuw na. Tot en met
+    10.1 deed het dat wel: bij een paar miljoen spots bleef het in rust rekentijd gebruiken."""
+    db, srv, tmp = world
+    many = 3000
+    add(db, [(f"m{i}", f"Veel {i}", None, 2 + i % 60, "films") for i in range(many)], art=20000)
+    w = worker(tmp)
+    with w.store.c:   # alsof die allemaal al verwerkt zijn
+        w.store.c.execute(f"INSERT INTO done SELECT id, {EMPTY} FROM m.spots WHERE messageid LIKE 'm%'")
+    assert settle(w) and w.state == "done" and counts(w)[EMPTY] > many
+    w.counted_at -= 1000     # ook het tellen voor de voortgang (tijdens een ronde om de vijf minuten) blijft uit
+    work, waits = sqlite_work(w, 5)
+    assert waits == [30.0] * 5 and w.state == "done"
+    assert work < many / 2   # op 10.1: bij elke stap alle spots, samen ruim honderd keer zoveel
+    assert w.progress()["total"] == many + 6 and w.progress()["empty"] == many + 1   # geteld aan het eind van de ronde
+    # ...en het blijft de voortgang melden (de interface ziet daaraan dat het proces loopt)
+    w.last_written = 0.0
+    before = w.store.get("progress")["at"]
+    time.sleep(1.1)
+    w.step()
+    assert w.store.get("progress")["at"] > before and w.store.get("progress")["state"] == "done"
+    w.close()
+
+
+def test_after_resting_a_new_round_still_comes(world, clock):
+    """In rust wordt er niets meer nagelopen, maar een nieuwe ronde komt er nog steeds: na het gewone ophalen,
+    bij een langere periode, en ook zonder dat om de zes uur."""
+    db, srv, tmp = world
+    w = worker(tmp)
+    assert settle(w) and w.state == "done"
+    assert sqlite_work(w, 3)[1] == [30.0] * 3
+    c = client_for(tmp)
+    # na het gewone ophalen
+    kustlijn(db, srv, "b1", "vuurtoren", 0, 5000)
+    assert new_round(db, w) and mids(search(c, "vuurtoren")) == ["b1@spot.net"]
+    assert sqlite_work(w, 3)[1] == [30.0] * 3
+    # een langere periode: de oudere spots komen erbij
+    assert mids(search(c, "krant")) == []
+    db.save_settings({"desc_days": 365})
+    assert settle(w) and mids(search(c, "krant")) == ["a5@spot.net"]
+    assert sqlite_work(w, 3)[1] == [30.0] * 3
+    # Een oudere spot die er zonder ophalen bij komt (in het echt gebeurt dat niet): die wacht op de ronde die
+    # er om de zes uur toch komt
+    kustlijn(db, srv, "b2", "zeehond", 10, 6000)
+    assert sqlite_work(w, 3)[1] == [30.0] * 3 and mids(search(c, "zeehond")) == []
+    assert later(clock, w, 5.5) and mids(search(c, "zeehond")) == []
+    assert later(clock, w, 1) and mids(search(c, "zeehond")) == ["b2@spot.net"]
+    assert w.state == "done" and sqlite_work(w, 3)[1] == [30.0] * 3
+    w.close()
+
+
+def test_spots_that_come_in_while_the_sync_is_still_busy_follow_at_once(world):
+    """Tijdens het aanvullen haalt het gewone ophalen tussendoor nieuwe spots op, zonder dat het klaar is. Die
+    komen er meteen bij, met één ronde. Tot en met 10.1 lukte dat alleen als de vorige ronde niets te doen had."""
+    db, srv, tmp = world
+    w = worker(tmp)
+    assert settle(w) and w.state == "done"
+    srv.commands.clear()
+    kustlijn(db, srv, "b1", "vuurtoren", 0, 5000)
+    assert settle(w) and w.state == "done"
+    assert [cmd for cmd in srv.commands if cmd.upper().startswith("HEAD")] == ["HEAD <b1@spot.net>"]
+    assert mids(search(client_for(tmp), "vuurtoren")) == ["b1@spot.net"]
+    work, waits = sqlite_work(w, 5)   # daarna weer rust: geen ronde na ronde
+    assert waits == [30.0] * 5 and work < 1500
+    # Ook als zo'n spot nog niet bij de provider staat (hij staat dan apart): één ronde, daarna rust
+    add(db, [("b2", "Kustlijn b2", None, 0, "films")], art=5001)
+    assert settle(w) and w.state == "waiting" and apart(w, db, "b2")
+    assert sqlite_work(w, 5)[1] == [30.0] * 5
+    w.close()
+
+
 def test_percentage_is_never_100_before_it_is_done(tmp_path):
     db = DB(tmp_path / "spots.db")
     db.save_settings({"nntp_host": "news.example", "nntp_user": "u", "desc_search": True})
