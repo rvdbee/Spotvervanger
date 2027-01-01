@@ -331,6 +331,11 @@ Sinds 10.1 kies je bij Instellingen welke kolommen je in de lijst ziet en hoe br
 - [ ] Bij Instellingen de volgorde van de kolommen in de lijst kiezen.
 - [ ] Het staat standaard uit: wie niets instelt, houdt de lijst zoals hij nu is.
 
+**De poort van de app bij Instellingen kiezen**
+De app luistert op poort 8765. Een andere poort kies je nu alleen bij het starten, met de optie `--port`, of in Docker met `ports:` in het compose-bestand. Het idee: de poort ook bij Instellingen kunnen kiezen.
+- [ ] Bij Instellingen de poort van de app kiezen.
+- [ ] Wie niets instelt, houdt poort 8765.
+
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
 - [ ] Bugfixes en prestatieverbeteringen
@@ -711,6 +716,11 @@ Right now the app only fetches comments when you press the button on a spot; for
 Since 10.1 you choose in Settings which columns you see in the list and how wide they are. The order is still fixed. The idea: choosing that yourself as well.
 - [ ] In Settings, choose the order of the columns in the list.
 - [ ] It is off by default: if you set nothing, the list stays as it is now.
+
+**Choosing the app's port in Settings**
+The app listens on port 8765. Right now you can only choose another port when starting, with the `--port` option, or in Docker with `ports:` in the compose file. The idea: being able to choose the port in Settings as well.
+- [ ] In Settings, choose the port of the app.
+- [ ] If you set nothing, the port stays 8765.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
