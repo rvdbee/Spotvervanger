@@ -27,12 +27,14 @@ import sqlite3
 import ssl
 import sys
 import time
+from email.header import decode_header, make_header
 from pathlib import Path
 
 SPOT_GROUP, COMMENT_GROUP = "free.pt", "free.usenet"
 MAX_SPOTS, MAX_COMMENTS = 12, 12
 PER_REASON = 6                      # hooguit zoveel spots per reden (zo komt er van elke soort iets mee)
 MAX_LINE, MAX_ARTICLE = 1 << 20, 512 << 10
+MAX_NAME_HEADER = 2000              # een langere From-kop wordt niet ontcijferd (kost alleen rekentijd)
 TIMEOUT = 30.0
 FORMAT = 1
 
@@ -268,8 +270,21 @@ def keep_headers(head: list[bytes]) -> tuple[list[bytes], list[str]]:
 
 
 def sender(from_value: str) -> str:
-    """De naam uit een From-kop ('naam <adres>')."""
-    return from_value.split("<", 1)[0].strip().strip('"').strip().lower()
+    """De naam uit een From-kop ('naam <adres>'), gelezen zoals de app hem leest (sinds 10.1.1): als UTF-8 en anders
+    als Windows-1252, met MIME-woorden (=?utf-8?B?...?=) ontcijferd. from_value is de kop met één teken per byte
+    (zie header). Tot 10.1 bleef het daarbij: een naam met een accent die een ander programma als UTF-8 of als
+    MIME-woord plaatst, werd dan niet herkend, en die berichten werden overgeslagen."""
+    raw = from_value.encode("latin-1", "replace")
+    try:
+        value = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        value = raw.decode("cp1252", "replace")
+    if "=?" in value and len(value) <= MAX_NAME_HEADER:
+        try:
+            value = str(make_header(decode_header(value)))
+        except Exception:  # noqa: BLE001 - niet te ontcijferen: dan de tekst zoals hij binnenkwam
+            pass
+    return value.split("<", 1)[0].strip().strip('"').strip().lower()
 
 
 def text(lines: list[bytes]) -> list[str]:

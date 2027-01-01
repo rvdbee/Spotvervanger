@@ -314,6 +314,55 @@ def test_helper_takes_only_your_own_messages_and_nothing_private(tmp_path):
     replay(result, tmp_path)
 
 
+def test_helper_knows_your_name_with_an_accent(tmp_path):
+    """Sinds 10.1.1 leest het hulpje de naam in een bericht zoals de app dat doet. Spotvervanger zelf plaatst alleen
+    namen zonder accenten, maar een ander programma zet 'José' als UTF-8 of als MIME-woord in de kop; het hulpje las
+    dat teken voor teken ('JosÃ©'), vond de naam niet terug en sloeg die berichten over."""
+    mod = helper()
+    assert [mod.sender(v) for v in ("Jos\xe9 <a@b>", "Jos\xc3\xa9 <a@b>", "=?UTF-8?B?Sm9zw6k=?= <a@b>",
+                                    "=?iso-8859-1?Q?Jos=E9?= <a@b>", '"Proef Zender" <a@b>', "=?onzin <a@b>",
+                                    "Ren\x81e <a@b>")] == ["josé"] * 4 + ["proef zender", "=?onzin", "ren\ufffde"]
+    srv = FakeNNTPServer("free.pt", [], {}, {}, groups={"alt.binaries.ftd": [], "free.usenet": []})
+    try:
+        data = tmp_path / "data"
+        data.mkdir()
+        db = DB(data / "spots.db")
+        db.save_settings({"nntp_host": "127.0.0.1", "nntp_port": srv.port, "nntp_ssl": False, "nntp_user": USER,
+                          "nntp_pass": PASSWORD})
+        svc = SpotService(db, tmp_path / "cache")
+        client = TestClient(create_app(db_path=str(data / "spots.db"), data_dir=str(data), service=svc,
+                                       start_scheduler=False))
+        key = signing.generate_key()
+        # Zoals het op Usenet staat: de bytes van de naam, hier als tekst met één teken per byte
+        names = {"Windows-1252": "Jos\xe9", "UTF-8": "José".encode().decode("latin-1"), "MIME": "=?UTF-8?B?Sm9zw6k=?="}
+        mids = {}
+        for n, (form_, name) in enumerate(names.items()):
+            mids[form_], article = spotnet.build_spot(f"Proeffilm {form_} 2026 1080p", name, "", "Omschrijving", "", 0,
+                                                      "a09d07z00", 5000 + n, (0, 0, []), [f"nzb-{n}@spot.net"], key,
+                                                      "Spotnet 3.0")
+            put(srv, article)
+        stranger, article = spotnet.build_spot("Van Een Ander 2026 1080p", "Josefien", "", "Omschrijving", "", 0,
+                                               "a09d07z00", 6000, (0, 0, []), ["nzb-x@spot.net"], key, "Spotnet 3.0")
+        put(srv, article)
+        assert svc.sync() == 4
+        assert {s["title"]: (s["poster"], s["sig"]) for s in db.query_spots()} == {
+            "Van Een Ander 2026 1080p": ("Josefien", SIG_VALID), **{f"Proeffilm {f} 2026 1080p": ("José", SIG_VALID) for f in names}}
+        # (de handtekening van een reactie gaat over het message-id, niet over de naam)
+        comment, article = spotnet.build_comment(mids["UTF-8"], "Proeffilm UTF-8 2026 1080p", "Jose",
+                                                 "Een eigen reactie", key, "Spotnet 3.0")
+        assert article.count(b"From: Jose <") == 1
+        put(srv, article.replace(b"From: Jose <", "From: José <".encode()))
+        assert [c["poster"] for c in client.post(f"/api/comments/{mids['UTF-8']}").json()["comments"]] == ["José"]
+        result = mod.run(data, tmp_path / "uit.json", ["José"], say=lambda *a: None)
+    finally:
+        srv.close()
+    got = {spotnet.strip_angle(raw_value(s["head"], "message-id")): s["why"] for s in result["spots"]}
+    assert got == {mid: "zelfde naam" for mid in mids.values()}, (got, result["notes"])
+    assert [spotnet.strip_angle(raw_value(c["head"], "message-id")) for c in result["comments"]] == [comment]
+    assert result["notes"] == [] and stranger not in json.dumps(result)
+    only_allowed(result)
+
+
 def test_helper_explains_what_is_missing(tmp_path):
     """Geen database, geen eigen spots of geen Usenet-server ingesteld: een gewone melding, geen foutenlijst."""
     mod = helper()
