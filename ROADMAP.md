@@ -326,6 +326,11 @@ Nu haalt de app de reacties pas op als je bij een spot op de knop drukt; bij oud
 - [ ] In de lijst een teller met het aantal reacties per spot.
 - [ ] Vooraf meten hoeveel reacties er in de nieuwsgroep staan, om de standaardperiode te bepalen.
 
+**De volgorde van de kolommen in de lijst zelf instellen**
+Sinds 10.1 kies je bij Instellingen welke kolommen je in de lijst ziet en hoe breed ze zijn. De volgorde ligt nog vast. Het idee: ook die zelf kiezen.
+- [ ] Bij Instellingen de volgorde van de kolommen in de lijst kiezen.
+- [ ] Het staat standaard uit: wie niets instelt, houdt de lijst zoals hij nu is.
+
 ## Doorlopend
 - [ ] Periodieke Python- en dependency-updates
 - [ ] Bugfixes en prestatieverbeteringen
@@ -701,6 +706,11 @@ Right now the app only fetches comments when you press the button on a spot; for
 - [ ] In the background only the headers (which comment belongs to which spot). The text only comes in when you open a spot, and then takes tenths of a second.
 - [ ] A counter in the list with the number of comments per spot.
 - [ ] First measure how many comments the newsgroup holds, to decide the default period.
+
+**Setting the order of the columns in the list yourself**
+Since 10.1 you choose in Settings which columns you see in the list and how wide they are. The order is still fixed. The idea: choosing that yourself as well.
+- [ ] In Settings, choose the order of the columns in the list.
+- [ ] It is off by default: if you set nothing, the list stays as it is now.
 
 ### Ongoing
 - [ ] Regular Python and dependency updates
