@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import time
+import types
 
 import httpx
 import pytest
@@ -135,6 +136,67 @@ def test_fetch_refuses_too_much_and_strange_answers(monkeypatch):
     assert get(lambda r: httpx.Response(200, content=b"x" * 1001)) == "De lijst is te groot"
     monkeypatch.setattr(extlists, "MAX_SECONDS", -1)
     assert get(lambda r: httpx.Response(200, content=b"x")) == "lijst.example antwoordt te langzaam"
+
+
+def clock(monkeypatch) -> list:
+    """Een klok die de test zelf verzet (alleen die van extlists): zo hoeft een trage server niet echt traag te zijn."""
+    now = [1000.0]
+    monkeypatch.setattr(extlists, "time", types.SimpleNamespace(monotonic=lambda: now[0], time=time.time))
+    return now
+
+
+class Trickle(httpx.SyncByteStream):
+    """Een antwoord dat byte voor byte komt, met telkens `gap` seconden ertussen (op de klok van de test)."""
+    def __init__(self, now: list, count: int, gap: float):
+        self.now, self.count, self.gap, self.sent = now, count, gap, 0
+
+    def __iter__(self):
+        for _ in range(self.count):
+            self.now[0] += self.gap
+            self.sent += 1
+            yield b"x"
+
+
+def test_fetch_stops_at_the_time_limit_when_the_server_trickles(monkeypatch):
+    """Sinds 10.1.1. De grens werd pas nagekeken per 64 kB: een server die zijn antwoord druppelsgewijs stuurt, hield het
+    ophalen vast tot alles binnen was. Zo lang konden de lijsten niet worden bijgewerkt of aan- en uitgezet."""
+    now = clock(monkeypatch)
+    slow = Trickle(now, 5000, 1.0)   # een byte per seconde: 5000 seconden voor alles
+    with pytest.raises(ListError, match="lijst.example antwoordt te langzaam"):
+        extlists.fetch("https://lijst.example/l.xml", httpx.MockTransport(lambda r: httpx.Response(200, stream=slow)))
+    assert slow.sent == extlists.MAX_SECONDS + 1
+    # Een server die gewoon doorstuurt, mag er wel even over doen
+    fine = Trickle(now, 5000, 0.01)
+    got = extlists.fetch("https://lijst.example/l.xml", httpx.MockTransport(lambda r: httpx.Response(200, stream=fine)))
+    assert len(got) == 5000
+
+
+def test_fetch_counts_the_time_across_redirects(monkeypatch):
+    """Sinds 10.1.1: de grens geldt voor alles bij elkaar, en wachten op de server duurt nooit langer dan er nog tijd is."""
+    now = clock(monkeypatch)
+    waits = []
+
+    def hop(r: httpx.Request):
+        waits.append(r.extensions["timeout"]["read"])
+        now[0] += 25  # zo lang doet deze server over elk antwoord
+        return httpx.Response(302, headers={"location": f"/{len(waits)}.xml"})
+    with pytest.raises(ListError, match="antwoordt te langzaam"):
+        extlists.fetch("https://lijst.example/l.xml", httpx.MockTransport(hop))
+    assert waits == [20, 20, 10]     # de vierde keer is de tijd om
+
+    def silent(r: httpx.Request):
+        now[0] += r.extensions["timeout"]["read"]
+        raise httpx.ReadTimeout("stil")
+
+    def slow_then_silent(r: httpx.Request):
+        if r.url.path != "/l.xml":
+            return silent(r)
+        now[0] += 45
+        return httpx.Response(302, headers={"location": "/verder.xml"})
+    # Geeft de server helemaal geen antwoord, dan heet dat zoals het heette; is daarmee de tijd om, dan te langzaam
+    for server, message in ((silent, "is niet bereikbaar"), (slow_then_silent, "antwoordt te langzaam")):
+        with pytest.raises(ListError, match=message):
+            extlists.fetch("https://lijst.example/l.xml", httpx.MockTransport(server))
 
 
 # ---------- verbergen en weer tonen ----------
@@ -352,6 +414,41 @@ def test_add_change_and_remove_a_list(tmp_path):
         x.add("white", "Te veel", mine)
 
 
+def test_a_list_and_its_keys_are_stored_together(tmp_path, monkeypatch):
+    """Sinds 10.1.1: een nieuwe lijst of een nieuw adres komt in één keer met zijn sleutels in de database. Gaat het
+    halverwege mis (hier: bij het bijwerken van de spotters), dan blijft alles zoals het was. Tot 10.1 stond het
+    adres of de nieuwe lijst er dan al, met de sleutels van het oude adres of zonder sleutels."""
+    web = Web()
+    mine, other = "https://lijst.example/een.xml", "https://lijst.example/twee.xml"
+    web.pages |= {mine: xml("Piet"), other: xml("Klaas")}
+    x, db = make(tmp_path, spot("Van.Piet", "Piet", 2), spot("Van.Klaas", "Klaas", 3), web=web)
+    x.refresh()
+    n = x.add("black", "Mijn lijst", mine)
+    x.change(n, enabled=True)
+
+    def state():
+        return ([(r["name"], r["url"], r["updated"] > 0) for r in x._rows()],
+                sorted(tuple(r) for r in db.conn().execute("SELECT list, fingerprint FROM ext_keys")))
+    before = state()
+    assert seen(db) == ["Van.Klaas"] and (n, fp("Piet")) in before[1]
+
+    def broken(c, *args):
+        raise RuntimeError("halverwege gestopt")
+    monkeypatch.setattr(extlists, "mark", broken)
+    with pytest.raises(RuntimeError):
+        x.change(n, url=other)
+    with pytest.raises(RuntimeError):
+        x.add("white", "Nog een", other)
+    assert state() == before and len(x._rows()) == 3
+    monkeypatch.undo()
+    # En zonder storing gaat het gewoon
+    x.change(n, url=other)
+    m = x.add("white", "Nog een", mine)
+    assert x._row(n)["url"] == other and seen(db) == ["Van.Piet"]
+    assert [tuple(r) for r in db.conn().execute("SELECT list, fingerprint FROM ext_keys WHERE list IN (?, ?) ORDER BY list",
+                                                (n, m))] == [(n, fp("Klaas")), (m, fp("Piet"))]
+
+
 def test_who_is_on_a_list(tmp_path):
     web = Web()
     web.pages[BLACK_URL] = xml("Boef", "Onbekend", "Vriend")
@@ -402,6 +499,85 @@ def test_after_using_an_older_version(tmp_path):
     assert len(seen(db)) == 4
     again = DB(tmp_path / "s.db")
     assert again.catch_up() == 3 and seen(again) == ["Goed"] and again.catch_up() == 0
+
+
+def stored_by_an_older_version(db, *spots) -> None:
+    """Zoals een versie van voor 10.1b3 opslaat: zonder op de lijsten en op spots met één kenmerk te letten, ook bij een
+    spotter die nieuw is, en zonder te onthouden wat hij opsloeg."""
+    c = db.conn()
+    marks = c.execute("SELECT key, value FROM runtime WHERE key IN (?, ?)", (db_mod.RULES_KEY, db_mod.RULES_LOW)).fetchall()
+    known = [r[0] for r in c.execute("SELECT id FROM spot_keys")]
+    db.add_spots(list(spots), spotnet.genre_of)
+    c.executemany(f"UPDATE spots SET hidden = hidden & ~{HIDE_LIST | HIDE_BARE} WHERE messageid = ?",
+                  [(sp.messageid,) for sp in spots])
+    c.execute(f"UPDATE spot_keys SET listed = 0 WHERE id NOT IN ({','.join('?' * len(known))})", known)
+    c.execute("DELETE FROM runtime WHERE key IN (?, ?)", (db_mod.RULES_KEY, db_mod.RULES_LOW))
+    c.executemany("INSERT INTO runtime(key, value) VALUES (?, ?)", [tuple(r) for r in marks])
+    c.commit()
+
+
+def test_older_history_fetched_by_an_older_version(tmp_path):
+    """Sinds 10.1.1. Een oudere versie haalt ook oudere geschiedenis op, verder terug dan waar deze versie gebleven was.
+    Die spots hebben een lager artikelnummer: daar keek het nakijken bij het starten niet naar, dus oudere spots van
+    iemand op de blacklist bleven staan, ook na een nieuwe versie van de lijst."""
+    x, db = make(tmp_path, spot("Fout", "Boef", 1000), spot("Goed", "Piet", 1001))
+    x.refresh()
+    db.rederive()
+    # De eerste start met deze versie: onthoudt wat er al was
+    assert db.catch_up() == 0
+    assert (db.runtime_get(db_mod.RULES_LOW), db.runtime_get(db_mod.RULES_KEY)) == (1000, 1001)
+    # Haalt deze versie zelf oudere geschiedenis op, dan is die meteen goed en hoeft er later niets nagekeken
+    db.add_spots([spot("Fout.900", "Boef", 900, age=40), spot("Goed.900", "Piet", 901, age=40)], spotnet.genre_of)
+    assert seen(db) == ["Goed", "Goed.900"] and db.runtime_get(db_mod.RULES_LOW) == 900
+    assert db.catch_up() == 0
+    # Terug naar 10.0: die haalt nog oudere geschiedenis op (en een paar nieuwe spots)
+    x.fetch.pages[BLACK_URL] = xml("Boef", "Vroeger")
+    x.refresh()
+    stored_by_an_older_version(
+        db, spot("Fout.500", "Boef", 500, age=400), spot("Vroeger", "Vroeger", 501, age=800),
+        spot("Kaal.502", "Piet", 502, age=400, subcats={"a": [1]}), spot("Goed.503", "Piet", 503, age=400),
+        spot("Fout.2000", "Boef", 2000, age=0.1), spot("Goed.2001", "Piet", 2001, age=0.1))
+    assert len(seen(db)) == 8
+    again = DB(tmp_path / "s.db")
+    assert again.catch_up() == 4
+    assert seen(again) == ["Goed", "Goed.2001", "Goed.503", "Goed.900"]
+    assert (again.runtime_get(db_mod.RULES_LOW), again.runtime_get(db_mod.RULES_KEY)) == (500, 2001)
+    assert again.catch_up() == 0
+    # Wat zichtbaar hoort te zijn, is niet aangeraakt: uitzetten brengt alleen de spots van de lijst terug
+    x.change(lid(x, "spotnet-black"), enabled=False)
+    assert "Kaal.502" not in seen(db) and len(seen(db)) == 9
+
+
+def test_the_first_start_after_10_1_looks_at_everything_once(tmp_path):
+    """10.1 onthield alleen het hoogste artikelnummer. Wat een oudere versie daaronder opsloeg terwijl 10.1 al in
+    gebruik was, is dus niet aan te wijzen: de eerste start met 10.1.1 kijkt één keer alles na, en daarna niet meer."""
+    x, db = make(tmp_path, spot("Fout", "Boef", 1000), spot("Goed", "Piet", 1001))
+    x.refresh()
+    db.rederive()
+    x.fetch.pages[BLACK_URL] = xml("Boef", "Vroeger")
+    x.refresh()
+    stored_by_an_older_version(db, spot("Fout.500", "Boef", 500, age=400), spot("Vroeger", "Vroeger", 501, age=800),
+                               spot("Kaal.502", "Piet", 502, age=400, subcats={"a": [1]}), spot("Goed.503", "Piet", 503, age=400))
+    # Zoals 10.1 het achterliet: het hoogste nummer staat er, het laagste niet
+    assert (db.runtime_get(db_mod.RULES_LOW), db.runtime_get(db_mod.RULES_KEY)) == (None, 1001)
+    assert len(seen(db)) == 5
+    again = DB(tmp_path / "s.db")
+    assert again.catch_up() == 3 and seen(again) == ["Goed", "Goed.503"]
+    assert (again.runtime_get(db_mod.RULES_LOW), again.runtime_get(db_mod.RULES_KEY)) == (500, 1001)
+    # Daarna kijkt hij alleen nog buiten wat hij kent: een spot ertussen die alsnog zichtbaar werd, blijft zo
+    again.conn().execute("UPDATE spots SET hidden = 0 WHERE artnum = 502")
+    again.conn().commit()
+    assert DB(tmp_path / "s.db").catch_up() == 0 and "Kaal.502" in seen(again)
+
+
+def test_catch_up_on_a_database_without_spots_or_marks(tmp_path):
+    """Een nieuwe installatie, en een database waar deze versie nog niets in opsloeg: niets te doen, en daarna telt wat
+    deze versie zelf opslaat."""
+    _, db = make(tmp_path)
+    assert db.catch_up() == 0 and db.runtime_get(db_mod.RULES_KEY) is None
+    db.add_spots([spot("Een", "Piet", 700), spot("Twee", "Piet", 650, age=3)], spotnet.genre_of)
+    assert (db.runtime_get(db_mod.RULES_LOW), db.runtime_get(db_mod.RULES_KEY)) == (650, 700)
+    assert db.catch_up() == 0 and len(seen(db)) == 2
 
 
 # De tabel precies zoals 10.1b2 en ouder hem maakten, met de opmerking achter de laatste kolom. Niet via DROP COLUMN: dat

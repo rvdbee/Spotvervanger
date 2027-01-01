@@ -566,7 +566,7 @@ def create_app(db_path: str | None = None, data_dir: str | None = None, service:
             threading.Thread(target=svc.drop_old_cache_files, name="cache-opruimen", daemon=True).start()
             # Eenmalig na het bijwerken (sinds 9.6.4): op de achtergrond, de app werkt intussen gewoon
             threading.Thread(target=_quietly, args=(db.rederive, 0.05), name="categorie-bijwerken", daemon=True).start()
-            threading.Thread(target=_quietly, args=(db.catch_up,), name="regels-bijwerken", daemon=True).start()
+            threading.Thread(target=_quietly, args=(db.catch_up, 0.05), name="regels-bijwerken", daemon=True).start()
             svc.start_scheduler()
             desc.start()
             if not demo:
