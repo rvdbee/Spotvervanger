@@ -84,8 +84,13 @@ function applyDownload() {
   $("#hist-hint-app").textContent = folder ? t("De NZB-bestanden in je map blijven staan.")
     : dlFollow() ? t("De lijst met laatste downloads van SABnzbd maak je leeg bij Downloads.")
       : t("De geschiedenis in {app} zelf wis je in {app}.", { app });
-  if (state.view === "downloads" && !dlFollow()) setView("list");  // alleen SABnzbd kun je hier volgen
-  else renderCats();                                               // Downloads erbij in het menu, of juist weg
+  if (state.view === "downloads" && !dlFollow()) {  // alleen SABnzbd kun je hier volgen: terug naar de lijst
+    setView("list");
+    toTop();
+    // Sinds 10.1.1 ook de lijst zelf ophalen. Downloads openen zet het menu op 'Alles'; koos je daarna in een ander
+    // tabblad of op een ander apparaat een ander programma, dan stonden hier nog de rijen van de map waar je vandaan kwam.
+    loadList().catch(toastError);
+  } else renderCats();                              // Downloads erbij in het menu, of juist weg
   for (const box of [$("#queue"), $("#queue-m")]) {
     box.classList.toggle("hidden", folder);
     box.classList.toggle("go", dlFollow());

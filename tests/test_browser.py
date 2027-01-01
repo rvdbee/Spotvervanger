@@ -32,6 +32,7 @@ from spotapp.spotnet import special_zip
 from fake_nntp import FakeNNTPServer
 from fake_sab_jobs import KEY, SECOND, JobsSab
 from test_lists import Web, spot, xml
+from test_post import form
 
 # Op een pc (breed scherm) en op een telefoon, daar ook alsof het een iPhone is: dan loopt ook de code die alleen op
 # iOS meet (fitView en keepField) mee.
@@ -2179,16 +2180,28 @@ DOWNLOADS_JS = SAB_CARD_JS + r"""
     await page.unrouteAll({ behavior: "ignoreErrors" });
     if (!phone) await (await fetch(url + "test/reset")).text();
   }
-  // Kiest iemand een ander downloadprogramma, dan is het scherm weg, ook als het openstond
+  // Kiest iemand een ander downloadprogramma (hier zoals vanuit een ander tabblad: niet via het venster Instellingen),
+  // dan is het scherm weg, ook als het openstond. Je staat dan op 'Alles', met de spots van Alles: tot 10.1.1 stonden
+  // daar nog de rijen van de map waar je vandaan kwam.
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "nl-NL" })).newPage();
   await page.goto(url);
   await page.waitForSelector('#cats a[data-view="downloads"]');
+  await page.waitForSelector("#rows tr[data-mid]");
+  const list = () => page.evaluate(() => ({ on: document.querySelector("#cats a.on")?.dataset.cat, n: state.groups.length,
+    cats: [...new Set(state.groups.map((g) => g.best.category))].sort(),
+    rows: [...document.querySelectorAll("#rows tr[data-mid]")].slice(0, 5).map((r) => r.dataset.mid) }));
+  const all = await list();
+  await page.click('#cats a[data-view="list"][data-cat="films"]');
+  await page.waitForFunction(() => state.groups.length && state.groups.every((g) => g.best.category === "films"));
+  const films = await list();
   await page.click('#cats a[data-view="downloads"]');
   await page.waitForSelector("#dls-queue .dl");
   await page.evaluate(() => api("/api/settings", { method: "POST", body: { download_client: "nzbget" } }));
   await page.waitForFunction(() => state.view === "list");
+  await page.waitForFunction(() => !document.querySelector("#list-count").textContent.includes("zoeken"));
   out.nzbget = await page.evaluate(() => ({ menu: document.querySelectorAll('#cats a[data-view="downloads"]').length,
     go: document.querySelector("#queue").classList.contains("go") }));
+  out.jump = { all, films, after: await list(), top: await page.evaluate(() => scrollY) };
   await browser.close();
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -2244,6 +2257,10 @@ def test_follow_and_steer_downloads(tmp_path):
         assert o["card"]["wide"] <= 0 and o["clearAsk"] == ["Zeker weten? Klik nogmaals", 3], o
         assert [r["name"] for r in o["cleared"]["rows"]][2:] == ["Wordt uitgepakt"] and o["clearGone"], o["cleared"]
     assert out["nzbget"] == {"menu": 0, "go": False}, out["nzbget"]
+    jump = out["jump"]
+    assert jump["all"]["on"] == "" and len(jump["all"]["cats"]) > 1 and jump["films"]["cats"] == ["films"], jump
+    assert jump["films"]["n"] < jump["all"]["n"] and jump["films"]["rows"] != jump["all"]["rows"], jump
+    assert jump["after"] == jump["all"] and jump["top"] == 0, jump
     # Precies deze opdrachten kwamen bij SABnzbd aan (die van de telefoon; na de pc begon de wachtrij opnieuw)
     assert sab.steered() == [("queue", "pause", "SABnzbd_nzo_aaa", None), ("queue", "resume", "SABnzbd_nzo_aaa", None),
                              ("queue", "delete", SECOND, "1"), ("pause", None, None, None),
@@ -2422,6 +2439,62 @@ def test_icon_per_category_in_the_mixed_list(demo_url, tmp_path):
         assert {"ci ci-films|Films", "ci ci-series|Series"} <= set(o["on"]["kinds"]), o["on"]
         assert o["films"]["rows"] > 0 and o["films"]["icons"] == 0, o["films"]   # daar is alles een film
         assert o["boxAgain"]["on"] is True and o["off"]["icons"] == 0 and o["saved"] is None, o
+
+
+# Sinds 10.1.1: bij Mijn spots blijft de knop Intrekken in zijn kolom, ook als hij na één klik 'Zeker weten? Klik
+# nogmaals' heet. In 10.1 was die tekst breder dan de kolom: op een pc viel de knop rechts half achter de rand van de
+# lijst, en op een telefoon brak de tekst midden in een woord. In het Nederlands en het Engels.
+OWN_JS = r"""
+const form = JSON.parse(process.argv[3]);
+(async () => {
+  const browser = await launch();
+  const out = [];
+  for (const locale of ["nl-NL", "en-US"]) for (const s of [{ name: "pc", width: 1280, height: 800 }, { name: "telefoon", width: 402, height: 874 }]) {
+    const ctx = await browser.newContext({ viewport: { width: s.width, height: s.height }, locale });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.goto(url);
+    await page.waitForSelector("#rows tr[data-mid]");
+    if (!out.length) await page.evaluate((body) => api("/api/own-spots", { method: "POST", body }), form);
+    await page.evaluate(() => openView("own"));
+    await page.waitForSelector("#own-rows [data-withdraw]");
+    const look = () => page.evaluate(() => {
+      const b = document.querySelector("#own-rows [data-withdraw]"), r = b.getBoundingClientRect();
+      const td = b.closest("td").getBoundingClientRect(), table = b.closest("table").getBoundingClientRect();
+      // Een woord dat over twee regels verdeeld is, bestaat uit meer dan één rechthoek
+      const node = b.firstChild, text = node.data, broken = [];
+      for (const m of text.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, m.index);
+        range.setEnd(node, m.index + m[0].length);
+        if (new Set([...range.getClientRects()].map((x) => Math.round(x.top))).size > 1) broken.push(m[0]);
+      }
+      return { text, broken, danger: b.classList.contains("danger"), width: Math.round(r.width),
+        inCell: r.left >= td.left - 0.5 && r.right <= td.right + 0.5, inTable: r.right <= table.right + 0.5 && r.right <= innerWidth,
+        wide: document.documentElement.scrollWidth - innerWidth };
+    });
+    const before = await look();
+    await page.click("#own-rows [data-withdraw]");
+    out.push({ locale, screen: s.name, before, sure: await look(), errors });
+    await ctx.close();
+  }
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_withdraw_button_of_my_spots_stays_inside_the_list(demo_url, tmp_path):
+    out = _run_js(tmp_path, "mijnspots.js", OWN_JS, demo_url, json.dumps(form()))
+    assert [(o["locale"], o["screen"]) for o in out] == [("nl-NL", "pc"), ("nl-NL", "telefoon"), ("en-US", "pc"), ("en-US", "telefoon")]
+    for o in out:
+        assert not o["errors"], o
+        first, sure = ("Intrekken", "Zeker weten? Klik nogmaals") if o["locale"] == "nl-NL" else ("Withdraw", "Are you sure? Click again")
+        assert (o["before"]["text"], o["before"]["danger"]) == (first, False), o
+        assert (o["sure"]["text"], o["sure"]["danger"]) == (sure, True) and o["sure"]["width"] > o["before"]["width"], o
+        for step in ("before", "sure"):
+            assert o[step]["inCell"] and o[step]["inTable"] and o[step]["broken"] == [] and o[step]["wide"] <= 0, (step, o)
 
 
 # Sinds 10.1b3: NZB downloaden. Ging dat mis, dan opende de browser het foutantwoord als een kale pagina en was je
