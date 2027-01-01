@@ -502,6 +502,50 @@ def test_running_instance_is_adopted_not_started_twice(rig, emb, db):
     assert len(rig.procs) == 1
 
 
+def test_ini_that_is_being_written_does_not_start_a_second_one(rig, emb, db, monkeypatch):
+    """SABnzbd schrijft sabnzbd.ini eerst leeg en dan vol. Las de app het net dan, dan zag hij geen poort, dacht dat
+    SABnzbd uit stond, zette een andere poort in het bestand en startte er een tweede naast (zo sinds 10.0, zeldzaam).
+    Sinds 10.1.1 kijkt de app bij een leeg bestand kort opnieuw."""
+    monkeypatch.setattr(sabembed, "INI_TRIES", 400)   # ruim: op een drukke testcomputer komt de inhoud soms laat terug
+    port, text = emb.port(), emb.ini.read_bytes()
+
+    def never(exe, ini):
+        raise AssertionError("er draait er al een")
+
+    def rewrite(empty: float = 0.15):
+        emb.ini.write_bytes(b"")
+        threading.Timer(empty, lambda: emb.ini.write_bytes(text)).start()
+    again = SabEmbed(db, emb.root.parent, launch=never, downloads=emb._downloads, owner=emb._owner)
+    again.pinned, emb._launch = emb.pinned, never
+    for e in (again, emb):        # na een herstart van de app (nog niets gelezen), en in een app die al draaide
+        rewrite()
+        e.start()
+        assert e.running() and e.port() == port and len(rig.procs) == 1
+        rewrite()
+        assert e.link()[0] == f"http://127.0.0.1:{port}"
+        rewrite()
+        e.ensure()
+        wait_for(lambda: emb.ini.read_bytes() == text)
+        assert int(sabembed.read_ini(emb.ini)["misc"]["port"]) == port and len(rig.procs) == 1
+
+
+def test_empty_ini_is_looked_at_again_only_briefly(rig, db, tmp_path, monkeypatch):
+    """Is het bestand echt leeg, dan kijkt de app een paar keer en onthoudt dat daarna (de app leest het bij elke
+    stand van zaken, dus het mag niet elke keer wachten); staat er weer iets in, dan ziet de app dat meteen. Is er
+    geen bestand, dan wacht de app nergens op."""
+    reads, real = [], sabembed.read_ini
+    monkeypatch.setattr(sabembed, "read_ini", lambda path: reads.append(path) or real(path))
+    monkeypatch.setattr(sabembed, "INI_WAIT", 0)
+    emb = rig.make(db)
+    assert emb._ini() == {} and emb.port() == 0 and reads == []
+    emb.root.mkdir(parents=True)
+    emb.ini.write_bytes(b"")
+    assert emb._ini() == {} and len(reads) == sabembed.INI_TRIES == 10
+    assert emb._ini() == {} and emb.port() == 0 and len(reads) == 10
+    emb.ini.write_text(sabembed.new_ini(8791, "nl", tmp_path / "Downloads"), encoding="utf-8")
+    assert emb.port() == 8791 and emb._ini()["misc"]["api_key"] and len(reads) == 11
+
+
 def test_port_taken_by_something_else_moves_to_the_next(rig, emb):
     first = sabembed.FIRST_PORT
     assert emb.stop()

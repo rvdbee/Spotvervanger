@@ -142,29 +142,41 @@ def clean_name(name) -> str:
 
 
 def fetch(url: str, transport: httpx.BaseTransport | None = None) -> bytes:
-    """Haalt een lijst op. Alleen https, ook na een doorverwijzing, en niet meer dan MAX_BYTES."""
+    """Haalt een lijst op. Alleen https, ook na een doorverwijzing, niet meer dan MAX_BYTES, en alles bij elkaar niet
+    langer dan MAX_SECONDS (plus hooguit één keer wachten op de server)."""
     host = httpx.URL(url).host
     end = time.monotonic() + MAX_SECONDS
     more = {"transport": transport} if transport else {"verify": runtime.ssl_context()}
+
+    def slow() -> ListError:
+        return ListError(_nl(N_("{host} antwoordt te langzaam"), host=host))
     try:
         for _ in range(MAX_REDIRECTS + 1):
             url = check_url(url)
+            left = end - time.monotonic()
+            if left <= 0:  # de tijd loopt over de doorverwijzingen heen (sinds 10.1.1)
+                raise slow()
             # Elke keer een nieuwe client: dan gaat er ook na een doorverwijzing geen cookie mee
-            with httpx.Client(timeout=20, headers={"User-Agent": "Spotvervanger"}, **more) as c, c.stream("GET", url) as r:
+            with (httpx.Client(timeout=min(20.0, left), headers={"User-Agent": "Spotvervanger"}, **more) as c,
+                  c.stream("GET", url) as r):
                 if r.has_redirect_location:
                     url = str(r.url.join(r.headers["location"]))
                     continue
                 if r.status_code != 200:
                     raise ListError(_nl(N_("{host} gaf een fout (HTTP {status})"), host=host, status=r.status_code))
                 raw = bytearray()
-                for part in r.iter_bytes(1 << 16):
+                # Elk stukje zoals het binnenkomt (sinds 10.1.1). Met een vaste grootte kwam er pas iets na 64 kB: een
+                # server die druppelt, hield het ophalen dan vast tot ver voorbij de grens, en daarmee alle lijsten.
+                for part in r.iter_bytes():
                     raw += part
                     if len(raw) > MAX_BYTES:
                         raise ListError(N_("De lijst is te groot"))
                     if time.monotonic() > end:
-                        raise ListError(_nl(N_("{host} antwoordt te langzaam"), host=host))
+                        raise slow()
                 return bytes(raw)
     except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
+        if isinstance(e, httpx.TimeoutException) and time.monotonic() >= end:
+            raise slow() from None
         log.info("Lijst ophalen bij %s: %s", host, e)
         raise ListError(_nl(N_("{host} is niet bereikbaar"), host=host)) from None
     raise ListError(_nl(N_("{host} verwijst te vaak door"), host=host))
@@ -287,18 +299,20 @@ class ExtLists:
         self._store(x["id"], x["url"], keys)
         self._apply()
 
-    def _store(self, lid: int, url: str, keys: set[str]) -> None:
+    @staticmethod
+    def _put(c: sqlite3.Connection, lid: int, url: str, keys: set[str]) -> None:
+        """De sleutels van één lijst vervangen door wat er net is opgehaald, binnen een wijziging (DB.change_lists)."""
         now = int(time.time())
+        # Intussen verwijderd of een ander adres gekregen: dan hoort dit er niet meer bij
+        if not c.execute("UPDATE ext_lists SET checked = ?, updated = ?, error = '' WHERE id = ? AND url = ?",
+                         (now, now, lid, url)).rowcount:
+            return
+        have = {r[0] for r in c.execute("SELECT fingerprint FROM ext_keys WHERE list = ?", (lid,))}
+        c.executemany("DELETE FROM ext_keys WHERE fingerprint = ? AND list = ?", [(k, lid) for k in have - keys])
+        c.executemany("INSERT INTO ext_keys(fingerprint, list) VALUES (?, ?)", [(k, lid) for k in keys - have])
 
-        def change(c):
-            # Intussen verwijderd of een ander adres gekregen: dan hoort dit er niet meer bij
-            if not c.execute("UPDATE ext_lists SET checked = ?, updated = ?, error = '' WHERE id = ? AND url = ?",
-                             (now, now, lid, url)).rowcount:
-                return
-            have = {r[0] for r in c.execute("SELECT fingerprint FROM ext_keys WHERE list = ?", (lid,))}
-            c.executemany("DELETE FROM ext_keys WHERE fingerprint = ? AND list = ?", [(k, lid) for k in have - keys])
-            c.executemany("INSERT INTO ext_keys(fingerprint, list) VALUES (?, ?)", [(k, lid) for k in keys - have])
-        self.db.change_lists(change)
+    def _store(self, lid: int, url: str, keys: set[str]) -> None:
+        self.db.change_lists(lambda c: self._put(c, lid, url, keys))
 
     def refresh(self) -> None:
         """Nu bijwerken: elke lijst die aan staat."""
@@ -323,10 +337,13 @@ class ExtLists:
         if len(self._rows()) >= MAX_LISTS:
             raise ListError(_nl(N_("Er kunnen hooguit {n} lijsten zijn"), n=MAX_LISTS))
         keys = self._load(url)
-        with self.db.conn() as c:
-            lid = c.execute("INSERT INTO ext_lists(kind, name, url) VALUES (?, ?, ?)", (kind, name, url)).lastrowid
-        self._store(lid, url, keys)
-        return lid
+        new = []
+
+        def change(c):  # de lijst en zijn sleutels in één keer (sinds 10.1.1): nooit een lijst die leeg lijkt
+            new.append(c.execute("INSERT INTO ext_lists(kind, name, url) VALUES (?, ?, ?)", (kind, name, url)).lastrowid)
+            self._put(c, new[0], url, keys)
+        self.db.change_lists(change)
+        return new[0]
 
     def change(self, lid: int, enabled: bool | None = None, name: str | None = None, url: str | None = None) -> None:
         x = self._row(lid)
@@ -339,9 +356,11 @@ class ExtLists:
             url = check_url(url)
             self._same(x["kind"], url, x["id"])
             keys = self._load(url)  # lukt dat niet, dan blijft het oude adres staan
-            with self.db.conn() as c:
+
+            def change(c):  # het adres en zijn sleutels in één keer (sinds 10.1.1): nooit het nieuwe adres met de oude
                 c.execute("UPDATE ext_lists SET url = ? WHERE id = ?", (url, x["id"]))
-            self._store(x["id"], url, keys)
+                self._put(c, x["id"], url, keys)
+            self.db.change_lists(change)
         if enabled is not None and bool(enabled) != bool(x["enabled"]):
             self.db.change_lists(lambda c: c.execute("UPDATE ext_lists SET enabled = ? WHERE id = ?",
                                                      (int(bool(enabled)), x["id"])))

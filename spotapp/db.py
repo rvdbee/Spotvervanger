@@ -71,7 +71,8 @@ POSTED_ARTNUM = 1 << 62  # eigen reactie die we nog niet op de server zagen (sta
 DERIVED_KEY = "derived"     # runtime: het nummer hieronder zodra deze database is doorgerekend
 DERIVED_VERSION = 2         # 1: Nederlands en genre (9.6.4); 2: spots met maar één kenmerk (10.1b3)
 LISTS_TODO = "lists_todo"   # runtime: {"from": tijdstempel of null, "nr": n}: spots moeten de lijsten nog volgen
-RULES_KEY = "rules_upto"    # runtime: tot en met dit artikelnummer zijn BARE en de externe lijsten toegepast
+RULES_KEY = "rules_upto"    # runtime: tot en met dit artikelnummer zijn BARE en de externe lijsten toegepast...
+RULES_LOW = "rules_from"    # ...en vanaf dit (sinds 10.1.1): samen wat deze versie zelf opsloeg of nakeek
 DERIVED_SPAN = 30 * 86400   # zoveel tijd aan spots per stap: kort, zodat ophalen en de lijst gewoon doorgaan
 LATE_KEY = "late_spots"     # runtime: [[artikelnummer, tijdstip], ...] van alsnog binnengekomen spots (sinds 9.6.2)
 LATE_KEEP = 31 * 86400      # zo lang onthouden (nieuw gaat hooguit een maand terug)
@@ -884,7 +885,8 @@ class DB:
             flags.append(a | b | by_key.get(kid, 0) | bare)
         rows = [r + (flag, keys.get(s.key), s.sig) for r, flag, s in zip(rows, flags, spots)]
         added = max(c.executemany(INSERT_SQL, rows).rowcount, 0)
-        self._rules_upto(c, max(s.artnum or 0 for s in spots))
+        nums = [s.artnum for s in spots if s.artnum and s.artnum > 0]
+        self._rules_upto(c, max(nums, default=0), min(nums, default=0))
         if added < len(rows):
             # Overgeslagen: al aanwezig (normaal) of, heel zelden, een botsende id -> opnieuw met id+1
             mids = [r[1] for r in rows]
@@ -992,27 +994,63 @@ class DB:
     def _trusted_keys(c: sqlite3.Connection) -> set[int]:
         return {r[0] for r in c.execute("SELECT id FROM spot_keys WHERE trusted != 0")}
 
-    def _rules_upto(self, c: sqlite3.Connection, artnum: int) -> None:
-        """Onthoudt tot welk artikelnummer deze versie zelf spots heeft opgeslagen (zie catch_up)."""
+    def _rules_upto(self, c: sqlite3.Connection, artnum: int, low: int = 0) -> None:
+        """Onthoudt welke artikelnummers deze versie zelf heeft opgeslagen: het hoogste, en met low (sinds 10.1.1) ook
+        het laagste (zie catch_up)."""
         row = c.execute("SELECT CAST(value AS INTEGER) FROM runtime WHERE key = ?", (RULES_KEY,)).fetchone()
         if artnum > (row[0] if row else 0):
             c.execute("INSERT OR REPLACE INTO runtime(key, value) VALUES (?, ?)", (RULES_KEY, json.dumps(artnum)))
+        if low > 0:
+            # Alleen verlagen. Staat er nog niets, dan zet catch_up het bij de volgende start: die ziet wat er al was.
+            c.execute("UPDATE runtime SET value = ? WHERE key = ? AND CAST(value AS INTEGER) > ?",
+                      (json.dumps(low), RULES_LOW, low))
 
-    def catch_up(self) -> int:
+    def catch_up(self, pause: float = 0.0) -> int:
         """Ben je tussendoor teruggegaan naar een versie van voor 10.1b3, dan heeft die spots opgeslagen zonder te
         letten op de externe lijsten en op spots met maar één kenmerk. Dat hier alsnog, bij het starten. Snel: alleen
-        de spots van na wat deze versie zelf opsloeg."""
-        upto = self.runtime_get(RULES_KEY)
-        if not isinstance(upto, int):
-            return 0  # nog nooit iets opgeslagen met deze versie: dan doet rederive alles
+        de spots buiten wat deze versie zelf opsloeg of al nakeek. Dat zijn nieuwe spots (een hoger artikelnummer) en,
+        sinds 10.1.1, ook oudere geschiedenis (een lager nummer): een oudere versie haalt die verder op waar deze
+        gebleven was. 10.1 hield alleen het hoogste nummer bij; de eerste start daarna kijkt daarom één keer alles na
+        (alleen lezen, tenzij er iets verandert). In korte stappen, zodat ophalen en de lijst gewoon doorgaan. Geeft
+        het aantal spots dat erdoor verborgen werd."""
         c = self.conn()
-        if not c.execute("SELECT 1 FROM spots INDEXED BY ix_spots_art WHERE artnum > ? LIMIT 1", (upto,)).fetchone():
-            return 0
-        with c:
-            extlists.mark(c)  # ook spotters die nieuw waren
-            n = self._set_hidden(c, HIDE_BARE, True, f"artnum > ? AND {BARE}", (upto,))
-            n += self._set_hidden(c, HIDE_LIST, True, f"artnum > ? AND {LISTED}", (upto,))
-            self._rules_upto(c, c.execute("SELECT MAX(artnum) FROM spots").fetchone()[0] or 0)
+        upto, low = self.runtime_get(RULES_KEY), self.runtime_get(RULES_LOW)
+        # Van welke tot welke spot (id, dus tijdstip) lopen die? Alleen uit de index: ook bij miljoenen spots meteen klaar
+        span = "SELECT MIN(id), MAX(id) FROM spots"
+        spans = []
+        if isinstance(upto, int) and not isinstance(low, int):
+            spans.append(c.execute(span).fetchone())  # voor het eerst na 10.1: wat er onder ligt is niet aan te wijzen
+        else:
+            if isinstance(upto, int):
+                spans.append(c.execute(span + " INDEXED BY ix_spots_art WHERE artnum > ?", (upto,)).fetchone())
+            if isinstance(low, int):
+                spans.append(c.execute(span + " INDEXED BY ix_spots_art WHERE artnum > 0 AND artnum < ?", (low,)).fetchone())
+        spans = [(lo, top) for lo, top in spans if lo is not None]
+        n = 0
+        if spans:
+            with c:
+                extlists.mark(c)  # ook spotters die nieuw waren
+        for lo, top in spans:
+            while lo is not None and lo <= top:
+                hi = lo + (DERIVED_SPAN << ID_BITS)
+                with c:
+                    n += self._set_hidden(c, HIDE_BARE, True, f"id >= ? AND id < ? AND {BARE}", (lo, hi))
+                    n += self._set_hidden(c, HIDE_LIST, True, f"id >= ? AND id < ? AND {LISTED}", (lo, hi))
+                lo = c.execute("SELECT MIN(id) FROM spots WHERE id >= ?", (hi,)).fetchone()[0]
+                if pause:
+                    time.sleep(pause)
+        if spans or not isinstance(low, int):
+            # Pas als alles is nagekeken (stopt de app halverwege, dan de volgende keer opnieuw). Ook bij een nieuwe
+            # database en bij een database van voor 10.1b3: die kijken rederive en de lijsten zelf helemaal na (beide
+            # maken hun werk af, ook na een herstart). Nog geen spots: dan een grens waar elk nummer onder ligt; het
+            # opslaan verlaagt hem.
+            with c:
+                bottom = c.execute("SELECT MIN(artnum) FROM spots INDEXED BY ix_spots_art WHERE artnum > 0").fetchone()[0]
+                self._rules_upto(c, c.execute("SELECT MAX(artnum) FROM spots").fetchone()[0] or 0)
+                c.execute("INSERT OR REPLACE INTO runtime(key, value) VALUES (?, ?)",
+                          (RULES_LOW, json.dumps(bottom or 1 << 62)))
+        if n:
+            log.info(tr("Spots van een oudere versie van Spotvervanger nagekeken: {n} verborgen", n=n))
         return n
 
     def set_identity(self, found: dict[str, tuple[bytes, int, int, str]]) -> int:

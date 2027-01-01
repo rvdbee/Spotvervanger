@@ -91,6 +91,7 @@ MAX_UNPACKED = 600 << 20
 MAX_FILES = 20_000
 START_WAIT = 90              # zo lang mag het starten duren (een virusscanner bekijkt een nieuw programma eerst)
 STOP_WAIT = 20
+INI_TRIES, INI_WAIT = 10, 0.05   # een leeg sabnzbd.ini: SABnzbd schrijft het net; zo vaak en zo lang opnieuw kijken
 SINCE = "10.0b2"             # de eerste versie van Spotvervanger die de ingebouwde SABnzbd kent
 FOLDERID_DOWNLOADS = "{374DE290-123F-4565-9164-39C4925E467B}"
 _VERSION = re.compile(r"[0-9][0-9A-Za-z.]{0,30}")
@@ -537,15 +538,27 @@ class SabEmbed:
         return version
 
     def _ini(self) -> dict:
-        try:
-            st = self.ini.stat()
-            seen = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            self._ini_seen = None
-            return {}
-        if self._ini_seen is None or self._ini_seen[0] != seen:
-            self._ini_seen = (seen, read_ini(self.ini))
-        return self._ini_seen[1]
+        """sabnzbd.ini, alleen opnieuw gelezen als het bestand veranderd is. SABnzbd schrijft het eerst leeg en dan
+        vol. Wie net dan las, zag geen poort: de app dacht dat SABnzbd uit stond, koos een andere poort en startte er
+        een tweede naast (zeldzaam; zo sinds 10.0). Sinds 10.1.1 kijkt de app bij een leeg bestand kort opnieuw,
+        hooguit INI_TRIES keer. Blijft het leeg, dan is het leeg, en dat wordt onthouden tot het bestand verandert."""
+        ini: dict = {}
+        for attempt in range(INI_TRIES):
+            try:
+                st = self.ini.stat()
+            except OSError:
+                self._ini_seen = None
+                return {}
+            seen, had = (st.st_mtime_ns, st.st_size), self._ini_seen
+            if had is not None and had[0] == seen:
+                return had[1]
+            ini = read_ini(self.ini)
+            if ini:
+                break
+            if attempt < INI_TRIES - 1:
+                time.sleep(INI_WAIT)
+        self._ini_seen = (seen, ini)
+        return ini
 
     def port(self) -> int:
         try:
